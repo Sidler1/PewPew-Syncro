@@ -16,7 +16,9 @@ rocm = [
   "torch==2.15.0",
   "torchaudio==2.11.1",
   "triton-rocm~=3.9.0",
-  "rocm[libraries,device-gfx1201]==7.14.*",
+  "rocm-sdk-core==7.14.*",
+  "rocm-sdk-libraries==7.14.*",
+  "rocm-sdk-device-gfx1201==7.14.*",
 ]
 cuda = [
   "torch==2.15.0",
@@ -39,6 +41,9 @@ packages = ["src/pewpew_syncro"]
 
 [tool.uv]
 conflicts = [[{ extra = "rocm" }, { extra = "cuda" }]]
+# torch asks for rocm[device-all] (every GPU); install only the gfx1201 wheels.
+# The rocm sdist is pinned by URL so the override keeps it off PyPI.
+override-dependencies = ["rocm[libraries,device-gfx1201] @ https://repo.amd.com/rocm/whl-multi-arch/rocm-7.14.1.tar.gz"]
 
 [tool.uv.sources]
 torch = [
@@ -50,7 +55,9 @@ torchaudio = [
   { index = "pytorch-cuda", extra = "cuda" },
 ]
 triton-rocm = { index = "pytorch-rocm", extra = "rocm" }
-rocm = { index = "pytorch-rocm", extra = "rocm" }
+rocm-sdk-core = { index = "pytorch-rocm", extra = "rocm" }
+rocm-sdk-libraries = { index = "pytorch-rocm", extra = "rocm" }
+rocm-sdk-device-gfx1201 = { index = "pytorch-rocm", extra = "rocm" }
 
 [[tool.uv.index]]
 name = "pytorch-rocm"

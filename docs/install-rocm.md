@@ -5,7 +5,7 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 | Part | Version | Provided by |
 | --- | --- | --- |
 | amdgpu kernel driver | 31.70.0 or 31.60.0 (ROCm 10.2 matrix) | system |
-| PyTorch + ROCm runtime | torch 2.15.0, ROCm 7.14 wheels | `uv sync --extra rocm` |
+| PyTorch + ROCm runtime | torch 2.15.0, torchaudio 2.11.1, ROCm 7.14.1 (`rocm7.14` wheels) | `uv sync --extra rocm` |
 | Python | 3.12 | uv downloads it |
 | ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
 | Ollama | 0.40.19 or newer, with the ROCm archive | system |
@@ -28,7 +28,9 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync --extra rocm
 ```
 
-This installs Python 3.12, torch with the ROCm 7.14 runtime and the bundled ffmpeg. The download is several GB. The `rocm` extra in `pyproject.toml` pins the device wheels for gfx1201 (`rocm[libraries,device-gfx1201]`); for another AMD GPU change that target.
+This installs Python 3.12, torch with the ROCm 7.14.1 runtime and the bundled ffmpeg. The download is several GB. The torch, ROCm SDK and device wheels come from the PyTorch index `https://download.pytorch.org/whl/rocm7.14`, which links the ROCm wheels hosted at `repo.amd.com`. `uv.lock` is committed, so versions are reproducible.
+
+The `rocm` extra targets the RDNA4 family (gfx1200/gfx1201, for example RX 9070 / 9070 XT). In `pyproject.toml` the device wheel is `rocm-sdk-device-gfx1201`; for another AMD GPU change that package name, its entry in `[tool.uv.sources]` and the `device-gfx1201` extra in `override-dependencies`, then run `uv lock`.
 
 The `rocm` and `cuda` extras exclude each other.
 
