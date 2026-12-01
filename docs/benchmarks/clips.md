@@ -30,6 +30,8 @@ A mismatch (`size ... differs`, `SHA-1 ... differs` or `SHA-256 ... differs` in 
 
 The reference subtitles of a clip belong in its folder next to the metadata: `benchmarks/clips/<name>/ja.srt` (Japanese) and `de.srt` (German). They are committed, unlike the media.
 
+To run the pipeline on the fetched clips and score it against these references, see [bench.md](bench.md).
+
 ## Clips
 
 | Name | Source | Length | Role |
