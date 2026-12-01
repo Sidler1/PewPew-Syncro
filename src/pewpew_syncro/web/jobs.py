@@ -1,0 +1,181 @@
+"""Job queue: one background worker runs pipelines strictly one at a time."""
+
+from __future__ import annotations
+
+import logging
+import queue
+import shutil
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from enum import StrEnum
+from pathlib import Path
+from typing import BinaryIO
+
+from pewpew_syncro.cli import EXPECTED_ERRORS
+from pewpew_syncro.config import Config
+from pewpew_syncro.pipeline import Pipeline, default_pipeline
+from pewpew_syncro.steps.base import PipelineContext
+
+log = logging.getLogger(__name__)
+
+PipelineFactory = Callable[[Config], Pipeline]
+
+
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+@dataclass
+class Job:
+    id: str
+    filename: str
+    source_lang: str
+    target_lang: str
+    status: JobStatus = JobStatus.QUEUED
+    step: str | None = None
+    step_number: int = 0
+    step_total: int = 0
+    error: str | None = None
+    created_at: float = 0.0
+    finished_at: float | None = None
+    srt_path: Path | None = None
+    mkv_path: Path | None = None
+
+    def to_dict(self) -> dict:
+        """JSON-safe copy: the status is a plain string, paths are strings."""
+        data = asdict(self)
+        data["status"] = str(self.status)
+        for key in ("srt_path", "mkv_path"):
+            if data[key] is not None:
+                data[key] = str(data[key])
+        return data
+
+
+class JobQueue:
+    """Runs submitted jobs in order on one background thread (one model on the GPU at a time).
+
+    Each job gets its own directory ``base_dir/<id>/`` holding the input and all outputs.
+    """
+
+    def __init__(
+        self,
+        base_dir: Path = Path("web-jobs"),
+        pipeline_factory: PipelineFactory = default_pipeline,
+        base_config: Config | None = None,
+    ):
+        self.base_dir = base_dir
+        self._pipeline_factory = pipeline_factory
+        self._base_config = base_config or Config(input_video=Path())
+        self._jobs: dict[str, Job] = {}
+        self._pending: queue.Queue[str | None] = queue.Queue()
+        self._changed = threading.Condition()
+        self._worker = threading.Thread(target=self._work, name="job-worker", daemon=True)
+        self._worker.start()
+
+    def submit(
+        self, filename: str, source_lang: str, target_lang: str, data: BinaryIO | None = None
+    ) -> Job:
+        """Queue a job. ``data`` is copied to the job's input file before the job is queued."""
+        name = Path(filename).name
+        if not name:
+            raise ValueError("The input filename is empty.")
+        job = Job(
+            id=uuid.uuid4().hex,
+            filename=name,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            created_at=time.time(),
+        )
+        job_dir = self._job_dir(job.id)
+        job_dir.mkdir(parents=True)
+        if data is not None:
+            with (job_dir / name).open("wb") as out:
+                shutil.copyfileobj(data, out)
+        with self._changed:
+            self._jobs[job.id] = job
+            snapshot = replace(job)
+        self._pending.put(job.id)
+        return snapshot
+
+    def get(self, job_id: str) -> Job | None:
+        with self._changed:
+            job = self._jobs.get(job_id)
+            return replace(job) if job else None
+
+    def list(self) -> list[Job]:
+        """All jobs, oldest first."""
+        with self._changed:
+            return [replace(job) for job in self._jobs.values()]
+
+    def wait(self, job_id: str, timeout: float | None = None) -> Job | None:
+        """Block until the job is done or failed (or the timeout passes); return its snapshot."""
+        with self._changed:
+            self._changed.wait_for(
+                lambda: (job := self._jobs.get(job_id)) is None
+                or job.status in (JobStatus.DONE, JobStatus.FAILED),
+                timeout,
+            )
+        return self.get(job_id)
+
+    def close(self) -> None:
+        """Run the remaining queued jobs, then stop the worker."""
+        self._pending.put(None)
+        self._worker.join()
+
+    def _job_dir(self, job_id: str) -> Path:
+        return self.base_dir / job_id
+
+    def _update(self, job_id: str, **fields: object) -> None:
+        with self._changed:
+            for key, value in fields.items():
+                setattr(self._jobs[job_id], key, value)
+            self._changed.notify_all()
+
+    def _work(self) -> None:
+        while (job_id := self._pending.get()) is not None:
+            try:
+                self._run(job_id)
+            except Exception:  # the worker must outlive any single job
+                log.exception("Job %s crashed outside the pipeline", job_id)
+                self._fail(job_id, "Internal error.")
+
+    def _fail(self, job_id: str, message: str) -> None:
+        self._update(job_id, status=JobStatus.FAILED, error=message, finished_at=time.time())
+
+    def _run(self, job_id: str) -> None:
+        job = self.get(job_id)
+        job_dir = self._job_dir(job_id)
+        config = replace(
+            self._base_config,
+            input_video=job_dir / job.filename,
+            source_lang=job.source_lang,
+            target_lang=job.target_lang,
+            output_dir=job_dir,
+        )
+        self._update(job_id, status=JobStatus.RUNNING)
+
+        def progress(number: int, total: int, name: str) -> None:
+            self._update(job_id, step=name, step_number=number, step_total=total)
+
+        try:
+            context = self._pipeline_factory(config).run(PipelineContext(config), progress)
+        except EXPECTED_ERRORS as err:
+            self._fail(job_id, str(err))
+        except Exception as err:
+            log.exception("Job %s failed unexpectedly", job_id)
+            self._fail(job_id, f"Unexpected error: {type(err).__name__}: {err}")
+        else:
+            self._update(
+                job_id,
+                status=JobStatus.DONE,
+                step=None,
+                srt_path=context.srt_path,
+                mkv_path=context.output_video,
+                finished_at=time.time(),
+            )

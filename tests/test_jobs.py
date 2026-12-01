@@ -1,0 +1,173 @@
+import io
+import json
+import threading
+from dataclasses import replace
+
+import pytest
+
+from pewpew_syncro.pipeline import Pipeline
+from pewpew_syncro.tools import ToolError
+from pewpew_syncro.web.jobs import JobQueue, JobStatus
+
+TIMEOUT = 10  # only a guard against a hung test, never used to synchronise
+
+
+class Recorder:
+    """Shared by fake steps: logs events and the highest number of concurrent runs."""
+
+    def __init__(self):
+        self.events = []
+        self.running = 0
+        self.max_running = 0
+        self._lock = threading.Lock()
+
+    def enter(self, label):
+        with self._lock:
+            self.running += 1
+            self.max_running = max(self.max_running, self.running)
+            self.events.append(f"start {label}")
+
+    def leave(self, label):
+        with self._lock:
+            self.running -= 1
+            self.events.append(f"end {label}")
+
+
+class FakeStep:
+    def __init__(self, name, action=None):
+        self.name = name
+        self.action = action
+
+    def run(self, context):
+        if self.action:
+            self.action(context)
+        return context
+
+
+class Finish:
+    name = "finish"
+
+    def run(self, context):
+        config = context.config
+        return replace(context, srt_path=config.srt_path, output_video=config.output_video.with_suffix(".mkv"))
+
+
+@pytest.fixture
+def make_queue(tmp_path):
+    queues = []
+
+    def make(factory):
+        jobs = JobQueue(tmp_path / "jobs", factory)
+        queues.append(jobs)
+        return jobs
+
+    yield make
+    for jobs in queues:
+        jobs.close()
+
+
+def test_jobs_run_in_order_one_at_a_time(make_queue):
+    recorder = Recorder()
+
+    def factory(config):
+        label = config.input_video.name
+
+        def work(context):
+            recorder.enter(label)
+            recorder.leave(label)
+
+        return Pipeline([FakeStep("work", work)])
+
+    jobs = make_queue(factory)
+    submitted = [jobs.submit(f"{n}.mp4", "ja", "de") for n in "abc"]
+    for job in submitted:
+        assert jobs.wait(job.id, TIMEOUT).status == JobStatus.DONE
+
+    assert recorder.events == ["start a.mp4", "end a.mp4", "start b.mp4", "end b.mp4",
+                               "start c.mp4", "end c.mp4"]
+    assert recorder.max_running == 1
+    assert [job.id for job in jobs.list()] == [job.id for job in submitted]
+
+
+def test_progress_and_outputs(make_queue):
+    entered, release = threading.Event(), threading.Event()
+
+    def block(context):
+        entered.set()
+        assert release.wait(TIMEOUT)
+
+    jobs = make_queue(lambda config: Pipeline([FakeStep("first"), FakeStep("second", block), Finish()]))
+    job = jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"))
+    assert job.status == JobStatus.QUEUED
+    assert entered.wait(TIMEOUT)
+
+    running = jobs.get(job.id)
+    assert (running.status, running.step, running.step_number, running.step_total) == (
+        JobStatus.RUNNING, "second", 2, 3,
+    )
+    release.set()
+
+    done = jobs.wait(job.id, TIMEOUT)
+    assert done.status == JobStatus.DONE
+    assert done.finished_at is not None
+    job_dir = jobs.base_dir / job.id
+    assert (job_dir / "clip.mp4").read_bytes() == b"video"
+    assert done.srt_path == job_dir / "clip.de.srt"
+    assert done.mkv_path == job_dir / "clip.de.mkv"
+    snapshot = json.loads(json.dumps(done.to_dict()))
+    assert snapshot["status"] == "done"
+    assert snapshot["srt_path"].endswith("clip.de.srt")
+
+
+def test_failure_is_recorded_and_next_job_still_runs(make_queue):
+    def factory(config):
+        def fail(context):
+            if config.input_video.name == "bad.mp4":
+                raise ToolError("ffmpeg is missing")
+
+        return Pipeline([FakeStep("check", fail), Finish()])
+
+    jobs = make_queue(factory)
+    bad = jobs.submit("bad.mp4", "ja", "de")
+    good = jobs.submit("good.mp4", "ja", "de")
+
+    failed = jobs.wait(bad.id, TIMEOUT)
+    assert failed.status == JobStatus.FAILED
+    assert failed.error == "ffmpeg is missing"
+    assert failed.finished_at is not None
+    assert jobs.wait(good.id, TIMEOUT).status == JobStatus.DONE
+
+
+def test_unexpected_error_fails_the_job_and_keeps_the_worker_alive(make_queue):
+    def factory(config):
+        def crash(context):
+            if config.input_video.name == "crash.mp4":
+                raise KeyError("boom")
+
+        return Pipeline([FakeStep("work", crash), Finish()])
+
+    jobs = make_queue(factory)
+    crashed = jobs.submit("crash.mp4", "ja", "de")
+    after = jobs.submit("ok.mp4", "ja", "de")
+
+    failed = jobs.wait(crashed.id, TIMEOUT)
+    assert failed.status == JobStatus.FAILED
+    assert "KeyError" in failed.error and "boom" in failed.error
+    assert jobs.wait(after.id, TIMEOUT).status == JobStatus.DONE
+
+
+def test_job_uses_its_languages_and_own_directory(make_queue):
+    seen = []
+
+    def factory(config):
+        seen.append(config)
+        return Pipeline([Finish()])
+
+    jobs = make_queue(factory)
+    job = jobs.submit("../../evil/clip.mp4", "en", "fr")
+    jobs.wait(job.id, TIMEOUT)
+
+    config = seen[0]
+    assert (config.source_lang, config.target_lang) == ("en", "fr")
+    assert config.output_dir == jobs.base_dir / job.id
+    assert config.input_video == jobs.base_dir / job.id / "clip.mp4"
