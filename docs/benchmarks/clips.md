@@ -22,7 +22,7 @@ The sources are large (about 3.4 GB in total, mostly the two 1936 films); `--onl
 
 ## Checksums
 
-The SHA-1 in `metadata.json` is the value published by the host (Wikimedia Commons) and is always verified, together with the size. The SHA-256 is `null` until the first successful download: run `--pin` once and commit the result, after that it is verified too. The cut clip is not checksummed: re-encoding depends on the ffmpeg version.
+The SHA-1 in `metadata.json` is the value published by the host (Wikimedia Commons) and is always verified, together with the size. The SHA-256 is pinned for all four clips and verified too; a new clip starts with `null`, and `--pin` fills it after the first successful download. The cut clip is not checksummed: re-encoding depends on the ffmpeg version.
 
 A mismatch (`size ... differs`, `SHA-1 ... differs` or `SHA-256 ... differs` in the error) means the file is not the one the metadata describes: an interrupted or corrupted download, or a source that changed upstream. The file is deleted so that no bad data stays in the cache; run the command again to download it anew. If the mismatch repeats, the host changed the file: check the clip's `source_page_url`, then update `size_bytes`, `sha1` and `sha256` in `metadata.json`.
 
