@@ -1,0 +1,81 @@
+from pathlib import Path
+
+import pytest
+
+from pewpew_syncro.config import Config
+from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.steps.subtitles import WriteSrt, build_cues, format_timestamp, render_srt
+
+
+@pytest.mark.parametrize(
+    "seconds, expected",
+    [
+        (0, "00:00:00,000"),
+        (3661.5, "01:01:01,500"),
+        (1.2344, "00:00:01,234"),
+        (1.9996, "00:00:02,000"),
+        (59.9996, "00:01:00,000"),
+        (100 * 3600 + 0.25, "100:00:00,250"),
+        (-1, "00:00:00,000"),
+    ],
+)
+def test_format_timestamp(seconds, expected):
+    assert format_timestamp(seconds) == expected
+
+
+def test_short_cue_gets_minimum_duration():
+    cues = build_cues([Segment(10.0, 10.2, "Hallo")])
+    assert (cues[0].start, cues[0].end) == (10.0, 11.0)
+
+
+def test_minimum_duration_does_not_overlap_next_cue():
+    cues = build_cues([Segment(0.0, 0.2, "a"), Segment(0.5, 3.0, "b")])
+    assert [(c.start, c.end) for c in cues] == [(0.0, 0.5), (0.5, 3.0)]
+
+
+def test_overlapping_cues_are_trimmed():
+    cues = build_cues([Segment(0.0, 5.0, "a"), Segment(3.0, 6.0, "b")])
+    assert [(c.start, c.end) for c in cues] == [(0.0, 3.0), (3.0, 6.0)]
+
+
+def test_cues_starting_together_do_not_overlap():
+    cues = build_cues([Segment(2.0, 4.0, "a"), Segment(2.0, 5.0, "b")])
+    assert cues[0].end <= cues[1].start
+    assert all(c.end > c.start for c in cues)
+
+
+def test_empty_texts_are_skipped():
+    cues = build_cues([Segment(0, 1, "  "), Segment(1, 2, "Hallo"), Segment(2, 3, "")])
+    assert [c.text for c in cues] == ["Hallo"]
+
+
+def test_text_wraps_to_two_lines_of_at_most_42_chars():
+    text = "Das ist ein ziemlich langer Untertitel, der umbrochen werden muss"
+    srt = render_srt(build_cues([Segment(0, 4, text)]))
+    lines = srt.splitlines()[2:]
+    assert len(lines) == 2
+    assert all(len(line) <= 42 for line in lines)
+    assert " ".join(lines) == text
+
+
+def test_very_long_text_is_split_into_consecutive_cues():
+    text = " ".join(["wort"] * 40)
+    cues = build_cues([Segment(0, 10, text)])
+    assert len(cues) == 3
+    assert (cues[0].start, cues[-1].end) == (0, 10)
+    assert all(a.end == b.start for a, b in zip(cues, cues[1:]))
+    assert " ".join(c.text for c in cues) == text
+
+
+def test_write_srt_file(tmp_path):
+    config = Config(input_video=Path("clip.mp4"), output_dir=tmp_path / "out")
+    context = PipelineContext(
+        config=config,
+        translated_segments=[Segment(0.0, 1.5, "Grüße!"), Segment(2.0, 3.0, "Tschüss")],
+    )
+    result = WriteSrt().run(context)
+    assert result.srt_path == tmp_path / "out" / "clip.de.srt"
+    assert result.srt_path.read_bytes().decode("utf-8") == (
+        "1\n00:00:00,000 --> 00:00:01,500\nGrüße!\n\n"
+        "2\n00:00:02,000 --> 00:00:03,000\nTschüss\n"
+    )
