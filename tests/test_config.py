@@ -1,0 +1,43 @@
+from pathlib import Path
+
+from pewpew_syncro.cli import build_parser, config_from_args
+from pewpew_syncro.config import Config
+
+
+def test_defaults(monkeypatch):
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    config = Config(input_video=Path("clip.mp4"))
+    assert (config.source_lang, config.target_lang) == ("ja", "de")
+    assert config.asr_model == "openai/whisper-large-v3"
+    assert config.translation_model == "translategemma:12b"
+    assert config.ollama_host == "http://localhost:11434"
+
+
+def test_ollama_host_from_environment(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "10.0.0.5:11434")
+    assert Config(input_video=Path("clip.mp4")).ollama_host == "10.0.0.5:11434"
+
+
+def test_output_paths():
+    config = Config(input_video=Path("in/clip.mkv"), output_dir=Path("out"))
+    assert config.srt_path == Path("out/clip.de.srt")
+    assert config.output_video == Path("out/clip.de.mkv")
+    assert config.audio_path == Path("out/clip.wav")
+
+
+def test_cli_defaults_and_overrides():
+    parser = build_parser()
+    default = config_from_args(parser.parse_args(["clip.mp4"]))
+    assert default.input_video == Path("clip.mp4")
+    assert (default.source_lang, default.target_lang) == ("ja", "de")
+
+    args = parser.parse_args([
+        "clip.mp4", "--source-lang", "en", "--target-lang", "fr",
+        "--asr-model", "openai/whisper-large-v3-turbo",
+        "--translation-model", "qwen3:14b", "--output-dir", "out",
+    ])
+    config = config_from_args(args)
+    assert (config.source_lang, config.target_lang) == ("en", "fr")
+    assert config.asr_model == "openai/whisper-large-v3-turbo"
+    assert config.translation_model == "qwen3:14b"
+    assert config.output_dir == Path("out")
