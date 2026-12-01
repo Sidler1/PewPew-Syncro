@@ -1,0 +1,58 @@
+# Web interface
+
+A local web page to upload a video, follow the processing and download the subtitles and the `.mkv`. It runs the same pipeline as the command line ([usage.md](usage.md)).
+
+## Prerequisites
+
+Install the project first: [AMD (ROCm)](install-rocm.md) or [NVIDIA (CUDA)](install-cuda.md). Ollama must be running with the translation model pulled. The web server needs no extra packages.
+
+## Start
+
+```bash
+uv run pewpew-syncro-web
+```
+
+It prints `Serving on http://127.0.0.1:8000/`. Open that URL in a browser. Stop the server with Ctrl+C.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--host` | `127.0.0.1` | Address to listen on |
+| `--port` | `8000` | Port to listen on |
+| `--jobs-dir` | `web-jobs` | Directory for the job files |
+
+There is no login. Use a non-local `--host` (for example `0.0.0.0`) only on a trusted network.
+
+## Use
+
+1. Choose a video file.
+2. Choose the source (spoken) and target (subtitle) language. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`.
+3. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
+
+The job table below refreshes every 2 seconds, newest job first:
+
+| Status | Meaning | Step column |
+| --- | --- | --- |
+| `queued` | Waiting for earlier jobs | empty |
+| `running` | Being processed | `n/total` and the step name, for example `2/5 transcribe` |
+| `done` | Finished | empty; links `.srt` and `.mkv` appear |
+| `failed` | Stopped by an error | the error message |
+
+Error messages are the ones from the command line, for example a missing Ollama model; see [Troubleshooting](usage.md#troubleshooting). The ffmpeg and Ollama checks run when a job starts, so a missing tool shows up as a failed job.
+
+Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles added as a track tagged with the target language).
+
+## Jobs
+
+- Jobs run strictly one at a time in a background thread, in submission order, because only one model fits into the GPU memory at once. Further uploads stay `queued`.
+- Each job has its own directory `<jobs-dir>/<id>/` with the upload and all results (`<name>.wav`, `<name>.<target>.srt`, `<name>.<target>.mkv`). The uploaded file name is sanitized: path parts are dropped and characters other than letters, digits, `_`, `.`, `-` and spaces become `_`.
+- The job list is kept in memory. After a restart the table is empty; the files stay on disk and are never deleted by the server.
+
+## HTTP endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /` | The page |
+| `POST /api/jobs?filename=...&source=ja&target=de` | Upload: the raw video is the request body (no multipart). Returns the job as JSON with status 201; 400 for a bad filename or language, 411 without a body |
+| `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON |
+| `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
+| `GET /api/config` | Supported languages and the default source and target |
