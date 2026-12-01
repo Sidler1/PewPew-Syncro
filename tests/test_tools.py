@@ -1,4 +1,5 @@
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +13,13 @@ def fake_server(monkeypatch, models):
         return {"models": [{"name": m} for m in models]}
 
     monkeypatch.setattr(tools, "_get_json", get_json)
+
+
+def test_error_docs_pages_exist():
+    root = Path(__file__).resolve().parent.parent
+    for page in ("docs/install-rocm.md", "docs/install-cuda.md", "docs/usage.md"):
+        assert page in tools.DOCS_PAGE
+        assert (root / page).is_file()
 
 
 def test_ollama_model_present(monkeypatch):
