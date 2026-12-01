@@ -43,6 +43,10 @@ For `video.mkv` and the defaults, in `output/`:
 
 The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
 
+## Web interface
+
+To upload videos in a browser instead, run `uv run pewpew-syncro-web`; see [web.md](web.md).
+
 ## Troubleshooting
 
 Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the exit code is 1. No work is done when a check fails.
