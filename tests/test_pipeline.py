@@ -1,0 +1,108 @@
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from pewpew_syncro import cli
+from pewpew_syncro.config import Config
+from pewpew_syncro.pipeline import Pipeline, default_pipeline
+from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.tools import ToolError
+
+
+class FakeStep:
+    def __init__(self, name, calls):
+        self.name = name
+        self.calls = calls
+
+    def run(self, context):
+        self.calls.append(self.name)
+        return replace(context, artifacts={**context.artifacts, self.name: Path(self.name)})
+
+
+def make_context():
+    return PipelineContext(Config(input_video=Path("clip.mp4")))
+
+
+def test_steps_run_in_order_and_share_the_context():
+    calls = []
+    pipeline = Pipeline([FakeStep(n, calls) for n in "abc"])
+    result = pipeline.run(make_context())
+    assert calls == ["a", "b", "c"]
+    assert list(result.artifacts) == ["a", "b", "c"]
+
+
+def test_insert_before_and_after():
+    calls = []
+    pipeline = Pipeline([FakeStep(n, calls) for n in "ab"])
+    pipeline.insert_after("a", FakeStep("tts", calls))
+    pipeline.insert_before("a", FakeStep("separate", calls))
+    pipeline.run(make_context())
+    assert calls == ["separate", "a", "tts", "b"]
+
+
+def test_insert_next_to_unknown_step_fails():
+    with pytest.raises(ValueError, match="nope"):
+        Pipeline([]).insert_after("nope", FakeStep("x", []))
+
+
+def test_progress_reports_each_step():
+    seen = []
+    Pipeline([FakeStep("a", []), FakeStep("b", [])]).run(
+        make_context(), lambda number, total, name: seen.append((number, total, name))
+    )
+    assert seen == [(1, 2, "a"), (2, 2, "b")]
+
+
+def test_failing_check_stops_before_any_step():
+    calls = []
+
+    def missing_tool():
+        raise ToolError("no ffmpeg")
+
+    pipeline = Pipeline([FakeStep("a", calls)], checks=[missing_tool])
+    with pytest.raises(ToolError):
+        pipeline.run(make_context())
+    assert calls == []
+
+
+def test_default_pipeline_step_order():
+    names = [step.name for step in default_pipeline(Config(input_video=Path("clip.mp4"))).steps]
+    assert names == ["extract_audio", "transcribe", "translate", "write_srt", "mux_subtitles"]
+
+
+def test_cli_prints_outputs(monkeypatch, tmp_path, capsys):
+    video = tmp_path / "clip.mp4"
+    video.touch()
+
+    class Finish:
+        name = "finish"
+
+        def run(self, context):
+            return replace(context, srt_path=Path("a.srt"), output_video=Path("a.mkv"))
+
+    monkeypatch.setattr(cli, "default_pipeline", lambda config: Pipeline([Finish()]))
+    assert cli.main([str(video)]) == 0
+    out = capsys.readouterr().out
+    assert "[1/1] finish" in out
+    assert "a.srt" in out and "a.mkv" in out
+
+
+def test_cli_reports_expected_error_without_traceback(monkeypatch, tmp_path, capsys):
+    video = tmp_path / "clip.mp4"
+    video.touch()
+
+    def missing_tool():
+        raise ToolError("no ffmpeg")
+
+    monkeypatch.setattr(
+        cli, "default_pipeline", lambda config: Pipeline([], checks=[missing_tool])
+    )
+    assert cli.main([str(video)]) == 1
+    err = capsys.readouterr().err
+    assert "no ffmpeg" in err and "Traceback" not in err
+
+
+def test_cli_missing_input_file(tmp_path, capsys):
+    assert cli.main([str(tmp_path / "missing.mp4")]) == 1
+    assert "not found" in capsys.readouterr().err
