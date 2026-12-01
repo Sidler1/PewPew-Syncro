@@ -19,12 +19,12 @@
     "sha1": "144813d2a471efd6efb0533fffcbb4b26f7bc598",
     "sha1_origin": "Wikimedia Commons API, imageinfo, read 2026-12-01",
     "sha256": null,
-    "sha256_status": "unverified: the sandbox that wrote this file could not download; run fetch_clips.py --pin once"
+    "sha256_status": "unverified: the sandbox that wrote this file could not download; run pewpew-syncro-fetch-clips --pin once"
   },
   "time_range": {
     "start": "00:06:00",
     "end": "00:08:30",
-    "status": "provisional: chosen from the film length (76 min) without listening; confirm with fetch_clips.py --probe and by ear"
+    "status": "provisional: chosen from the film length (76 min) without listening; confirm with pewpew-syncro-fetch-clips --probe and by ear"
   },
   "covers": {
     "anime_style_with_music_effects": false,

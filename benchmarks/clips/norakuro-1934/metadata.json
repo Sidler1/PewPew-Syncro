@@ -19,12 +19,12 @@
     "sha1": "e0a8491164565e6c721b322e69b31f873f8524d0",
     "sha1_origin": "Wikidata checksum (P4092) shown on the Commons file page",
     "sha256": null,
-    "sha256_status": "unverified: the sandbox that wrote this file could not download; run fetch_clips.py --pin once"
+    "sha256_status": "unverified: the sandbox that wrote this file could not download; run pewpew-syncro-fetch-clips --pin once"
   },
   "time_range": {
     "start": "00:03:00",
     "end": "00:05:30",
-    "status": "provisional: chosen from the film length (10 min 59 s) without listening; confirm with fetch_clips.py --probe and by ear"
+    "status": "provisional: chosen from the film length (10 min 59 s) without listening; confirm with pewpew-syncro-fetch-clips --probe and by ear"
   },
   "covers": {
     "anime_style_with_music_effects": "Cartoon (anime ancestor) with soundtrack; whether it has Japanese speech and effects is NOT confirmed, the Commons page does not say. If --probe finds no audio stream or no speech, replace this clip.",
