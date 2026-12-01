@@ -1,5 +1,6 @@
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -131,6 +132,23 @@ def test_fetch_clip_cuts_then_skips_without_source_or_network(tmp_path, monkeypa
     Path(tmp_path / "src.ogv").unlink()
     assert fetch.fetch_clip(clip, dest, cache) == "skipped, cut exists"
     assert len(calls) == 1
+
+
+def test_clips_with_the_same_cache_name_share_one_source(tmp_path, monkeypatch):
+    fake_ffmpeg(monkeypatch, [])
+    first = fetch.load_clip(write_metadata(tmp_path, source__cache_name="film"))
+    second = replace(first, name="demo-quiet")
+    dest, cache = tmp_path / "media", tmp_path / "cache"
+    fetch.fetch_clip(first, dest, cache)
+    (tmp_path / "src.ogv").unlink()  # a second download would fail
+    assert fetch.fetch_clip(second, dest, cache) == "source verified, cut"
+    assert [p.name for p in cache.iterdir()] == ["film.ogv"]
+    assert (dest / "demo-quiet" / "clip.mkv").exists()
+
+
+def test_load_clip_rejects_a_cache_name_with_a_path(tmp_path):
+    with pytest.raises(fetch.FetchError, match="cache_name"):
+        fetch.load_clip(write_metadata(tmp_path, source__cache_name="../x"))
 
 
 def test_cut_is_redone_when_the_time_range_changes(tmp_path, monkeypatch):

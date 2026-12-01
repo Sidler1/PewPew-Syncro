@@ -39,6 +39,7 @@ class Clip:
     sha256: str | None
     start: str
     end: str
+    cache_name: str  # source file name in the cache; clips cut from one source share it
 
 
 def to_seconds(stamp: str) -> float:
@@ -57,6 +58,7 @@ def load_clip(path: Path) -> Clip:
         clip = Clip(
             name=meta["name"], path=path, url=source["download_url"], size=source["size_bytes"],
             sha1=source["sha1"], sha256=source.get("sha256"), start=window["start"], end=window["end"],
+            cache_name=source.get("cache_name", meta["name"]),
         )
         problem = _validate(clip)
     except (OSError, ValueError, KeyError, TypeError) as err:
@@ -69,6 +71,8 @@ def load_clip(path: Path) -> Clip:
 def _validate(clip: Clip) -> str | None:
     if clip.name != clip.path.parent.name:
         return f"name {clip.name!r} differs from the folder name"
+    if not re.fullmatch(r"[\w.-]+", clip.cache_name):
+        return "cache_name must be a plain file name"
     if urllib.parse.urlparse(clip.url).scheme not in ("https", "http", "file"):
         return f"download_url {clip.url!r} is not an http(s) URL"
     if not isinstance(clip.size, int) or isinstance(clip.size, bool) or clip.size <= 0:
@@ -128,7 +132,7 @@ def download(url: str, target: Path, clip: Clip) -> str:
 def fetch_source(clip: Clip, cache: Path) -> tuple[Path, str]:
     """Return the verified source in the cache, downloading it when missing, and its SHA-256."""
     cache.mkdir(parents=True, exist_ok=True)
-    path = cache / (clip.name + Path(urllib.parse.urlparse(clip.url).path).suffix)
+    path = cache / (clip.cache_name + Path(urllib.parse.urlparse(clip.url).path).suffix)
     if path.exists():
         return path, verify(path, clip)
     print(f"  downloading {clip.url}")
