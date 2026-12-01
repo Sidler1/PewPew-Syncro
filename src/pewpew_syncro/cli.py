@@ -1,0 +1,61 @@
+"""Command line interface."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from pewpew_syncro.config import Config
+from pewpew_syncro.pipeline import default_pipeline
+from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.steps.ffmpeg import FfmpegError
+from pewpew_syncro.steps.translate import TranslationError
+from pewpew_syncro.tools import ToolError
+
+# Errors with a message meant for the user; anything else shows a traceback.
+EXPECTED_ERRORS = (ToolError, FfmpegError, TranslationError, ValueError, OSError)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    defaults = Config(input_video=Path())
+    parser = argparse.ArgumentParser(
+        prog="pewpew-syncro",
+        description="Transcribe and translate a video into subtitles.",
+    )
+    parser.add_argument("input_video", type=Path, help="video file to process")
+    parser.add_argument("--source-lang", default=defaults.source_lang)
+    parser.add_argument("--target-lang", default=defaults.target_lang)
+    parser.add_argument("--asr-model", default=defaults.asr_model)
+    parser.add_argument("--translation-model", default=defaults.translation_model)
+    parser.add_argument("--output-dir", type=Path, default=defaults.output_dir)
+    return parser
+
+
+def config_from_args(args: argparse.Namespace) -> Config:
+    return Config(
+        input_video=args.input_video,
+        source_lang=args.source_lang,
+        target_lang=args.target_lang,
+        asr_model=args.asr_model,
+        translation_model=args.translation_model,
+        output_dir=args.output_dir,
+    )
+
+
+def print_progress(number: int, total: int, name: str) -> None:
+    print(f"[{number}/{total}] {name}", flush=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    config = config_from_args(build_parser().parse_args(argv))
+    try:
+        if not config.input_video.is_file():
+            raise FileNotFoundError(f"Input video not found: {config.input_video}")
+        context = default_pipeline(config).run(PipelineContext(config), print_progress)
+    except EXPECTED_ERRORS as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
+    print(f"Subtitles: {context.srt_path}")
+    print(f"Video: {context.output_video}")
+    return 0

@@ -1,0 +1,67 @@
+# Install on AMD (ROCm)
+
+Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-stack.md). For NVIDIA see [install-cuda.md](install-cuda.md). Usage: [usage.md](usage.md).
+
+| Part | Version | Provided by |
+| --- | --- | --- |
+| amdgpu kernel driver | 31.70.0 or 31.60.0 (ROCm 10.2 matrix) | system |
+| PyTorch + ROCm runtime | torch 2.15.0, ROCm 7.14 wheels | `uv sync --extra rocm` |
+| Python | 3.12 | uv downloads it |
+| ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
+| Ollama | 0.40.19 or newer, with the ROCm archive | system |
+| Translation model | `translategemma:12b` (8.1 GB) | `ollama pull` |
+
+Tested target: RX 9070 / 9070 XT (gfx1201) on Ubuntu 24.04. gfx1201 is listed as supported upstream, but **no run on real hardware has been verified yet**.
+
+## 1. Kernel driver
+
+Install the amdgpu driver from the [ROCm compatibility matrix](https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html) for your distribution. The ROCm userland is not needed: the PyTorch wheels install their own runtime and Ollama bundles its own. Add your user to the GPU groups and log in again:
+
+```bash
+sudo usermod -aG render,video "$USER"
+```
+
+## 2. uv and the Python packages
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv sync --extra rocm
+```
+
+This installs Python 3.12, torch with the ROCm 7.14 runtime and the bundled ffmpeg. The download is several GB. The `rocm` extra in `pyproject.toml` pins the device wheels for gfx1201 (`rocm[libraries,device-gfx1201]`); for another AMD GPU change that target.
+
+The `rocm` and `cuda` extras exclude each other.
+
+## 3. Ollama
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+If Ollama then runs on the CPU, install the ROCm archive `ollama-linux-amd64-rocm.tar.zst` from the [releases page](https://github.com/ollama/ollama/releases) the same way as the main archive (see the [Linux install guide](https://docs.ollama.com/linux)). Start the server if the installer did not set up a service:
+
+```bash
+systemctl start ollama     # or: ollama serve
+```
+
+Ollama has open RDNA4 issues (partial-offload crashes). If the model crashes, keep the context small, update Ollama, or run it with Vulkan or on the CPU.
+
+## 4. Translation model
+
+```bash
+ollama pull translategemma:12b
+```
+
+To use another model, see [usage.md](usage.md#models).
+
+## 5. Verify
+
+```bash
+uv run python -c "import torch; print(torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
+ollama list
+uv run pewpew-syncro --help
+```
+
+The first command must print a HIP version, `True` and your GPU architecture (`gfx1201`). `ollama list` must show `translategemma:12b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
+
+The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.

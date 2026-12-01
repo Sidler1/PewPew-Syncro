@@ -1,0 +1,65 @@
+[project]
+name = "pewpew-syncro"
+version = "0.1.0"
+description = "Local pipeline that transcribes, translates and dubs Japanese videos into German."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "transformers==5.24.1",
+  "silero-vad==6.3",
+  "imageio-ffmpeg==0.8.2",
+  "soundfile==0.14.0",
+]
+
+[project.optional-dependencies]
+rocm = [
+  "torch==2.15.0",
+  "torchaudio==2.11.1",
+  "triton-rocm~=3.9.0",
+  "rocm[libraries,device-gfx1201]==7.14.*",
+]
+cuda = [
+  "torch==2.15.0",
+  "torchaudio==2.11.1",
+]
+
+[project.scripts]
+pewpew-syncro = "pewpew_syncro.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pewpew_syncro"]
+
+[tool.uv]
+conflicts = [[{ extra = "rocm" }, { extra = "cuda" }]]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-rocm", extra = "rocm" },
+  { index = "pytorch-cuda", extra = "cuda" },
+]
+torchaudio = [
+  { index = "pytorch-rocm", extra = "rocm" },
+  { index = "pytorch-cuda", extra = "cuda" },
+]
+triton-rocm = { index = "pytorch-rocm", extra = "rocm" }
+rocm = { index = "pytorch-rocm", extra = "rocm" }
+
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm7.14"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
