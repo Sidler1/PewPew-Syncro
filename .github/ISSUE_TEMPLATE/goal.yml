@@ -1,0 +1,26 @@
+name: Goal
+description: A goal for Runa to pick up. The runa label marks it for pickup.
+title: "Goal: "
+labels: [runa]
+body:
+  - type: textarea
+    id: what-should-change
+    attributes:
+      label: What should change
+      description: The outcome you want, in a few sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: How we know it is done.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What this goal does not cover.
+    validations:
+      required: false
