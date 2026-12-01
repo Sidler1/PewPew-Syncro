@@ -7,3 +7,4 @@ Local pipeline that transcribes a Japanese video and adds German subtitles.
 - [Usage](docs/usage.md)
 - [Web interface](docs/web.md)
 - [Benchmark clips](docs/benchmarks/clips.md)
+- [Benchmark metrics](docs/benchmarks/metrics.md)
