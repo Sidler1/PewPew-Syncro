@@ -34,18 +34,31 @@ The reference subtitles of a clip belong in its folder next to the metadata: `be
 
 | Name | Source | Length | Role |
 | --- | --- | --- | --- |
-| `norakuro-1934` | Corporal Norakuro (1934), cartoon | 2:30 | Anime-style ancestor; **silent** (audio track is digital silence), must be replaced |
 | `humanity-balloons-1937` | Humanity and Paper Balloons (1937) | 2:30 | Several speakers, fast dialogue, noisy optical sound |
 | `mr-thank-you-1936` | Mr. Thank You (1936) | 2:30 | Several speakers, music and effects under speech |
-| `sisters-gion-1936` | Sisters of the Gion (1936) | 2:30 | Quiet passage, restored sound |
+| `sisters-gion-1936` | Sisters of the Gion (1936) | 2:30 | Dense dialogue, restored sound |
+| `sisters-gion-quiet-1936` | Sisters of the Gion (1936), 31:00 to 33:30 | 2:30 | Quiet passage: low level, sparse low-voiced speech, long pauses (18 cues) |
 
-All four are public domain films hosted on Wikimedia Commons (template PD-Japan-film; the proof quote is in each `metadata.json`). The licence reasoning is the project's reading of the Commons statement, not legal advice.
+All clips are public domain films hosted on Wikimedia Commons (template PD-Japan-film; the proof quote is in each `metadata.json`). The licence reasoning is the project's reading of the Commons statement, not legal advice.
+
+`sisters-gion-quiet-1936` is cut from the same source file as `sisters-gion-1936` (`source.cache_name` in its `metadata.json` makes both use one download) and does not overlap it. It was chosen by an audio probe of the whole film: 150 s windows with a low level (median -48 dB) and sparse speech.
+
+## Coverage
+
+| Scenario | Clip |
+| --- | --- |
+| Several speakers | `humanity-balloons-1937`, `mr-thank-you-1936`, `sisters-gion-1936` |
+| Fast dialogue, noisy sound | `humanity-balloons-1937` |
+| Music and effects under speech | `mr-thank-you-1936` |
+| Dense dialogue, restored sound | `sisters-gion-1936` |
+| Quiet passage | `sisters-gion-quiet-1936` |
+| Anime-style animation with speech, music and effects | **not covered**, see below |
 
 ## Open points
 
-- **Time ranges.** The three clips with sound were checked with `--probe` and three ASR models (contain Japanese speech); nobody has listened to them yet. `sisters-gion-1936` is dense dialogue, not the quiet scene planned.
-- **`norakuro-1934` has no sound.** The whole source audio track is digital silence (-91 dB), so the clip cannot benchmark ASR and its `ja.srt` is empty. It has to be replaced; no free sound anime has been found. Rejected: *Momotaro: Sacred Sailors* (1945), because the Commons test (director dead more than 38 years) fails for its director (died 2010) and the archive.org public domain mark is the uploader's statement only; the modern CC BY 3.0 anime shorts on Commons (Tanuki Musume Ponko, Mimi-chan, Elegy) had their audio removed.
+- **Time ranges.** All clips were checked with `--probe` and three ASR models (they contain Japanese speech); nobody has listened to them yet.
+- **No anime clip.** No freely licensed anime with spoken Japanese, music and effects was found. The silent *Corporal Norakuro* (1934) was dropped because its sound track is digital silence. Rejected: *Momotaro: Sacred Sailors* (1945), because the Commons test (director dead more than 38 years) fails for its director (died 2010) and the archive.org public domain mark is the uploader's statement only; the modern CC BY 3.0 anime shorts on Commons (Tanuki Musume Ponko, Mimi-chan, Elegy) had their audio removed. Anime-style speech, stylised voices and loud effects are therefore not benchmarked; add a clip when a licensed one turns up.
 - **`ja.srt` is machine-reconciled, not human-checked.** No source has Japanese subtitles. Three ASR models (Whisper large-v3, ReazonSpeech zipformer, NeMo Parakeet-ja, run with sherpa-onnx) decoded each speech segment and the text was reconciled by comparing them. `references.ja` in each `metadata.json` records models, method, date, the cues the models disagreed on (`uncertain_cues`) and the passages left out (`not_transcribed`: music, singing, noise). A Japanese speaker should check the uncertain cues. Both files are released under CC0 next to `metadata.json`.
-- **`de.srt` is machine-translated, not human-checked.** An AI model (Claude Sonnet 5.5) translated `ja.srt` cue by cue: same index and timestamps, at most 2 lines of 42 characters; `norakuro-1934` has an empty `de.srt` like its `ja.srt`. It follows `ja.srt` as written, so a corrected Japanese cue needs a new German cue. `references.de` in each `metadata.json` records method, checks and notes (for example the probable misrecognition in cue 5 of `sisters-gion-1936`). A German speaker should review it.
+- **`de.srt` is machine-translated, not human-checked.** An AI model (Claude Sonnet 5.5) translated `ja.srt` cue by cue: same index and timestamps, at most 2 lines of 42 characters. It follows `ja.srt` as written, so a corrected Japanese cue needs a new German cue. `references.de` in each `metadata.json` records method, checks and notes (for example the probable misrecognition in cue 5 of `sisters-gion-1936`). A German speaker should review it.
 - **Burned-in subtitles.** Some Commons files are modern encodes of restored prints. Check a frame of each cut for hard-coded subtitles before use.
 - The 1930s optical sound is noisy and narrow-band; results are harder than for modern anime and should be compared only between pipeline versions.
