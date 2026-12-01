@@ -12,7 +12,7 @@ Install the project first: [AMD (ROCm)](install-rocm.md) or [NVIDIA (CUDA)](inst
 uv run pewpew-syncro-web
 ```
 
-It prints `Serving on http://127.0.0.1:8000/`. Open that URL in a browser. Stop the server with Ctrl+C.
+It prints `Serving on http://127.0.0.1:8000/`. Open that URL in a browser. Stop the server with Ctrl+C: queued jobs are marked "interrupted"; a running job cannot be interrupted, so the server exits once its current step ends.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
