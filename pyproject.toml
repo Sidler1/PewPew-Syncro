@@ -25,6 +25,7 @@ cuda = [
 
 [project.scripts]
 pewpew-syncro = "pewpew_syncro.cli:main"
+pewpew-syncro-web = "pewpew_syncro.web.server:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
