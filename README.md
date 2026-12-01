@@ -6,3 +6,4 @@ Local pipeline that transcribes a Japanese video and adds German subtitles.
 - [Install on NVIDIA (CUDA)](docs/install-cuda.md)
 - [Usage](docs/usage.md)
 - [Web interface](docs/web.md)
+- [Benchmark clips](docs/benchmarks/clips.md)

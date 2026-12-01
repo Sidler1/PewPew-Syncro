@@ -22,7 +22,13 @@ The sources are large (about 3.4 GB in total, mostly the two 1936 films); `--onl
 
 ## Checksums
 
-The SHA-1 in `metadata.json` is the value published by the host (Wikimedia Commons) and is always verified. The SHA-256 is `null` until the first successful download: run `--pin` once and commit the result, after that it is verified too. The cut clip is not checksummed: re-encoding depends on the ffmpeg version.
+The SHA-1 in `metadata.json` is the value published by the host (Wikimedia Commons) and is always verified, together with the size. The SHA-256 is `null` until the first successful download: run `--pin` once and commit the result, after that it is verified too. The cut clip is not checksummed: re-encoding depends on the ffmpeg version.
+
+A mismatch (`size ... differs`, `SHA-1 ... differs` or `SHA-256 ... differs` in the error) means the file is not the one the metadata describes: an interrupted or corrupted download, or a source that changed upstream. The file is deleted so that no bad data stays in the cache; run the command again to download it anew. If the mismatch repeats, the host changed the file: check the clip's `source_page_url`, then update `size_bytes`, `sha1` and `sha256` in `metadata.json`.
+
+## References
+
+The reference subtitles of a clip belong in its folder next to the metadata: `benchmarks/clips/<name>/ja.srt` (Japanese) and `de.srt` (German). They are committed, unlike the media.
 
 ## Clips
 
@@ -39,6 +45,6 @@ All four are public domain films hosted on Wikimedia Commons (template PD-Japan-
 
 - **Time ranges are provisional.** They were chosen from the film lengths without listening, because the sandbox that prepared them had no media access. Run `--probe`, listen, and adjust `start` and `end` in `metadata.json` until each clip shows its scenario. Set `status` to `confirmed` afterwards.
 - **No verified sound anime.** Nothing under a clearly free licence with Japanese speech, music and effects was found. `norakuro-1934` is the closest; if `--probe` reports no audio or no speech, replace it. Rejected: *Momotaro: Sacred Sailors* (1945), because the Commons test (director dead more than 38 years) fails for its director (died 2010) and the archive.org public domain mark is the uploader's statement only; the modern CC BY 3.0 anime shorts on Commons (Tanuki Musume Ponko, Mimi-chan, Elegy) had their audio removed.
-- **References are not written yet.** No source has Japanese subtitles. `ja.srt` and `de.srt` are made by hand: ASR draft corrected by a Japanese speaker, then a German translation. They are released under CC0. Place them next to `metadata.json`.
+- **References are not written yet.** No source has Japanese subtitles. `ja.srt` and `de.srt` are made by hand: ASR draft corrected by a Japanese speaker, then a German translation. They are released under CC0. Place them in `benchmarks/clips/<name>/`.
 - **Burned-in subtitles.** Some Commons files are modern encodes of restored prints. Check a frame of each cut for hard-coded subtitles before use.
 - The 1930s optical sound is noisy and narrow-band; results are harder than for modern anime and should be compared only between pipeline versions.
