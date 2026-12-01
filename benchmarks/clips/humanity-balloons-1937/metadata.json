@@ -76,8 +76,20 @@
       ],
       "notes": "Noisy optical sound; the last three cues come from one or two models only. The word 'めくら' (discriminatory today) is spoken in the film and kept as heard. Expect low scores from any ASR."
     },
-    "de_srt": "Self-made: translated by a German speaker from the corrected ja.srt; a machine draft may be used as a starting point.",
+    "de": {
+      "file": "de.srt",
+      "source_or_method": "Self-made, no existing German subtitles. Translated from ja.srt by an AI model (Claude Sonnet 5.5), one German cue per Japanese cue, same index and timestamps, at most 2 lines of 42 characters. A script read the cue indices and timestamps of ja.srt and wrote them unchanged into de.srt.",
+      "draft_models": [
+        "Claude Sonnet 5.5 (AI translation, no machine-translation system)"
+      ],
+      "checking": "Each cue was compared with its Japanese cue after writing; cue count, indices and timestamps verified equal to ja.srt by script; line count (at most 2) and line length (at most 42 characters) checked by script. NO native German or Japanese speaker reviewed it: this is a machine translation. It follows ja.srt as written, so it inherits the errors of that machine-reconciled transcript.",
+      "date": "2026-12-01",
+      "status": "machine-translated, awaiting a check by a German speaker; must be redone for every cue of ja.srt that is corrected",
+      "cue_count": 27,
+      "uncertain_cues": [2, 6, 8, 10, 14, 16, 17, 19, 23, 25, 26, 27],
+      "notes": "'めくら' is translated as 'blind'/'Blinder'; the discriminatory register of the original word is not carried over. Names are transliterated (Ichi, Yoshichi) as in ja.srt. Cue 27 is an unfinished sentence and stays unfinished."
+    },
     "licence_of_references": "CC0, released with this repository",
-    "status": "ja.srt: machine-reconciled draft (see ja); de.srt: not written yet"
+    "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
   }
 }

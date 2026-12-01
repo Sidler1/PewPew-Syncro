@@ -44,8 +44,17 @@
       "uncertain_cues": [],
       "not_transcribed": []
     },
-    "de_srt": "Self-made: translated by a German speaker from the corrected ja.srt; a machine draft may be used as a starting point.",
+    "de": {
+      "file": "de.srt",
+      "source_or_method": "ja.srt has no cues (silent film), so de.srt is an empty file, the correct reference for this audio.",
+      "draft_models": [],
+      "checking": "Cue count 0 equals ja.srt.",
+      "date": "2026-12-01",
+      "status": "valid but empty: this clip cannot benchmark ASR or translation; replace it",
+      "cue_count": 0,
+      "uncertain_cues": []
+    },
     "licence_of_references": "CC0, released with this repository",
-    "status": "ja.srt: empty by design (silent film); de.srt: not written yet"
+    "status": "ja.srt and de.srt: empty by design (silent film)"
   }
 }
