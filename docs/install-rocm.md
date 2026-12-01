@@ -34,6 +34,8 @@ The `rocm` extra targets the RDNA4 family (gfx1200/gfx1201, for example RX 9070 
 
 The `rocm` and `cuda` extras exclude each other.
 
+Run every command with the extra: `uv run --extra rocm …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra rocm`.
+
 ## 3. Ollama
 
 ```bash
@@ -59,9 +61,9 @@ To use another model, see [usage.md](usage.md#models).
 ## 5. Verify
 
 ```bash
-uv run python -c "import torch; print(torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
+uv run --extra rocm python -c "import torch; print(torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
 ollama list
-uv run pewpew-syncro --help
+uv run --extra rocm pewpew-syncro --help
 ```
 
 The first command must print a HIP version, `True` and your GPU architecture (`gfx1201`). `ollama list` must show `translategemma:12b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).

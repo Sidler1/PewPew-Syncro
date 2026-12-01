@@ -75,7 +75,9 @@ class JobQueue:
         self._jobs: dict[str, Job] = {}
         self._pending: queue.Queue[str | None] = queue.Queue()
         self._changed = threading.Condition()
-        self._worker = threading.Thread(target=self._work, name="job-worker", daemon=True)
+        self._stopping = threading.Event()
+        # Not a daemon: a thread killed at interpreter exit can abort inside torch/HIP.
+        self._worker = threading.Thread(target=self._work, name="job-worker")
         self._worker.start()
 
     def submit(
@@ -127,10 +129,19 @@ class JobQueue:
             )
         return self.get(job_id)
 
-    def close(self) -> None:
-        """Run the remaining queued jobs, then stop the worker."""
+    @property
+    def alive(self) -> bool:
+        """Whether the worker thread is still running."""
+        return self._worker.is_alive()
+
+    def close(self, timeout: float | None = None) -> None:
+        """Stop the worker: queued jobs fail as interrupted, a running job finishes first.
+
+        Joins for at most ``timeout`` seconds; check ``alive`` afterwards.
+        """
+        self._stopping.set()
         self._pending.put(None)
-        self._worker.join()
+        self._worker.join(timeout)
 
     def _job_dir(self, job_id: str) -> Path:
         return self.base_dir / job_id
@@ -143,6 +154,9 @@ class JobQueue:
 
     def _work(self) -> None:
         while (job_id := self._pending.get()) is not None:
+            if self._stopping.is_set():
+                self._fail(job_id, "interrupted")
+                continue
             try:
                 self._run(job_id)
             except Exception:  # the worker must outlive any single job

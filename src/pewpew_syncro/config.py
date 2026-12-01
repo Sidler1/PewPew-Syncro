@@ -19,11 +19,19 @@ class Config:
     source_lang: str = "ja"
     target_lang: str = "de"
     asr_model: str = "openai/whisper-large-v3"
+    # Greedy decoding and small batches keep VRAM use low; beams multiply the decoder cache.
+    asr_num_beams: int = 1
+    asr_batch_size: int = 2
     translation_model: str = "translategemma:12b"
     ollama_host: str = field(default_factory=_default_ollama_host)
     # "cuda" also selects the ROCm build of PyTorch.
     device: str = "cuda"
     output_dir: Path = Path("output")
+
+    def __post_init__(self) -> None:
+        for name in ("asr_num_beams", "asr_batch_size"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1.")
 
     @property
     def audio_path(self) -> Path:

@@ -171,3 +171,32 @@ def test_job_uses_its_languages_and_own_directory(make_queue):
     assert (config.source_lang, config.target_lang) == ("en", "fr")
     assert config.output_dir == jobs.base_dir / job.id
     assert config.input_video == jobs.base_dir / job.id / "clip.mp4"
+
+
+def test_close_joins_worker_and_does_not_start_queued_jobs(make_queue):
+    entered, release = threading.Event(), threading.Event()
+    started = []
+
+    def factory(config):
+        def work(context):
+            started.append(config.input_video.name)
+            entered.set()
+            assert release.wait(TIMEOUT)
+
+        return Pipeline([FakeStep("work", work), Finish()])
+
+    jobs = make_queue(factory)
+    running = jobs.submit("first.mp4", "ja", "de")
+    queued = jobs.submit("second.mp4", "ja", "de")
+    assert entered.wait(TIMEOUT)
+
+    jobs.close(timeout=0)  # a running job cannot be interrupted, so the worker is still alive
+    assert jobs.alive
+    release.set()
+    jobs.close()
+
+    assert not jobs.alive
+    assert started == ["first.mp4"]
+    assert jobs.get(running.id).status == JobStatus.DONE
+    interrupted = jobs.get(queued.id)
+    assert (interrupted.status, interrupted.error) == (JobStatus.FAILED, "interrupted")
