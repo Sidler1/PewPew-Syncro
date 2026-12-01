@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from pewpew_syncro.cli import build_parser, config_from_args
 from pewpew_syncro.config import Config
 
@@ -11,6 +13,18 @@ def test_defaults(monkeypatch):
     assert config.asr_model == "openai/whisper-large-v3"
     assert config.translation_model == "translategemma:12b"
     assert config.ollama_host == "http://localhost:11434"
+
+
+def test_asr_memory_settings_default_to_greedy_and_small_batch():
+    config = Config(input_video=Path("clip.mp4"))
+    assert config.asr_num_beams == 1
+    assert 1 <= config.asr_batch_size <= 2
+
+
+@pytest.mark.parametrize("field", ["asr_num_beams", "asr_batch_size"])
+def test_asr_memory_settings_must_be_positive(field):
+    with pytest.raises(ValueError, match=field):
+        Config(input_video=Path("clip.mp4"), **{field: 0})
 
 
 def test_ollama_host_from_environment(monkeypatch):
@@ -35,9 +49,11 @@ def test_cli_defaults_and_overrides():
         "clip.mp4", "--source-lang", "en", "--target-lang", "fr",
         "--asr-model", "openai/whisper-large-v3-turbo",
         "--translation-model", "qwen3:14b", "--output-dir", "out",
+        "--asr-beams", "5", "--asr-batch-size", "3",
     ])
     config = config_from_args(args)
     assert (config.source_lang, config.target_lang) == ("en", "fr")
     assert config.asr_model == "openai/whisper-large-v3-turbo"
     assert config.translation_model == "qwen3:14b"
     assert config.output_dir == Path("out")
+    assert (config.asr_num_beams, config.asr_batch_size) == (5, 3)
