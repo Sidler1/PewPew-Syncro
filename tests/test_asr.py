@@ -108,3 +108,44 @@ def test_transcribe_needs_audio():
     context = PipelineContext(config=Config(input_video=Path("a.mp4")))
     with pytest.raises(ValueError, match="ExtractAudio"):
         asr.Transcribe().run(context)
+
+
+def tiny_whisper():
+    """A random, weightless Whisper in fp16 that runs on the CPU."""
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    config = transformers.WhisperConfig(
+        vocab_size=51866, d_model=16, encoder_layers=1, decoder_layers=1,
+        encoder_attention_heads=2, decoder_attention_heads=2, encoder_ffn_dim=16,
+        decoder_ffn_dim=16, num_mel_bins=128, max_target_positions=64,
+        decoder_start_token_id=50258, eos_token_id=50257, pad_token_id=50257, bos_token_id=50257,
+    )
+    model = transformers.WhisperForConditionalGeneration(config).eval().half()
+    generation = model.generation_config
+    generation.no_timestamps_token_id = 50363
+    generation.is_multilingual = True
+    generation.lang_to_id = {"<|ja|>": 50266}
+    generation.task_to_id = {"transcribe": 50359}
+    generation.forced_decoder_ids = None
+    generation.suppress_tokens = []
+    generation.begin_suppress_tokens = []
+    return model, torch.randn(2, 128, 3000).half()
+
+
+@pytest.mark.parametrize("skipped", [False, True])
+def test_fp16_generate_returns_integer_ids_even_when_spans_are_skipped(monkeypatch, skipped):
+    """Whisper pads skipped (no-speech) spans with a float tensor; the ids must stay integers."""
+    torch = pytest.importorskip("torch")
+    model, features = tiny_whisper()
+    fake_transformers = types.SimpleNamespace(pipeline=lambda *a, **k: types.SimpleNamespace(model=model))
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    config = Config(input_video=Path("a.mp4"), source_lang="ja")
+    asr._load_asr(config, "cuda")  # patched pipeline: no weights are loaded
+
+    kwargs = {**asr.generate_kwargs(config), "return_timestamps": True, "max_new_tokens": 8}
+    if skipped:
+        kwargs.update(logprob_threshold=100.0, no_speech_threshold=-1.0)
+    with torch.inference_mode():
+        ids = model.generate(features, **kwargs)
+    assert ids.dtype == torch.long
+    assert ids.shape[0] == 2
