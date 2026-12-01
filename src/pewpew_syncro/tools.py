@@ -8,7 +8,7 @@ import subprocess
 import urllib.error
 import urllib.request
 
-DOCS_PAGE = "docs/installation.md"
+DOCS_PAGE = "docs/install-rocm.md (AMD), docs/install-cuda.md (NVIDIA) and docs/usage.md (Troubleshooting)"
 
 
 class ToolError(RuntimeError):
