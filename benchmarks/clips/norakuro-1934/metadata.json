@@ -18,24 +18,34 @@
     "size_bytes": 42501187,
     "sha1": "e0a8491164565e6c721b322e69b31f873f8524d0",
     "sha1_origin": "Wikidata checksum (P4092) shown on the Commons file page",
-    "sha256": null,
-    "sha256_status": "unverified: the sandbox that wrote this file could not download; run pewpew-syncro-fetch-clips --pin once"
+    "sha256": "58f4f864e78338763975d6a5711f22df0f769531d15b4d55d401d7e712322e28",
+    "sha256_status": "verified by pewpew-syncro-fetch-clips --pin"
   },
   "time_range": {
     "start": "00:03:00",
     "end": "00:05:30",
-    "status": "provisional: chosen from the film length (10 min 59 s) without listening; confirm with pewpew-syncro-fetch-clips --probe and by ear"
+    "status": "range kept, but the clip has NO usable sound: the whole source audio track is digital silence (mean volume -91 dB over all 10 min 59 s, checked 2026-12-01 with ffmpeg volumedetect/silencedetect)"
   },
   "covers": {
-    "anime_style_with_music_effects": "Cartoon (anime ancestor) with soundtrack; whether it has Japanese speech and effects is NOT confirmed, the Commons page does not say. If --probe finds no audio stream or no speech, replace this clip.",
+    "anime_style_with_music_effects": "NOT covered: the film is silent (audio track is digital silence). The clip must be replaced to cover this scenario.",
     "several_speakers": "expected: several cartoon characters",
     "fast_dialogue": false,
     "quiet": false
   },
   "references": {
-    "ja_srt": "Self-made: draft from the pipeline's ASR, then corrected by a Japanese speaker against the audio. No existing subtitles (the Commons page has no TimedText).",
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "No speech exists: the source audio track is digital silence, so ja.srt is an empty file (zero cues), which is the correct reference for this audio.",
+      "draft_models": [],
+      "checking": "ffmpeg volumedetect on the whole source: mean and max volume -91 dB; silencedetect: one silence of 659 s from 0 s. The cut clip is 100 % silent (150 s).",
+      "date": "2026-12-01",
+      "status": "valid but empty: this clip cannot benchmark ASR; replace it",
+      "cue_count": 0,
+      "uncertain_cues": [],
+      "not_transcribed": []
+    },
     "de_srt": "Self-made: translated by a German speaker from the corrected ja.srt; a machine draft may be used as a starting point.",
     "licence_of_references": "CC0, released with this repository",
-    "status": "not written yet"
+    "status": "ja.srt: empty by design (silent film); de.srt: not written yet"
   }
 }
