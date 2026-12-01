@@ -5,18 +5,20 @@ Four short, freely usable Japanese clips for benchmarking the pipeline (ASR, tra
 ## Fetch
 
 ```bash
-uv run python benchmarks/fetch_clips.py
+uv run --extra rocm pewpew-syncro-fetch-clips   # or --extra cuda
 ```
 
-For each clip the script downloads the source into `benchmarks/clips/.media/sources/` (git-ignored), checks size and SHA-1, then cuts the time range to `benchmarks/clips/.media/<name>/clip.mkv` (480p H.264, AAC). Afterwards it needs no network: existing sources are re-verified, existing cuts are reused.
+For each clip the command downloads the source in chunks into `benchmarks/media/sources/` (temp file, atomic rename), checks size, SHA-1 and a pinned SHA-256, then cuts the time range to `benchmarks/media/<name>/clip.mkv` (480p H.264, AAC; re-encoded, not stream-copied, so the start is exact). Both folders are git-ignored. A clip whose cut already exists is skipped without touching the source or the network, so after one run everything works offline. A failed clip is reported and the command exits non-zero after trying the rest; a source that fails verification is deleted.
 
 | Option | Meaning |
 | --- | --- |
+| `--dest DIR` | Folder for the cut clips (default `benchmarks/media`) |
+| `--cache DIR` | Folder for the downloaded sources (default `DEST/sources`) |
 | `--only NAME ...` | Fetch only these clips |
 | `--pin` | Write the SHA-256 of the source into `metadata.json` when it is still `null` |
 | `--probe` | Print the silent share and number of pauses of each cut, to check the range |
 
-The sources are large (about 3.4 GB in total, mostly the two 1936 films); `--only` fetches a subset.
+The sources are large (about 3.4 GB in total, mostly the two 1936 films); `--only` fetches a subset. The command also runs as `python -m pewpew_syncro.benchmarks.fetch`.
 
 ## Checksums
 
