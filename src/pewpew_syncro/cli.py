@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from pewpew_syncro.config import Config
+from pewpew_syncro.pipeline import default_pipeline
+from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.steps.ffmpeg import FfmpegError
+from pewpew_syncro.steps.translate import TranslationError
+from pewpew_syncro.tools import ToolError
+
+# Errors with a message meant for the user; anything else shows a traceback.
+EXPECTED_ERRORS = (ToolError, FfmpegError, TranslationError, ValueError, OSError)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,6 +43,19 @@ def config_from_args(args: argparse.Namespace) -> Config:
     )
 
 
+def print_progress(number: int, total: int, name: str) -> None:
+    print(f"[{number}/{total}] {name}", flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
-    config_from_args(build_parser().parse_args(argv))
+    config = config_from_args(build_parser().parse_args(argv))
+    try:
+        if not config.input_video.is_file():
+            raise FileNotFoundError(f"Input video not found: {config.input_video}")
+        context = default_pipeline(config).run(PipelineContext(config), print_progress)
+    except EXPECTED_ERRORS as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
+    print(f"Subtitles: {context.srt_path}")
+    print(f"Video: {context.output_video}")
     return 0
