@@ -99,12 +99,31 @@ def _load_asr(config: Config, device: str) -> Any:
     import torch
     from transformers import pipeline
 
-    return pipeline(
+    asr = pipeline(
         "automatic-speech-recognition",
         model=config.asr_model,
         dtype=torch.float16 if device != "cpu" else torch.float32,
         device=device,
     )
+    asr.model.generate = _integer_ids(asr.model.generate)
+    return asr
+
+
+def _integer_ids(generate: Any) -> Any:
+    """Wrap Whisper's generate so the ids stay integers.
+
+    When Whisper skips spans as no-speech, it pads them with an empty float32 tensor, which turns
+    the whole batch float and makes the tokenizer fail to decode.
+    """
+    import torch
+
+    def generate_ids(*args: Any, **kwargs: Any) -> Any:
+        ids = generate(*args, **kwargs)
+        if isinstance(ids, torch.Tensor) and ids.is_floating_point():
+            return ids.long()
+        return ids
+
+    return generate_ids
 
 
 def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
