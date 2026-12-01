@@ -1,0 +1,85 @@
+{
+  "name": "mr-thank-you-1936",
+  "title": "Mr. Thank You (Arigato-san, 1936), excerpt",
+  "source_page_url": "https://commons.wikimedia.org/wiki/File:Mr._Thank_You_(1936)_by_Hiroshi_Shimizu.webm",
+  "original_source": "Internet Archive item mr.-thank-you-1936-by-hiroshi-shimizu, as stated on the Commons page",
+  "licence": {
+    "name": "Public domain (Commons template PD-Japan-film)",
+    "url": "https://commons.wikimedia.org/wiki/Template:PD-Japan-film",
+    "proof": {
+      "page": "https://commons.wikimedia.org/wiki/File:Mr._Thank_You_(1936)_by_Hiroshi_Shimizu.webm",
+      "quote": "This pre-1953 Japanese film or image thereof, directed by a person who died more than 38 years ago, is now in the public domain.",
+      "accessed": "2026-12-01"
+    },
+    "reasoning": "Director Hiroshi Shimizu died in 1966. The 1936 film left Japanese copyright before 1996, so US copyright was not restored (the page has no US block; this is the project's reading, not legal advice). The file is a modern encode (upload comment: 1080p WEBRip x264 AAC), so check for burned-in subtitles."
+  },
+  "source": {
+    "download_url": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Mr._Thank_You_%281936%29_by_Hiroshi_Shimizu.webm",
+    "size_bytes": 1430319110,
+    "sha1": "144813d2a471efd6efb0533fffcbb4b26f7bc598",
+    "sha1_origin": "Wikimedia Commons API, imageinfo, read 2026-12-01",
+    "sha256": "906d6d907e6f57106e0a8cf285c5ef52a0d8f63403b5914f3ef95fd4f1900bb1",
+    "sha256_status": "verified by pewpew-syncro-fetch-clips --pin"
+  },
+  "time_range": {
+    "start": "00:06:00",
+    "end": "00:08:30",
+    "status": "audio checked by silence probe and three ASR models: contains clear Japanese speech; range kept; not listened to by a human"
+  },
+  "covers": {
+    "anime_style_with_music_effects": false,
+    "several_speakers": "expected: driver and several bus passengers",
+    "fast_dialogue": false,
+    "quiet": false,
+    "other": "Live action on a moving bus: engine, horn and background music under speech (music and effects bed). 1936 optical sound."
+  },
+  "references": {
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "Self-made, no existing Japanese subtitles. Speech found by Silero VAD, decoded by three independent ASR models on CPU (sherpa-onnx 2.0.3), then reconciled by an AI model (Claude) into one cue per utterance.",
+      "draft_models": [
+        "Whisper large-v3 (sherpa-onnx int8 export, sherpa-onnx-whisper-large-v3 from the k2-fsa/sherpa-onnx asr-models release, greedy decoding, language ja): draft",
+        "ReazonSpeech k2-v2 zipformer (sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01, int8): second pass",
+        "NVIDIA NeMo Parakeet-TDT-CTC 0.6B ja (sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8, CTC head): third pass and token timestamps"
+      ],
+      "checking": "Every cue was compared across the three hypotheses; the text follows the majority and is normalised (kanji, punctuation, Kansai-dialect forms). Long segments were split at the sentence times of the Parakeet CTC tokens. Each cue window was confirmed to contain audio (at least 60 % of 10 ms frames above -45 dB). NO human listened to the audio: this is a machine-reconciled reference, not a native speaker's transcription.",
+      "date": "2026-12-01",
+      "status": "machine-reconciled, awaiting a check by a Japanese speaker",
+      "cue_count": 24,
+      "uncertain_cues": [10, 16, 23],
+      "not_transcribed": [
+        {
+          "start": "00:00:32.0",
+          "end": "00:00:37.4",
+          "reason": "engine and road noise, no speech"
+        },
+        {
+          "start": "00:00:55.0",
+          "end": "00:01:19.9",
+          "reason": "music, engine noise and non-speech sounds; only interjections recognised"
+        },
+        {
+          "start": "00:01:55.0",
+          "end": "00:02:30.0",
+          "reason": "music and engine noise, only interjections recognised"
+        }
+      ],
+      "notes": "Clearest of the three clips; the three models mostly agree."
+    },
+    "de": {
+      "file": "de.srt",
+      "source_or_method": "Self-made, no existing German subtitles. Translated from ja.srt by an AI model (Claude Sonnet 5.5), one German cue per Japanese cue, same index and timestamps, at most 2 lines of 42 characters. A script read the cue indices and timestamps of ja.srt and wrote them unchanged into de.srt.",
+      "draft_models": [
+        "Claude Sonnet 5.5 (AI translation, no machine-translation system)"
+      ],
+      "checking": "Each cue was compared with its Japanese cue after writing; cue count, indices and timestamps verified equal to ja.srt by script; line count (at most 2) and line length (at most 42 characters) checked by script. NO native German or Japanese speaker reviewed it: this is a machine translation. It follows ja.srt as written, so it inherits the errors of that machine-reconciled transcript.",
+      "date": "2026-12-01",
+      "status": "machine-translated, awaiting a check by a German speaker; must be redone for every cue of ja.srt that is corrected",
+      "cue_count": 24,
+      "uncertain_cues": [10, 16, 23],
+      "notes": "'ありがとうさん' (the driver's nickname) is rendered 'Mr. Thank You' as in the film's English title; cue 16 reads 定期 as the regular bus service and 'この前' as 'last time'."
+    },
+    "licence_of_references": "CC0, released with this repository",
+    "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
+  }
+}

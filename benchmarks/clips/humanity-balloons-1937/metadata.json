@@ -1,0 +1,95 @@
+{
+  "name": "humanity-balloons-1937",
+  "title": "Humanity and Paper Balloons (Ninjo Kamifusen, 1937), excerpt",
+  "source_page_url": "https://commons.wikimedia.org/wiki/File:Humanity_%26_Paper_Balloons_(1937).webm",
+  "original_source": "YouTube (https://www.youtube.com/watch?v=glnOO4h2aSo), imported to Commons on 2016-02-28 as stated on the Commons page",
+  "licence": {
+    "name": "Public domain (Commons template PD-Japan-film)",
+    "url": "https://commons.wikimedia.org/wiki/Template:PD-Japan-film",
+    "proof": {
+      "page": "https://commons.wikimedia.org/wiki/File:Humanity_%26_Paper_Balloons_(1937).webm",
+      "quote": "This pre-1953 Japanese film or image thereof, directed by a person who died more than 38 years ago, is now in the public domain.",
+      "accessed": "2026-12-01"
+    },
+    "reasoning": "Director Sadao Yamanaka died in 1938. The 1937 film left Japanese copyright before 1996, so US copyright was not restored; the larger Commons copy of the same film (File:Humanity_and_Paper_Balloons_(1937)_by_Sadao_Yamanaka.webm) carries an explicit US public-domain statement. This is the project's reading, not legal advice."
+  },
+  "source": {
+    "download_url": "https://upload.wikimedia.org/wikipedia/commons/e/ea/Humanity_%26_Paper_Balloons_%281937%29.webm",
+    "size_bytes": 241494215,
+    "sha1": "867036e05fe3dfaf6e38e95f806263da026803f6",
+    "sha1_origin": "Wikimedia Commons API, imageinfo, read 2026-12-01",
+    "sha256": "31689d1e183c22428167c6edf50548b3a2b6a14fecd055554149a55cbf5adb64",
+    "sha256_status": "verified by pewpew-syncro-fetch-clips --pin"
+  },
+  "time_range": {
+    "start": "00:10:00",
+    "end": "00:12:30",
+    "status": "audio checked by silence probe and three ASR models: contains Japanese speech, a sung passage and noise; range kept; not listened to by a human"
+  },
+  "covers": {
+    "anime_style_with_music_effects": false,
+    "several_speakers": "expected: tenement scenes with several residents talking",
+    "fast_dialogue": "expected: rapid street and tenement chatter",
+    "quiet": false,
+    "other": "Live action, 1937 optical sound: noisy, narrow-band audio. Hard test for ASR."
+  },
+  "references": {
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "Self-made, no existing Japanese subtitles. Speech found by Silero VAD, decoded by three independent ASR models on CPU (sherpa-onnx 2.0.3), then reconciled by an AI model (Claude) into one cue per utterance.",
+      "draft_models": [
+        "Whisper large-v3 (sherpa-onnx int8 export, sherpa-onnx-whisper-large-v3 from the k2-fsa/sherpa-onnx asr-models release, greedy decoding, language ja): draft",
+        "ReazonSpeech k2-v2 zipformer (sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01, int8): second pass",
+        "NVIDIA NeMo Parakeet-TDT-CTC 0.6B ja (sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8, CTC head): third pass and token timestamps"
+      ],
+      "checking": "Every cue was compared across the three hypotheses; the text follows the majority and is normalised (kanji, punctuation, Kansai-dialect forms). Long segments were split at the sentence times of the Parakeet CTC tokens. Each cue window was confirmed to contain audio (at least 60 % of 10 ms frames above -45 dB). NO human listened to the audio: this is a machine-reconciled reference, not a native speaker's transcription.",
+      "date": "2026-12-01",
+      "status": "machine-reconciled, awaiting a check by a Japanese speaker",
+      "cue_count": 27,
+      "uncertain_cues": [2, 6, 8, 10, 14, 16, 17, 19, 23, 25, 26, 27],
+      "not_transcribed": [
+        {
+          "start": "00:00:28.6",
+          "end": "00:00:35.7",
+          "reason": "no clear speech"
+        },
+        {
+          "start": "00:01:16.5",
+          "end": "00:01:25.0",
+          "reason": "overlapping shouting, the models disagree completely"
+        },
+        {
+          "start": "00:01:25.0",
+          "end": "00:02:12.0",
+          "reason": "sung passage and music; the lyrics are not reliably recoverable"
+        },
+        {
+          "start": "00:02:15.2",
+          "end": "00:02:20.5",
+          "reason": "noise, no clear speech"
+        },
+        {
+          "start": "00:02:21.6",
+          "end": "00:02:28.4",
+          "reason": "crowd noise, only the models' fragments at the start and end"
+        }
+      ],
+      "notes": "Noisy optical sound; the last three cues come from one or two models only. The word 'めくら' (discriminatory today) is spoken in the film and kept as heard. Expect low scores from any ASR."
+    },
+    "de": {
+      "file": "de.srt",
+      "source_or_method": "Self-made, no existing German subtitles. Translated from ja.srt by an AI model (Claude Sonnet 5.5), one German cue per Japanese cue, same index and timestamps, at most 2 lines of 42 characters. A script read the cue indices and timestamps of ja.srt and wrote them unchanged into de.srt.",
+      "draft_models": [
+        "Claude Sonnet 5.5 (AI translation, no machine-translation system)"
+      ],
+      "checking": "Each cue was compared with its Japanese cue after writing; cue count, indices and timestamps verified equal to ja.srt by script; line count (at most 2) and line length (at most 42 characters) checked by script. NO native German or Japanese speaker reviewed it: this is a machine translation. It follows ja.srt as written, so it inherits the errors of that machine-reconciled transcript.",
+      "date": "2026-12-01",
+      "status": "machine-translated, awaiting a check by a German speaker; must be redone for every cue of ja.srt that is corrected",
+      "cue_count": 27,
+      "uncertain_cues": [2, 6, 8, 10, 14, 16, 17, 19, 23, 25, 26, 27],
+      "notes": "'めくら' is translated as 'blind'/'Blinder'; the discriminatory register of the original word is not carried over. Names are transliterated (Ichi, Yoshichi) as in ja.srt. Cue 27 is an unfinished sentence and stays unfinished."
+    },
+    "licence_of_references": "CC0, released with this repository",
+    "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
+  }
+}

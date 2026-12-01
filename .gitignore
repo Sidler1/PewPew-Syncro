@@ -5,3 +5,6 @@ __pycache__/
 *.egg-info/
 dist/
 output/
+
+# Downloaded clip sources and cuts (see docs/benchmarks/clips.md)
+benchmarks/media/

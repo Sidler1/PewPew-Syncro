@@ -1,0 +1,75 @@
+{
+  "name": "sisters-gion-1936",
+  "title": "Sisters of the Gion (Gion no Shimai, 1936), excerpt",
+  "source_page_url": "https://commons.wikimedia.org/wiki/File:Sisters_of_the_Gion_(1936)_by_Kenji_Mizoguchi.webm",
+  "original_source": "Internet Archive item sisters-of-the-gion-1936-by-kenji-mizoguchi, as stated on the Commons page",
+  "licence": {
+    "name": "Public domain (Commons templates PD-Japan-film and PD-1996)",
+    "url": "https://commons.wikimedia.org/wiki/Template:PD-Japan-film",
+    "proof": {
+      "page": "https://commons.wikimedia.org/wiki/File:Sisters_of_the_Gion_(1936)_by_Kenji_Mizoguchi.webm",
+      "quote": "This pre-1953 Japanese film or image thereof, directed by a person who died more than 38 years ago, is now in the public domain. [US status block on the same page:] it was in the public domain in its home country on the URAA date (January 1, 1996 for most countries).",
+      "accessed": "2026-12-01"
+    },
+    "reasoning": "Director Kenji Mizoguchi died in 1956. The Commons page states public domain in Japan and in the United States. Only the film is covered; the file is a modern encode of a restored print (upload comment: 1080p BluRay x264 AAC), so check for burned-in subtitles with --probe output or by eye before use."
+  },
+  "source": {
+    "download_url": "https://upload.wikimedia.org/wikipedia/commons/9/98/Sisters_of_the_Gion_%281936%29_by_Kenji_Mizoguchi.webm",
+    "size_bytes": 1742081663,
+    "sha1": "44632da1d822c7db26beacc12c1199129fc2671e",
+    "sha1_origin": "Wikimedia Commons API, imageinfo, read 2026-12-01",
+    "sha256": "ffa6064aa1943da0904a07cf7d7f69107cdbf05fa008e9fe0a1cfffee11b366e",
+    "sha256_status": "verified by pewpew-syncro-fetch-clips --pin"
+  },
+  "time_range": {
+    "start": "00:15:00",
+    "end": "00:17:30",
+    "status": "audio checked by silence probe and three ASR models: dense dialogue, not a quiet scene (the 'quiet' role does not fit); range kept; not listened to by a human"
+  },
+  "covers": {
+    "anime_style_with_music_effects": false,
+    "several_speakers": "expected: two sisters and visitors",
+    "fast_dialogue": false,
+    "quiet": "expected: slow, low-voiced indoor scene with sparse background music",
+    "other": "Live action, 1936 optical sound with a restored print: clearer than the 1937 clip."
+  },
+  "references": {
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "Self-made, no existing Japanese subtitles. Speech found by Silero VAD, decoded by three independent ASR models on CPU (sherpa-onnx 2.0.3), then reconciled by an AI model (Claude) into one cue per utterance.",
+      "draft_models": [
+        "Whisper large-v3 (sherpa-onnx int8 export, sherpa-onnx-whisper-large-v3 from the k2-fsa/sherpa-onnx asr-models release, greedy decoding, language ja): draft",
+        "ReazonSpeech k2-v2 zipformer (sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01, int8): second pass",
+        "NVIDIA NeMo Parakeet-TDT-CTC 0.6B ja (sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8, CTC head): third pass and token timestamps"
+      ],
+      "checking": "Every cue was compared across the three hypotheses; the text follows the majority and is normalised (kanji, punctuation, Kansai-dialect forms). Long segments were split at the sentence times of the Parakeet CTC tokens. Each cue window was confirmed to contain audio (at least 60 % of 10 ms frames above -45 dB). NO human listened to the audio: this is a machine-reconciled reference, not a native speaker's transcription.",
+      "date": "2026-12-01",
+      "status": "machine-reconciled, awaiting a check by a Japanese speaker",
+      "cue_count": 57,
+      "uncertain_cues": [1, 2, 3, 5, 6, 9, 11, 16, 18, 19, 21, 25, 29, 30, 32, 37, 38, 42, 44, 50, 51, 52],
+      "not_transcribed": [
+        {
+          "start": "00:02:06.8",
+          "end": "00:02:14.0",
+          "reason": "background music"
+        }
+      ],
+      "notes": "Kyoto/Osaka dialect (Kansai-ben); the models differ on proper names, particles and endings. 'べべ' (kimono), 'てんご' (joke) and the name 'Umekichi' were chosen from context. Some short interjections are left out where models disagree."
+    },
+    "de": {
+      "file": "de.srt",
+      "source_or_method": "Self-made, no existing German subtitles. Translated from ja.srt by an AI model (Claude Sonnet 5.5), one German cue per Japanese cue, same index and timestamps, at most 2 lines of 42 characters. A script read the cue indices and timestamps of ja.srt and wrote them unchanged into de.srt.",
+      "draft_models": [
+        "Claude Sonnet 5.5 (AI translation, no machine-translation system)"
+      ],
+      "checking": "Each cue was compared with its Japanese cue after writing; cue count, indices and timestamps verified equal to ja.srt by script; line count (at most 2) and line length (at most 42 characters) checked by script. NO native German or Japanese speaker reviewed it: this is a machine translation. It follows ja.srt as written, so it inherits the errors of that machine-reconciled transcript.",
+      "date": "2026-12-01",
+      "status": "machine-translated, awaiting a check by a German speaker; must be redone for every cue of ja.srt that is corrected",
+      "cue_count": 57,
+      "uncertain_cues": [1, 2, 3, 5, 6, 9, 11, 16, 18, 19, 21, 25, 29, 30, 32, 37, 38, 42, 44, 50, 51, 52],
+      "notes": "Cue 5: ja.srt reads 人権 (human rights), probably a misrecognition of 人絹 (rayon) in a kimono-cloth scene; de.srt follows ja.srt and must change with it. Kansai-ben is rendered in plain, informal standard German; 旦那 as 'Gönner' (patron), べべ as 'nichts anzuziehen'. Cues whose ja text is a loose fragment (4, 23, 34) are fragments in German too."
+    },
+    "licence_of_references": "CC0, released with this repository",
+    "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
+  }
+}
