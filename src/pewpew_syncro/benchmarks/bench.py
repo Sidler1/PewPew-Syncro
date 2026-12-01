@@ -1,0 +1,462 @@
+"""Run stage 1 (extract audio, transcribe, translate) on the fetched clips and measure it."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
+from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
+from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options, print_progress
+from pewpew_syncro.config import Config
+from pewpew_syncro.pipeline import Pipeline, default_pipeline
+from pewpew_syncro.steps.base import PipelineContext, Segment, Step
+from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
+
+RESULTS_DIR = BENCHMARKS_DIR / "results"
+GIB = 2**30
+DEFAULT_VRAM_LIMIT_GB = 8.0
+STAGE_ONE = ("extract_audio", "transcribe", "translate")
+TORCH_STEPS = frozenset({"transcribe"})
+OLLAMA_STEPS = frozenset({"translate"})
+TORCH_SOURCE = "torch.cuda.max_memory_allocated"
+OLLAMA_SOURCE = "ollama /api/ps size_vram (maximum seen while polling during the step)"
+POLL_INTERVAL_S = 0.5
+
+PipelineFactory = Callable[[Config], Pipeline]
+MeterFactory = Callable[[str, Config], AbstractContextManager["Reading"]]
+
+
+@dataclass
+class Reading:
+    """Peak VRAM of one step in bytes; None when it could not be measured."""
+
+    source: str | None = None
+    bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class StepResult:
+    name: str
+    seconds: float
+    vram_bytes: int | None
+    vram_source: str | None
+    over_limit: bool
+
+
+@dataclass(frozen=True)
+class ClipInput:
+    name: str
+    video: Path
+    ja: list[Segment]
+    de: list[Segment]
+
+
+@dataclass
+class ClipResult:
+    name: str
+    steps: list[StepResult]
+    ja_ref: str
+    ja_hyp: str
+    de_ref: str
+    de_hyp: str
+    timing: dict[str, Any] = field(default_factory=dict)
+
+
+def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
+    return vram_bytes is not None and vram_bytes > limit_bytes
+
+
+def _cuda_torch() -> Any | None:
+    """The torch module when a GPU (CUDA or ROCm build) is usable, else None."""
+    try:
+        import torch
+    except ImportError:
+        return None
+    return torch if torch.cuda.is_available() else None
+
+
+@contextmanager
+def torch_peak() -> Iterator[Reading]:
+    """Peak allocated GPU memory of torch inside the block; None without a GPU."""
+    reading = Reading(TORCH_SOURCE)
+    torch = _cuda_torch()
+    if torch is None:
+        yield reading
+        return
+    torch.cuda.reset_peak_memory_stats()
+    try:
+        yield reading
+    finally:
+        reading.bytes = torch.cuda.max_memory_allocated()
+
+
+def ollama_vram(ps: dict, model: str) -> int | None:
+    """size_vram of the loaded model in an /api/ps answer, None when it is not loaded."""
+    wanted = _normalize_model(model)
+    for entry in ps.get("models", []):
+        if _normalize_model(entry.get("name") or entry.get("model") or "") == wanted:
+            return int(entry.get("size_vram", 0))
+    return None
+
+
+@contextmanager
+def ollama_peak(base: str, model: str, interval: float = POLL_INTERVAL_S) -> Iterator[Reading]:
+    """Largest size_vram of `model` seen in /api/ps while the block runs.
+
+    The translation step unloads the model when it ends, so it must be read during the step.
+    """
+    reading = Reading(OLLAMA_SOURCE)
+    stop = threading.Event()
+
+    def poll() -> None:
+        while True:
+            try:
+                value = ollama_vram(_get_json(f"{base}/api/ps"), model)
+            except (OSError, ValueError):
+                value = None
+            if value is not None:
+                reading.bytes = max(reading.bytes or 0, value)
+            if stop.wait(interval):
+                return
+
+    thread = threading.Thread(target=poll, daemon=True)
+    thread.start()
+    try:
+        yield reading
+    finally:
+        stop.set()
+        thread.join()
+
+
+def vram_meter(step_name: str, config: Config) -> AbstractContextManager[Reading]:
+    if step_name in TORCH_STEPS:
+        return torch_peak()
+    if step_name in OLLAMA_STEPS:
+        return ollama_peak(_base_url(config.ollama_host), config.translation_model)
+    return nullcontext(Reading())
+
+
+class MeasuredStep:
+    """Run another step and record its runtime and peak VRAM."""
+
+    def __init__(
+        self,
+        step: Step,
+        results: list[StepResult],
+        meter: MeterFactory,
+        limit_bytes: int,
+        clock: Callable[[], float] = time.perf_counter,
+    ):
+        self.step, self.results, self.meter = step, results, meter
+        self.limit_bytes, self.clock = limit_bytes, clock
+        self.name = step.name
+
+    def run(self, context: PipelineContext) -> PipelineContext:
+        with self.meter(self.name, context.config) as reading:
+            start = self.clock()
+            context = self.step.run(context)
+            seconds = self.clock() - start
+        self.results.append(
+            StepResult(
+                self.name, seconds, reading.bytes, reading.source, exceeds(reading.bytes, self.limit_bytes)
+            )
+        )
+        return context
+
+
+def _join(segments: list[Segment]) -> str:
+    return "\n".join(segment.text for segment in segments)
+
+
+def benchmark_clip(
+    clip: ClipInput,
+    config: Config,
+    limit_bytes: int,
+    build_pipeline: PipelineFactory = default_pipeline,
+    meter: MeterFactory = vram_meter,
+    clock: Callable[[], float] = time.perf_counter,
+    progress: Callable[[int, int, str], None] | None = None,
+) -> ClipResult:
+    """Run the stage 1 steps of the pipeline on one clip and compare with its references."""
+    with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
+        clip_config = dataclasses.replace(config, input_video=clip.video, output_dir=Path(scratch))
+        pipeline = build_pipeline(clip_config)
+        steps: list[StepResult] = []
+        measured = [
+            MeasuredStep(step, steps, meter, limit_bytes, clock)
+            for step in pipeline.steps
+            if step.name in STAGE_ONE
+        ]
+        context = Pipeline(measured, pipeline.checks).run(PipelineContext(clip_config), progress)
+    return ClipResult(
+        name=clip.name,
+        steps=steps,
+        ja_ref=_join(clip.ja),
+        ja_hyp=_join(context.segments),
+        de_ref=_join(clip.de),
+        de_hyp=_join(context.translated_segments),
+        timing=timing_deviation(clip.ja, context.segments),
+    )
+
+
+def combine_timing(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Merge timing_deviation results: means weighted by matched cues, maxima of maxima."""
+    matched = sum(part["matched"] for part in parts)
+
+    def mean(key: str) -> float | None:
+        return sum(p[key] * p["matched"] for p in parts if p["matched"]) / matched if matched else None
+
+    def largest(key: str) -> float | None:
+        return max((p[key] for p in parts if p[key] is not None), default=None)
+
+    return {
+        "mean_start": mean("mean_start"),
+        "max_start": largest("max_start"),
+        "mean_end": mean("mean_end"),
+        "max_end": largest("max_end"),
+        "matched": matched,
+        "unmatched": sum(part["unmatched"] for part in parts),
+    }
+
+
+def _step_dict(result: StepResult) -> dict[str, Any]:
+    return {
+        "seconds": round(result.seconds, 3),
+        "vram_bytes": result.vram_bytes,
+        "vram_gib": None if result.vram_bytes is None else round(result.vram_bytes / GIB, 3),
+        "vram_source": result.vram_source,
+        "over_limit": result.over_limit,
+    }
+
+
+def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
+    """Sum runtime per step over the clips; VRAM is the maximum, the limit flag is any."""
+    merged: dict[str, StepResult] = {}
+    for steps in per_clip:
+        for step in steps:
+            old = merged.get(step.name)
+            if old is None:
+                merged[step.name] = step
+                continue
+            vram = [v for v in (old.vram_bytes, step.vram_bytes) if v is not None]
+            merged[step.name] = StepResult(
+                step.name,
+                old.seconds + step.seconds,
+                max(vram, default=None),
+                old.vram_source or step.vram_source,
+                old.over_limit or step.over_limit,
+            )
+    return list(merged.values())
+
+
+def _section(steps: list[StepResult], cer_value: float, chrf_value: float, timing: dict) -> dict[str, Any]:
+    return {
+        "cer": round(cer_value, 4),
+        "chrf": round(chrf_value, 2),
+        "timing": timing,
+        "seconds": round(sum(step.seconds for step in steps), 3),
+        "over_limit": any(step.over_limit for step in steps),
+        "steps": {step.name: _step_dict(step) for step in steps},
+    }
+
+
+def clip_section(result: ClipResult) -> dict[str, Any]:
+    return _section(result.steps, cer(result.ja_ref, result.ja_hyp), chrf(result.de_ref, result.de_hyp), result.timing)
+
+
+def total_section(results: list[ClipResult]) -> dict[str, Any]:
+    """Totals over all clips; CER and chrF are computed over the concatenated texts."""
+    return _section(
+        aggregate_steps([r.steps for r in results]),
+        cer("\n".join(r.ja_ref for r in results), "\n".join(r.ja_hyp for r in results)),
+        chrf("\n".join(r.de_ref for r in results), "\n".join(r.de_hyp for r in results)),
+        combine_timing([r.timing for r in results]),
+    )
+
+
+def backend_info(config: Config) -> dict[str, Any]:
+    """Which torch build and GPU ran the benchmark, and which Ollama model translated."""
+    info: dict[str, Any] = {
+        "torch": None, "torch_hip": None, "torch_cuda": None, "gpu": None,
+        "ollama_model": config.translation_model, "ollama_host": config.ollama_host,
+    }
+    try:
+        import torch
+    except ImportError:
+        return info
+    info.update(torch=torch.__version__, torch_hip=torch.version.hip, torch_cuda=torch.version.cuda)
+    if torch.cuda.is_available():
+        info["gpu"] = torch.cuda.get_device_name(0)
+    return info
+
+
+def build_report(
+    label: str | None,
+    config: Config,
+    limit_gb: float,
+    results: list[ClipResult],
+    skipped: dict[str, str],
+    failed: dict[str, str],
+    backend: dict[str, Any],
+    timestamp: datetime,
+) -> dict[str, Any]:
+    settings = dataclasses.asdict(config)
+    for per_clip in ("input_video", "output_dir"):
+        del settings[per_clip]
+    total = total_section(results) if results else None
+    return {
+        "timestamp": timestamp.isoformat(timespec="seconds"),
+        "label": label,
+        "settings": {**settings, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
+        "backend": backend,
+        "clips": {result.name: clip_section(result) for result in results},
+        "total": total,
+        "skipped": skipped,
+        "failed": failed,
+        "over_limit": bool(total and total["over_limit"]),
+    }
+
+
+def format_table(header: list[str], rows: list[list[str]]) -> str:
+    """Aligned text table; the first column is left-aligned, the others right-aligned."""
+    table = [header, *rows]
+    widths = [max(len(row[i]) for row in table) for i in range(len(header))]
+    lines = [
+        "  ".join(cell.ljust(w) if i == 0 else cell.rjust(w) for i, (cell, w) in enumerate(zip(row, widths)))
+        for row in table
+    ]
+    return "\n".join(lines)
+
+
+def _pair(timing: dict, mean_key: str, max_key: str) -> str:
+    if timing["mean_start"] is None:
+        return "n/a"
+    return f"{timing[mean_key]:.2f}/{timing[max_key]:.2f}"
+
+
+def format_report(report: dict[str, Any]) -> str:
+    """The console tables of a report: metrics per clip, then runtime and VRAM per step."""
+    sections = {**report["clips"]}
+    if report["total"]:
+        sections["TOTAL"] = report["total"]
+    flag = f"!! >{report['settings']['vram_limit_gb']:g}GB"
+    metric_rows = [
+        [
+            name, f"{s['cer']:.3f}", f"{s['chrf']:.1f}",
+            _pair(s["timing"], "mean_start", "max_start"), _pair(s["timing"], "mean_end", "max_end"),
+            str(s["timing"]["unmatched"]), f"{s['seconds']:.1f}",
+        ]
+        for name, s in sections.items()
+    ]
+    step_rows = []
+    for name, section in sections.items():
+        for step, values in section["steps"].items():
+            vram = "n/a" if values["vram_gib"] is None else f"{values['vram_gib']:.2f}"
+            step_rows.append(
+                [name, step, f"{values['seconds']:.1f}", vram, flag if values["over_limit"] else ""]
+            )
+    metrics = format_table(
+        ["clip", "CER", "chrF", "start dev mean/max s", "end dev mean/max s", "unmatched", "time s"],
+        metric_rows,
+    )
+    steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
+    return f"{metrics}\n\n{steps}"
+
+
+def find_clips(
+    clips_dir: Path, media_dir: Path, only: list[str] | None = None
+) -> tuple[list[ClipInput], dict[str, str]]:
+    """Clips with a fetched cut and non-empty references, and why the others are skipped."""
+    found, skipped = [], {}
+    for metadata in sorted(clips_dir.glob("*/metadata.json")):
+        name = metadata.parent.name
+        if only and name not in only:
+            continue
+        video = media_dir / name / "clip.mkv"
+        refs = {}
+        for lang in ("ja", "de"):
+            path = metadata.parent / f"{lang}.srt"
+            refs[lang] = parse_srt(path.read_text(encoding="utf-8")) if path.is_file() else []
+        if not video.is_file():
+            skipped[name] = f"not fetched ({video} missing); run pewpew-syncro-fetch-clips"
+        elif not refs["ja"] or not refs["de"]:
+            missing = [f"{lang}.srt" for lang in ("ja", "de") if not refs[lang]]
+            skipped[name] = f"{' and '.join(missing)} missing or empty"
+        else:
+            found.append(ClipInput(name, video, refs["ja"], refs["de"]))
+    return found, skipped
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="pewpew-syncro-bench",
+        description="Benchmark transcription and translation on the fetched clips.",
+    )
+    add_model_options(parser)
+    parser.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
+    parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
+    parser.add_argument("--output", type=Path, help="JSON result file (default: benchmarks/results/<timestamp>.json)")
+    parser.add_argument("--label", help="name of the settings preset, stored in the JSON")
+    parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
+    parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        config = Config(input_video=Path(), **model_options(args))
+    except ValueError as err:
+        parser.error(str(err))
+    names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
+    unknown = set(args.clips or ()) - set(names)
+    if unknown:
+        parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
+
+    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips)
+    for name, reason in skipped.items():
+        print(f"skipped {name}: {reason}", file=sys.stderr)
+    if not clips:
+        print("No clip to benchmark.", file=sys.stderr)
+        return 1
+
+    limit_bytes = int(args.vram_limit_gb * GIB)
+    results: list[ClipResult] = []
+    failed: dict[str, str] = {}
+    for clip in clips:
+        print(clip.name, flush=True)
+        try:
+            results.append(benchmark_clip(clip, config, limit_bytes, progress=print_progress))
+        except EXPECTED_ERRORS as err:
+            failed[clip.name] = str(err)
+            print(f"Error in {clip.name}: {err}", file=sys.stderr)
+
+    now = datetime.now(timezone.utc)
+    report = build_report(args.label, config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now)
+    output = args.output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    if results:
+        print("\n" + format_report(report))
+    print(f"\nResults: {output}")
+    if report["over_limit"]:
+        print(f"Warning: a step used more than {args.vram_limit_gb:g} GiB of VRAM.", file=sys.stderr)
+    return 1 if failed or (args.fail_over_limit and report["over_limit"]) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
