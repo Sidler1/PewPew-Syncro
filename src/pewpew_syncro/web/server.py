@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import shutil
+import signal
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -18,6 +19,7 @@ from pewpew_syncro.web.jobs import JobQueue, JobStatus
 
 _JOB_PATH = re.compile(r"^/api/jobs/([0-9a-f]+)(?:/(srt|mkv))?$")
 _UNSAFE_NAME = re.compile(r"[^\w.\- ]")
+STOP_WAIT_SECONDS = 5
 
 
 def sanitize_filename(name: str) -> str:
@@ -154,13 +156,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--jobs-dir", type=Path, default=Path("web-jobs"))
     args = parser.parse_args(argv)
-    server = JobServer((args.host, args.port), JobQueue(args.jobs_dir))
-    host, port = server.server_address[:2]
-    print(f"Serving on http://{host}:{port}/ (Ctrl+C to stop)", flush=True)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    jobs = JobQueue(args.jobs_dir)
     try:
-        server.serve_forever()
+        with JobServer((args.host, args.port), jobs) as server:
+            host, port = server.server_address[:2]
+            print(f"Serving on http://{host}:{port}/ (Ctrl+C to stop)", flush=True)
+            server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        print("Stopping.", flush=True)
     finally:
-        server.server_close()
+        jobs.close(STOP_WAIT_SECONDS)
+        if jobs.alive:
+            print("A job is still running; exiting when its current step ends.", flush=True)
     return 0
