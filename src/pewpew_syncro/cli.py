@@ -17,34 +17,42 @@ from pewpew_syncro.tools import ToolError
 EXPECTED_ERRORS = (ToolError, FfmpegError, TranslationError, ValueError, OSError)
 
 
-def build_parser() -> argparse.ArgumentParser:
+def add_model_options(parser: argparse.ArgumentParser) -> None:
+    """Add the language and model options shared with the benchmark command."""
     defaults = Config(input_video=Path())
-    parser = argparse.ArgumentParser(
-        prog="pewpew-syncro",
-        description="Transcribe and translate a video into subtitles.",
-    )
-    parser.add_argument("input_video", type=Path, help="video file to process")
     parser.add_argument("--source-lang", default=defaults.source_lang)
     parser.add_argument("--target-lang", default=defaults.target_lang)
     parser.add_argument("--asr-model", default=defaults.asr_model)
     parser.add_argument("--asr-beams", type=int, default=defaults.asr_num_beams, help="Whisper beams (1 = greedy)")
     parser.add_argument("--asr-batch-size", type=int, default=defaults.asr_batch_size)
     parser.add_argument("--translation-model", default=defaults.translation_model)
-    parser.add_argument("--output-dir", type=Path, default=defaults.output_dir)
+
+
+def model_options(args: argparse.Namespace) -> dict[str, object]:
+    """The Config fields set by add_model_options."""
+    return {
+        "source_lang": args.source_lang,
+        "target_lang": args.target_lang,
+        "asr_model": args.asr_model,
+        "asr_num_beams": args.asr_beams,
+        "asr_batch_size": args.asr_batch_size,
+        "translation_model": args.translation_model,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="pewpew-syncro",
+        description="Transcribe and translate a video into subtitles.",
+    )
+    parser.add_argument("input_video", type=Path, help="video file to process")
+    add_model_options(parser)
+    parser.add_argument("--output-dir", type=Path, default=Config(input_video=Path()).output_dir)
     return parser
 
 
 def config_from_args(args: argparse.Namespace) -> Config:
-    return Config(
-        input_video=args.input_video,
-        source_lang=args.source_lang,
-        target_lang=args.target_lang,
-        asr_model=args.asr_model,
-        asr_num_beams=args.asr_beams,
-        asr_batch_size=args.asr_batch_size,
-        translation_model=args.translation_model,
-        output_dir=args.output_dir,
-    )
+    return Config(input_video=args.input_video, output_dir=args.output_dir, **model_options(args))
 
 
 def print_progress(number: int, total: int, name: str) -> None:

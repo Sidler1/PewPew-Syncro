@@ -29,6 +29,7 @@ cuda = [
 pewpew-syncro = "pewpew_syncro.cli:main"
 pewpew-syncro-web = "pewpew_syncro.web.server:main"
 pewpew-syncro-fetch-clips = "pewpew_syncro.benchmarks.fetch:main"
+pewpew-syncro-bench = "pewpew_syncro.benchmarks.bench:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

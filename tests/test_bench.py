@@ -1,0 +1,220 @@
+import json
+import threading
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from pewpew_syncro.benchmarks import bench
+from pewpew_syncro.benchmarks.bench import GIB, ClipInput, Reading
+from pewpew_syncro.config import Config
+from pewpew_syncro.pipeline import Pipeline
+from pewpew_syncro.steps.base import Segment
+
+JA = [Segment(0.0, 2.0, "こんにちは"), Segment(3.0, 5.0, "さようなら")]
+DE = [Segment(0.0, 2.0, "Hallo"), Segment(3.0, 5.0, "Tschüss")]
+LIMIT = 8 * GIB
+VIDEO = Path("clip.mkv")
+
+
+class FakeStep:
+    def __init__(self, name, **changes):
+        self.name, self.changes, self.ran = name, changes, False
+
+    def run(self, context):
+        self.ran = True
+        return replace(context, **self.changes)
+
+
+def fake_pipeline(config):
+    steps = [
+        FakeStep("extract_audio"),
+        FakeStep("transcribe", segments=[Segment(0.5, 2.0, "こんにちは"), Segment(3.0, 5.5, "さようなら")]),
+        FakeStep("translate", translated_segments=DE),
+        FakeStep("write_srt"),
+    ]
+    return Pipeline(steps)
+
+
+def fake_meter(peaks):
+    @contextmanager
+    def meter(step_name, config):
+        yield Reading("fake", peaks.get(step_name))
+
+    return meter
+
+
+def fake_clock(*ticks):
+    values = iter(ticks)
+    return lambda: next(values)
+
+
+def run_clip(peaks, clock):
+    clip = ClipInput("clip-a", VIDEO, JA, DE)
+    return bench.benchmark_clip(
+        clip, Config(input_video=VIDEO), LIMIT,
+        build_pipeline=fake_pipeline, meter=fake_meter(peaks), clock=clock,
+    )
+
+
+def test_benchmark_clip_measures_stage_one_steps_only():
+    result = run_clip({"transcribe": 7 * GIB, "translate": 9 * GIB}, fake_clock(0, 1, 1, 4, 4, 10))
+    assert [(s.name, s.seconds) for s in result.steps] == [
+        ("extract_audio", 1), ("transcribe", 3), ("translate", 6),
+    ]
+    assert [s.over_limit for s in result.steps] == [False, False, True]
+    assert result.steps[2].vram_bytes == 9 * GIB
+
+
+def test_benchmark_clip_scores_against_references():
+    result = run_clip({}, fake_clock(*range(6)))
+    section = bench.clip_section(result)
+    assert section["cer"] == 0.0
+    assert section["chrf"] == 100.0
+    assert section["timing"]["matched"] == 2
+    assert section["timing"]["mean_start"] == 0.25
+    assert section["timing"]["max_end"] == 0.5
+
+
+def test_report_has_settings_backend_clips_and_total():
+    first = run_clip({"transcribe": 7 * GIB, "translate": 9 * GIB}, fake_clock(0, 1, 1, 4, 4, 10))
+    second = run_clip({"transcribe": 6 * GIB}, fake_clock(0, 2, 2, 3, 3, 4))
+    report = bench.build_report(
+        "preset", Config(input_video=VIDEO, asr_num_beams=3), 8.0, [first, second],
+        {"clip-c": "not fetched"}, {}, {"torch": "2.15.0"},
+        datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+    )
+    report = json.loads(json.dumps(report))
+    assert report["label"] == "preset"
+    assert report["timestamp"] == "2026-12-01T12:00:00+00:00"
+    assert report["settings"]["asr_num_beams"] == 3
+    assert report["settings"]["translation_model"] == "translategemma:12b"
+    assert "input_video" not in report["settings"]
+    assert report["backend"] == {"torch": "2.15.0"}
+    assert set(report["clips"]) == {"clip-a"}
+    assert report["skipped"] == {"clip-c": "not fetched"}
+    total = report["total"]
+    assert total["seconds"] == 10 + 4
+    assert total["steps"]["transcribe"]["seconds"] == 3 + 1
+    assert total["steps"]["transcribe"]["vram_gib"] == 7.0
+    assert total["steps"]["translate"]["vram_source"] == "fake"
+    assert total["steps"]["extract_audio"]["vram_bytes"] is None
+    assert total["over_limit"] is True
+    assert report["over_limit"] is True
+
+
+def test_table_flags_steps_above_the_limit_and_shows_na():
+    result = run_clip({"translate": 9 * GIB}, fake_clock(0, 1, 1, 4, 4, 10))
+    report = bench.build_report(
+        None, Config(input_video=VIDEO), 8.0, [result], {}, {}, {},
+        datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    lines = bench.format_report(report).splitlines()
+    translate = [line for line in lines if " translate " in line]
+    assert len(translate) == 2  # the clip and TOTAL
+    assert all(line.endswith("9.00  !! >8GB") for line in translate)
+    extract = next(line for line in lines if " extract_audio " in line)
+    assert "n/a" in extract and "!!" not in extract
+    assert lines[-1].startswith("TOTAL")
+
+
+def test_clip_below_limit_is_not_flagged():
+    result = run_clip({"transcribe": 8 * GIB}, fake_clock(*range(6)))
+    assert not any(step.over_limit for step in result.steps)
+    assert "!!" not in bench.format_report(
+        bench.build_report(None, Config(input_video=VIDEO), 8.0, [result], {}, {}, {},
+                           datetime(2026, 12, 1, tzinfo=timezone.utc))
+    )
+
+
+def test_combine_timing_weights_means_by_matched_cues():
+    one = {"mean_start": 1.0, "max_start": 2.0, "mean_end": 0.0, "max_end": 0.0, "matched": 1, "unmatched": 1}
+    three = {"mean_start": 3.0, "max_start": 4.0, "mean_end": 1.0, "max_end": 3.0, "matched": 3, "unmatched": 0}
+    none = {"mean_start": None, "max_start": None, "mean_end": None, "max_end": None, "matched": 0, "unmatched": 2}
+    assert bench.combine_timing([one, three, none]) == {
+        "mean_start": 2.5, "max_start": 4.0, "mean_end": 0.75, "max_end": 3.0, "matched": 4, "unmatched": 3,
+    }
+
+
+def test_ollama_vram_reads_the_configured_model():
+    ps = {"models": [
+        {"name": "other:7b", "size_vram": 1},
+        {"name": "llama3:latest", "size_vram": 5 * GIB},
+    ]}
+    assert bench.ollama_vram(ps, "llama3") == 5 * GIB
+    assert bench.ollama_vram(ps, "translategemma:12b") is None
+    assert bench.ollama_vram({}, "llama3") is None
+
+
+def test_ollama_peak_keeps_the_largest_value_polled(monkeypatch):
+    sizes = iter([5 * GIB, 3 * GIB])
+    polled = threading.Event()
+
+    def fake_get_json(url):
+        assert url == "http://ollama/api/ps"
+        value = next(sizes, 3 * GIB)
+        polled.set()
+        return {"models": [{"name": "m:1", "size_vram": value}]}
+
+    monkeypatch.setattr(bench, "_get_json", fake_get_json)
+    with bench.ollama_peak("http://ollama", "m:1", interval=0.001) as reading:
+        polled.wait()
+    assert reading.bytes == 5 * GIB
+    assert reading.source == bench.OLLAMA_SOURCE
+
+
+def test_ollama_peak_is_none_when_the_model_is_never_seen(monkeypatch):
+    seen = threading.Event()
+
+    def fake_get_json(url):
+        seen.set()
+        return {"models": []}
+
+    monkeypatch.setattr(bench, "_get_json", fake_get_json)
+    with bench.ollama_peak("http://ollama", "m:1", interval=0.001) as reading:
+        seen.wait()
+    assert reading.bytes is None
+
+
+def write_clip(clips, media, name, ja="1\n00:00:00,000 --> 00:00:01,000\nあ\n", de="1\n00:00:00,000 --> 00:00:01,000\nA\n", fetched=True):
+    folder = clips / name
+    folder.mkdir(parents=True)
+    (folder / "metadata.json").write_text("{}")
+    if ja is not None:
+        (folder / "ja.srt").write_text(ja, encoding="utf-8")
+    if de is not None:
+        (folder / "de.srt").write_text(de, encoding="utf-8")
+    if fetched:
+        (media / name).mkdir(parents=True)
+        (media / name / "clip.mkv").write_bytes(b"")
+
+
+def test_find_clips_skips_unfetched_and_clips_without_references(tmp_path):
+    clips, media = tmp_path / "clips", tmp_path / "media"
+    write_clip(clips, media, "good")
+    write_clip(clips, media, "not-fetched", fetched=False)
+    write_clip(clips, media, "empty-ja", ja="")
+    write_clip(clips, media, "no-de", de=None)
+    found, skipped = bench.find_clips(clips, media)
+    assert [clip.name for clip in found] == ["good"]
+    assert found[0].ja == [Segment(0.0, 1.0, "あ")]
+    assert set(skipped) == {"not-fetched", "empty-ja", "no-de"}
+    assert "fetched" in skipped["not-fetched"]
+    assert "ja.srt" in skipped["empty-ja"]
+    assert "de.srt" in skipped["no-de"]
+
+
+def test_find_clips_honours_the_subset(tmp_path):
+    clips, media = tmp_path / "clips", tmp_path / "media"
+    write_clip(clips, media, "a")
+    write_clip(clips, media, "b")
+    found, skipped = bench.find_clips(clips, media, ["b"])
+    assert [clip.name for clip in found] == ["b"]
+    assert skipped == {}
+
+
+def test_main_rejects_unknown_clip():
+    with pytest.raises(SystemExit):
+        bench.main(["--clips", "no-such-clip"])

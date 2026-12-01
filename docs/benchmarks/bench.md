@@ -1,0 +1,104 @@
+# Benchmark command
+
+`pewpew-syncro-bench` runs stage 1 of the pipeline (`extract_audio`, `transcribe`, `translate`; the same steps and checks as `pewpew-syncro`) on every [fetched clip](clips.md), scores the result with the [metrics](metrics.md) and measures runtime and peak VRAM per step. Use it to compare settings (models, beams, batch size) on the same clips.
+
+**The numbers are relative.** The reference subtitles are not human-checked: `ja.srt` is drafted from three ASR models and `de.srt` is machine-translated from it (see [clips.md](clips.md#open-points)). A CER or chrF of 0 is neither reachable nor the goal. Compare runs with each other, on the same clips, and do not read a single value as the true error rate. See [Reading the numbers](#reading-the-numbers).
+
+## Prerequisites
+
+1. The install guide for your GPU is done ([AMD](../install-rocm.md) or [NVIDIA](../install-cuda.md)).
+2. The clips are fetched and cut; they are not part of the repository:
+   ```bash
+   uv run --extra rocm pewpew-syncro-fetch-clips   # or --extra cuda
+   ```
+   Use `--only NAME ...` to fetch a subset (the sources are about 3.4 GB in total).
+3. Ollama is running and has the translation model, by default `ollama pull translategemma:12b`. Without it the check fails before any work is done.
+
+## Run
+
+```bash
+uv run --extra rocm pewpew-syncro-bench   # or --extra cuda
+```
+
+A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de.srt` is missing or empty. A clip that fails is reported, the others still run, and the exit code is 1. The command exits with 0 otherwise, also when a step is above the VRAM limit, unless `--fail-over-limit` is given. Without a clip to run it exits with 1 and writes nothing.
+
+| Option | Meaning |
+| --- | --- |
+| `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
+| `--clips NAME ...` | Benchmark only these clips |
+| `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
+| `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
+| `--label NAME` | Name of the settings preset, stored in the JSON |
+| `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
+| `--fail-over-limit` | Exit with 1 when a step is above the limit |
+
+## Compare runs
+
+Run each preset on the same clips and give it a `--label`. The label is only stored; it does not change any setting.
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --label fast --asr-beams 1
+uv run --extra rocm pewpew-syncro-bench --label best-quality --asr-beams 5 --asr-batch-size 1
+```
+
+Every run writes its own file in `benchmarks/results/` (git-ignored; the name is the UTC start time, so files sort by date). Compare the files by the same keys, for example `total.cer`, `total.chrf`, `total.seconds` and `total.steps.<step>.vram_gib`. `settings` and `backend` in each file say what produced the numbers, so two files are only comparable when they ran on the same clips and the same machine.
+
+## Output
+
+The console shows two aligned tables, each with a `TOTAL` row:
+
+1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues and runtime in seconds.
+2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
+
+In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, runtime is summed per step, and VRAM is the maximum over the clips.
+
+### JSON
+
+| Key | Content |
+| --- | --- |
+| `timestamp`, `label` | UTC start time (ISO 8601) and the `--label` value (`null` when not given) |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `ollama_host`, `device`, plus `vram_limit_gb` and `vram_unit` |
+| `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
+| `clips` | One entry per clip that ran, see below |
+| `total` | The same entry over all clips (`null` when no clip ran) |
+| `skipped` | Clip name to the reason it was not run |
+| `failed` | Clip name to the error message |
+| `over_limit` | `true` when any step of any clip is above the limit |
+
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source` and `over_limit`. `vram_bytes` and `vram_gib` are `null` when nothing could be measured.
+
+## Reading the numbers
+
+### CER (Japanese transcript, lower is better)
+
+Character error rate of the ASR text against `ja.srt`: character edit distance divided by the length of the reference. 0 means identical, 0.1 means about one error per ten reference characters. It can exceed 1 when the transcript is much longer than the reference (for example hallucinated text). Both texts are normalised first with Unicode NFKC and casefolding, then whitespace, control characters and punctuation (including `、。！？「」…`) are dropped, so spacing and punctuation never count as errors. It compares text only, not timing.
+
+### chrF (German translation, 0 to 100, higher is better)
+
+Character n-gram F-score of the translation against `de.srt`: n-grams of order 1 to 6, beta 2 (recall counts more than precision), whitespace removed, as in Popović 2015 and the sacrebleu defaults. It is computed over the whole text of a clip, not per cue, so it does not depend on how the cues are split. The translation is made from the ASR transcript, not from `ja.srt`, so ASR errors lower chrF as well. Punctuation and case are kept. Several valid translations of one sentence differ, so even a perfect system scores below 100.
+
+### Timing deviation (seconds, lower is better)
+
+Each `ja.srt` cue is matched to the transcript segment that overlaps it most. The deviation is the absolute difference of start times and of end times. The tables show mean/max over the matched cues. A cue without any overlapping segment is `unmatched` and is not part of the means. A high `unmatched` count points to speech the ASR missed (or reference cues the ASR left out on purpose, such as noise). Segments that are split or merged differently from the reference cues raise the deviation without being wrong.
+
+### Runtime
+
+Seconds measured with `time.perf_counter` around each step, including model loading. The models are loaded again for every clip. `seconds` of a clip and of `total` is the sum of the three steps, not the wall time of the run.
+
+### Peak VRAM and the limit
+
+| Step | Source (`vram_source`) |
+| --- | --- |
+| `transcribe` | `torch.cuda.max_memory_allocated` after `reset_peak_memory_stats` (CUDA and ROCm builds). It counts tensors torch allocated, not cached or other processes' memory. `n/a` without a GPU. |
+| `translate` | Ollama runs the model, torch does not see it. The command polls Ollama's `/api/ps` every 0.5 s during the step and reports the largest `size_vram` of the translation model. The model is unloaded when the step ends, so a very short step can be missed (`n/a`). |
+| `extract_audio` | No GPU use; `n/a`, `vram_source` is `null`. |
+
+The two sources measure different things, so compare VRAM only within the same step. The default limit is 8 GiB (`--vram-limit-gb`), because the steps run one after another and each must fit alone on the card. A step above the limit gets `!! >8GB` in the table and `over_limit: true` in the JSON. With `--fail-over-limit` the exit code is 1.
+
+## Reference quality
+
+- `ja.srt` is machine-reconciled from three ASR models (Whisper large-v3, ReazonSpeech, NeMo Parakeet-ja) and not checked by a Japanese speaker. Cues the models disagreed on are listed in `uncertain_cues` of the clip's `metadata.json`. Because Whisper large-v3 is one of the three and also the default ASR model, the CER of that model is probably better than that of an unrelated model.
+- Passages without speech the reference left out (music, singing, noise; `not_transcribed` in `metadata.json`) count as errors when the ASR writes text there.
+- `de.srt` is machine-translated from `ja.srt` and not checked by a German speaker. chrF measures the similarity to that translation, not whether the German is correct.
+- The cue times are machine-made too: speech spans come from Silero VAD, the same VAD the pipeline uses, and long cues were split at Parakeet token times. Timing deviation therefore shows agreement with these spans, not with a human's judgement.
+- The 1930s optical sound is noisy and narrow-band, so results are harder than for modern material and should only be compared between runs.
