@@ -34,7 +34,7 @@ The reference subtitles of a clip belong in its folder next to the metadata: `be
 
 | Name | Source | Length | Role |
 | --- | --- | --- | --- |
-| `norakuro-1934` | Corporal Norakuro (1934), cartoon | 2:30 | Anime-style ancestor with music and effects (soundtrack not yet confirmed) |
+| `norakuro-1934` | Corporal Norakuro (1934), cartoon | 2:30 | Anime-style ancestor; **silent** (audio track is digital silence), must be replaced |
 | `humanity-balloons-1937` | Humanity and Paper Balloons (1937) | 2:30 | Several speakers, fast dialogue, noisy optical sound |
 | `mr-thank-you-1936` | Mr. Thank You (1936) | 2:30 | Several speakers, music and effects under speech |
 | `sisters-gion-1936` | Sisters of the Gion (1936) | 2:30 | Quiet passage, restored sound |
@@ -43,8 +43,8 @@ All four are public domain films hosted on Wikimedia Commons (template PD-Japan-
 
 ## Open points
 
-- **Time ranges are provisional.** They were chosen from the film lengths without listening, because the sandbox that prepared them had no media access. Run `--probe`, listen, and adjust `start` and `end` in `metadata.json` until each clip shows its scenario. Set `status` to `confirmed` afterwards.
-- **No verified sound anime.** Nothing under a clearly free licence with Japanese speech, music and effects was found. `norakuro-1934` is the closest; if `--probe` reports no audio or no speech, replace it. Rejected: *Momotaro: Sacred Sailors* (1945), because the Commons test (director dead more than 38 years) fails for its director (died 2010) and the archive.org public domain mark is the uploader's statement only; the modern CC BY 3.0 anime shorts on Commons (Tanuki Musume Ponko, Mimi-chan, Elegy) had their audio removed.
-- **References are not written yet.** No source has Japanese subtitles. `ja.srt` and `de.srt` are made by hand: ASR draft corrected by a Japanese speaker, then a German translation. They are released under CC0. Place them in `benchmarks/clips/<name>/`.
+- **Time ranges.** The three clips with sound were checked with `--probe` and three ASR models (contain Japanese speech); nobody has listened to them yet. `sisters-gion-1936` is dense dialogue, not the quiet scene planned.
+- **`norakuro-1934` has no sound.** The whole source audio track is digital silence (-91 dB), so the clip cannot benchmark ASR and its `ja.srt` is empty. It has to be replaced; no free sound anime has been found. Rejected: *Momotaro: Sacred Sailors* (1945), because the Commons test (director dead more than 38 years) fails for its director (died 2010) and the archive.org public domain mark is the uploader's statement only; the modern CC BY 3.0 anime shorts on Commons (Tanuki Musume Ponko, Mimi-chan, Elegy) had their audio removed.
+- **`ja.srt` is machine-reconciled, not human-checked.** No source has Japanese subtitles. Three ASR models (Whisper large-v3, ReazonSpeech zipformer, NeMo Parakeet-ja, run with sherpa-onnx) decoded each speech segment and the text was reconciled by comparing them. `references.ja` in each `metadata.json` records models, method, date, the cues the models disagreed on (`uncertain_cues`) and the passages left out (`not_transcribed`: music, singing, noise). A Japanese speaker should check the uncertain cues. `de.srt` is not written yet. Both are released under CC0 next to `metadata.json`.
 - **Burned-in subtitles.** Some Commons files are modern encodes of restored prints. Check a frame of each cut for hard-coded subtitles before use.
 - The 1930s optical sound is noisy and narrow-band; results are harder than for modern anime and should be compared only between pipeline versions.

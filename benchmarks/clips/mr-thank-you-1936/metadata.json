@@ -18,13 +18,13 @@
     "size_bytes": 1430319110,
     "sha1": "144813d2a471efd6efb0533fffcbb4b26f7bc598",
     "sha1_origin": "Wikimedia Commons API, imageinfo, read 2026-12-01",
-    "sha256": null,
-    "sha256_status": "unverified: the sandbox that wrote this file could not download; run pewpew-syncro-fetch-clips --pin once"
+    "sha256": "906d6d907e6f57106e0a8cf285c5ef52a0d8f63403b5914f3ef95fd4f1900bb1",
+    "sha256_status": "verified by pewpew-syncro-fetch-clips --pin"
   },
   "time_range": {
     "start": "00:06:00",
     "end": "00:08:30",
-    "status": "provisional: chosen from the film length (76 min) without listening; confirm with pewpew-syncro-fetch-clips --probe and by ear"
+    "status": "audio checked by silence probe and three ASR models: contains clear Japanese speech; range kept; not listened to by a human"
   },
   "covers": {
     "anime_style_with_music_effects": false,
@@ -34,9 +34,40 @@
     "other": "Live action on a moving bus: engine, horn and background music under speech (music and effects bed). 1936 optical sound."
   },
   "references": {
-    "ja_srt": "Self-made: draft from the pipeline's ASR, then corrected by a Japanese speaker against the audio. The Commons page has no timed text.",
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "Self-made, no existing Japanese subtitles. Speech found by Silero VAD, decoded by three independent ASR models on CPU (sherpa-onnx 2.0.3), then reconciled by an AI model (Claude) into one cue per utterance.",
+      "draft_models": [
+        "Whisper large-v3 (sherpa-onnx int8 export, sherpa-onnx-whisper-large-v3 from the k2-fsa/sherpa-onnx asr-models release, greedy decoding, language ja): draft",
+        "ReazonSpeech k2-v2 zipformer (sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01, int8): second pass",
+        "NVIDIA NeMo Parakeet-TDT-CTC 0.6B ja (sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8, CTC head): third pass and token timestamps"
+      ],
+      "checking": "Every cue was compared across the three hypotheses; the text follows the majority and is normalised (kanji, punctuation, Kansai-dialect forms). Long segments were split at the sentence times of the Parakeet CTC tokens. Each cue window was confirmed to contain audio (at least 60 % of 10 ms frames above -45 dB). NO human listened to the audio: this is a machine-reconciled reference, not a native speaker's transcription.",
+      "date": "2026-12-01",
+      "status": "machine-reconciled, awaiting a check by a Japanese speaker",
+      "cue_count": 24,
+      "uncertain_cues": [10, 16, 23],
+      "not_transcribed": [
+        {
+          "start": "00:00:32.0",
+          "end": "00:00:37.4",
+          "reason": "engine and road noise, no speech"
+        },
+        {
+          "start": "00:00:55.0",
+          "end": "00:01:19.9",
+          "reason": "music, engine noise and non-speech sounds; only interjections recognised"
+        },
+        {
+          "start": "00:01:55.0",
+          "end": "00:02:30.0",
+          "reason": "music and engine noise, only interjections recognised"
+        }
+      ],
+      "notes": "Clearest of the three clips; the three models mostly agree."
+    },
     "de_srt": "Self-made: translated by a German speaker from the corrected ja.srt; a machine draft may be used as a starting point.",
     "licence_of_references": "CC0, released with this repository",
-    "status": "not written yet"
+    "status": "ja.srt: machine-reconciled draft (see ja); de.srt: not written yet"
   }
 }
