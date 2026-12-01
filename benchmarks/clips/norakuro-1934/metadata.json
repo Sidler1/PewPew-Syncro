@@ -1,0 +1,41 @@
+{
+  "name": "norakuro-1934",
+  "title": "Corporal Norakuro (Norakuro Gocho, 1934), cartoon, excerpt",
+  "source_page_url": "https://commons.wikimedia.org/wiki/File:Yasuji_Murata-_Corporal_Norakuro_(1934).ogv",
+  "original_source": "National Film Archive of Japan via Internet Archive, as stated on the Commons page",
+  "licence": {
+    "name": "Public domain (Commons template PD-Japan-film)",
+    "url": "https://commons.wikimedia.org/wiki/Template:PD-Japan-film",
+    "proof": {
+      "page": "https://commons.wikimedia.org/wiki/File:Yasuji_Murata-_Corporal_Norakuro_(1934).ogv",
+      "quote": "This pre-1953 Japanese film or image thereof, directed by a person who died more than 38 years ago, is now in the public domain.",
+      "accessed": "2026-12-01"
+    },
+    "reasoning": "Director Yasuji Murata died more than 38 years ago. The 1934 film also left Japanese copyright long before 1996, so US copyright was not restored. This is the project's reading of the Commons statement, not legal advice."
+  },
+  "source": {
+    "download_url": "https://upload.wikimedia.org/wikipedia/commons/9/9e/Yasuji_Murata-_Corporal_Norakuro_%281934%29.ogv",
+    "size_bytes": 42501187,
+    "sha1": "e0a8491164565e6c721b322e69b31f873f8524d0",
+    "sha1_origin": "Wikidata checksum (P4092) shown on the Commons file page",
+    "sha256": null,
+    "sha256_status": "unverified: the sandbox that wrote this file could not download; run fetch_clips.py --pin once"
+  },
+  "time_range": {
+    "start": "00:03:00",
+    "end": "00:05:30",
+    "status": "provisional: chosen from the film length (10 min 59 s) without listening; confirm with fetch_clips.py --probe and by ear"
+  },
+  "covers": {
+    "anime_style_with_music_effects": "Cartoon (anime ancestor) with soundtrack; whether it has Japanese speech and effects is NOT confirmed, the Commons page does not say. If --probe finds no audio stream or no speech, replace this clip.",
+    "several_speakers": "expected: several cartoon characters",
+    "fast_dialogue": false,
+    "quiet": false
+  },
+  "references": {
+    "ja_srt": "Self-made: draft from the pipeline's ASR, then corrected by a Japanese speaker against the audio. No existing subtitles (the Commons page has no TimedText).",
+    "de_srt": "Self-made: translated by a German speaker from the corrected ja.srt; a machine draft may be used as a starting point.",
+    "licence_of_references": "CC0, released with this repository",
+    "status": "not written yet"
+  }
+}

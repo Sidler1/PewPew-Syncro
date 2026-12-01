@@ -1,0 +1,42 @@
+{
+  "name": "mr-thank-you-1936",
+  "title": "Mr. Thank You (Arigato-san, 1936), excerpt",
+  "source_page_url": "https://commons.wikimedia.org/wiki/File:Mr._Thank_You_(1936)_by_Hiroshi_Shimizu.webm",
+  "original_source": "Internet Archive item mr.-thank-you-1936-by-hiroshi-shimizu, as stated on the Commons page",
+  "licence": {
+    "name": "Public domain (Commons template PD-Japan-film)",
+    "url": "https://commons.wikimedia.org/wiki/Template:PD-Japan-film",
+    "proof": {
+      "page": "https://commons.wikimedia.org/wiki/File:Mr._Thank_You_(1936)_by_Hiroshi_Shimizu.webm",
+      "quote": "This pre-1953 Japanese film or image thereof, directed by a person who died more than 38 years ago, is now in the public domain.",
+      "accessed": "2026-12-01"
+    },
+    "reasoning": "Director Hiroshi Shimizu died in 1966. The 1936 film left Japanese copyright before 1996, so US copyright was not restored (the page has no US block; this is the project's reading, not legal advice). The file is a modern encode (upload comment: 1080p WEBRip x264 AAC), so check for burned-in subtitles."
+  },
+  "source": {
+    "download_url": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Mr._Thank_You_%281936%29_by_Hiroshi_Shimizu.webm",
+    "size_bytes": 1430319110,
+    "sha1": "144813d2a471efd6efb0533fffcbb4b26f7bc598",
+    "sha1_origin": "Wikimedia Commons API, imageinfo, read 2026-12-01",
+    "sha256": null,
+    "sha256_status": "unverified: the sandbox that wrote this file could not download; run fetch_clips.py --pin once"
+  },
+  "time_range": {
+    "start": "00:06:00",
+    "end": "00:08:30",
+    "status": "provisional: chosen from the film length (76 min) without listening; confirm with fetch_clips.py --probe and by ear"
+  },
+  "covers": {
+    "anime_style_with_music_effects": false,
+    "several_speakers": "expected: driver and several bus passengers",
+    "fast_dialogue": false,
+    "quiet": false,
+    "other": "Live action on a moving bus: engine, horn and background music under speech (music and effects bed). 1936 optical sound."
+  },
+  "references": {
+    "ja_srt": "Self-made: draft from the pipeline's ASR, then corrected by a Japanese speaker against the audio. The Commons page has no timed text.",
+    "de_srt": "Self-made: translated by a German speaker from the corrected ja.srt; a machine draft may be used as a starting point.",
+    "licence_of_references": "CC0, released with this repository",
+    "status": "not written yet"
+  }
+}
