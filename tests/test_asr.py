@@ -1,3 +1,4 @@
+import contextlib
 import sys
 import types
 from pathlib import Path
@@ -11,8 +12,13 @@ from pewpew_syncro.steps.base import PipelineContext, Segment
 
 def fake_torch(monkeypatch, available):
     calls = []
-    cuda = types.SimpleNamespace(is_available=lambda: available, empty_cache=lambda: calls.append("empty"))
-    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    cuda = types.SimpleNamespace(
+        is_available=lambda: available,
+        empty_cache=lambda: calls.append("empty"),
+        max_memory_allocated=lambda: 3 * 2**30,
+    )
+    torch = types.SimpleNamespace(cuda=cuda, inference_mode=contextlib.nullcontext)
+    monkeypatch.setitem(sys.modules, "torch", torch)
     return calls
 
 
@@ -43,6 +49,30 @@ def test_release_empties_gpu_cache(monkeypatch):
     calls = fake_torch(monkeypatch, available=True)
     asr.release_gpu_memory()
     assert calls == ["empty"]
+
+
+def test_generate_kwargs_come_from_config_without_duplicate_suppress_args():
+    config = Config(input_video=Path("a.mp4"), source_lang="en", asr_num_beams=3)
+    kwargs = asr.generate_kwargs(config)
+    assert (kwargs["language"], kwargs["task"], kwargs["num_beams"]) == ("en", "transcribe", 3)
+    assert "generation_config" not in kwargs
+    assert "suppress_tokens" not in kwargs and "begin_suppress_tokens" not in kwargs
+
+
+def test_transcribe_passes_batch_size_and_generate_kwargs(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    seen = {}
+
+    def fake_asr(inputs, **kwargs):
+        seen.update(kwargs, count=len(inputs))
+        return [{"chunks": [{"timestamp": (0.0, 1.0), "text": "a"}]}]
+
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4)
+    audio = [0.0] * (asr.SAMPLE_RATE * 5)
+    segments = asr._transcribe(fake_asr, audio, [(1.0, 4.0)], config)
+    assert segments == [Segment(1.0, 2.0, "a")]
+    assert seen["batch_size"] == 4
+    assert seen["generate_kwargs"] == asr.generate_kwargs(config)
 
 
 def run_transcribe(monkeypatch, transcribe):

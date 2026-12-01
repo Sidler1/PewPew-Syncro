@@ -16,6 +16,8 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--source-lang` | `ja` | Spoken language (Whisper language code) |
 | `--target-lang` | `de` | Subtitle language |
 | `--asr-model` | `openai/whisper-large-v3` | Hugging Face Whisper checkpoint |
+| `--asr-beams` | `1` | Whisper beams; 1 is greedy and uses the least VRAM |
+| `--asr-batch-size` | `2` | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | `translategemma:12b` | Ollama model tag |
 | `--output-dir` | `output` | Directory for all results |
 

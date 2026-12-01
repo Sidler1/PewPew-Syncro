@@ -14,11 +14,9 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
 MAX_SPAN_SECONDS = 30  # Whisper window
-BATCH_SIZE = 8
 
 # Hallucination guards from docs/research/local-ai-stack.md.
-GENERATE_KWARGS = {
-    "task": "transcribe",
+HALLUCINATION_GUARDS = {
     "condition_on_prev_tokens": False,
     "compression_ratio_threshold": 1.35,
     "logprob_threshold": -1.0,
@@ -51,6 +49,16 @@ def select_device(requested: str) -> str:
     return "cpu"
 
 
+def generate_kwargs(config: Config) -> dict[str, Any]:
+    """The only generation arguments passed to Whisper."""
+    return {
+        **HALLUCINATION_GUARDS,
+        "task": "transcribe",
+        "language": config.source_lang,
+        "num_beams": config.asr_num_beams,
+    }
+
+
 def release_gpu_memory() -> None:
     """Free cached GPU memory (CUDA and ROCm builds); a no-op without torch."""
     gc.collect()
@@ -59,6 +67,7 @@ def release_gpu_memory() -> None:
     except ImportError:
         return
     if torch.cuda.is_available():
+        log.info("Peak GPU memory allocated: %.2f GiB", torch.cuda.max_memory_allocated() / 2**30)
         torch.cuda.empty_cache()
 
 
@@ -98,19 +107,22 @@ def _load_asr(config: Config, device: str) -> Any:
     )
 
 
-def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], language: str) -> list[Segment]:
+def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+    import torch
+
     inputs = [
         {"raw": audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], "sampling_rate": SAMPLE_RATE}
         for start, end in spans
     ]
     if not inputs:
         return []
-    results = asr(
-        inputs,
-        batch_size=BATCH_SIZE,
-        return_timestamps=True,
-        generate_kwargs={**GENERATE_KWARGS, "language": language},
-    )
+    with torch.inference_mode():
+        results = asr(
+            inputs,
+            batch_size=config.asr_batch_size,
+            return_timestamps=True,
+            generate_kwargs=generate_kwargs(config),
+        )
     segments: list[Segment] = []
     for (start, end), result in zip(spans, results):
         segments.extend(to_segments(result["chunks"], start, end))
@@ -128,9 +140,10 @@ class Transcribe:
             raise ValueError("Transcribe needs context.audio_path; run ExtractAudio first.")
         audio = _read_audio(context.audio_path)
         spans = _speech_spans(audio)
-        asr = _load_asr(config, select_device(config.device))
+        asr = None
         try:
-            segments = _transcribe(asr, audio, spans, config.source_lang)
+            asr = _load_asr(config, select_device(config.device))
+            segments = _transcribe(asr, audio, spans, config)
         finally:
             del asr
             release_gpu_memory()

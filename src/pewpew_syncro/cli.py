@@ -27,6 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-lang", default=defaults.source_lang)
     parser.add_argument("--target-lang", default=defaults.target_lang)
     parser.add_argument("--asr-model", default=defaults.asr_model)
+    parser.add_argument("--asr-beams", type=int, default=defaults.asr_num_beams, help="Whisper beams (1 = greedy)")
+    parser.add_argument("--asr-batch-size", type=int, default=defaults.asr_batch_size)
     parser.add_argument("--translation-model", default=defaults.translation_model)
     parser.add_argument("--output-dir", type=Path, default=defaults.output_dir)
     return parser
@@ -38,6 +40,8 @@ def config_from_args(args: argparse.Namespace) -> Config:
         source_lang=args.source_lang,
         target_lang=args.target_lang,
         asr_model=args.asr_model,
+        asr_num_beams=args.asr_beams,
+        asr_batch_size=args.asr_batch_size,
         translation_model=args.translation_model,
         output_dir=args.output_dir,
     )
@@ -48,8 +52,9 @@ def print_progress(number: int, total: int, name: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    config = config_from_args(build_parser().parse_args(argv))
+    args = build_parser().parse_args(argv)
     try:
+        config = config_from_args(args)
         if not config.input_video.is_file():
             raise FileNotFoundError(f"Input video not found: {config.input_video}")
         context = default_pipeline(config).run(PipelineContext(config), print_progress)
