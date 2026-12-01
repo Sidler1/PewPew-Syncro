@@ -9,10 +9,12 @@ Install the project first: [AMD (ROCm)](install-rocm.md) or [NVIDIA (CUDA)](inst
 ## Start
 
 ```bash
-uv run pewpew-syncro-web
+uv run --extra rocm pewpew-syncro-web     # NVIDIA: --extra cuda
 ```
 
-It prints `Serving on http://127.0.0.1:8000/`. Open that URL in a browser. Stop the server with Ctrl+C: queued jobs are marked "interrupted"; a running job cannot be interrupted, so the server exits once its current step ends.
+Always pass the extra: a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra rocm` (or `--extra cuda`).
+
+It prints `Serving on http://127.0.0.1:8000/ (Ctrl+C to stop)`. Open that URL in a browser. Ctrl+C (or SIGTERM) stops the server cleanly with exit code 0: queued jobs are marked "interrupted" and the worker thread is joined. A running job cannot be interrupted, so the server waits up to 5 seconds for it, then prints a note and exits once the current step ends.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

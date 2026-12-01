@@ -26,6 +26,8 @@ uv sync --extra cuda
 
 This installs Python 3.12, torch with CUDA 13.2 and the bundled ffmpeg. The `cuda` and `rocm` extras exclude each other.
 
+Run every command with the extra: `uv run --extra cuda …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra cuda`.
+
 ## 3. Ollama
 
 ```bash
@@ -51,9 +53,9 @@ To use another model, see [usage.md](usage.md#models).
 ## 5. Verify
 
 ```bash
-uv run python -c "import torch; print(torch.version.cuda, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+uv run --extra cuda python -c "import torch; print(torch.version.cuda, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ollama list
-uv run pewpew-syncro --help
+uv run --extra cuda pewpew-syncro --help
 ```
 
 The first command must print a CUDA version, `True` and your GPU name. `ollama list` must show `translategemma:12b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).

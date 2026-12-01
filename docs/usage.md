@@ -3,8 +3,10 @@
 Install first: [AMD (ROCm)](install-rocm.md) or [NVIDIA (CUDA)](install-cuda.md).
 
 ```bash
-uv run pewpew-syncro video.mkv
+uv run --extra rocm pewpew-syncro video.mkv     # NVIDIA: --extra cuda
 ```
+
+Always pass the extra (`--extra rocm` or `--extra cuda`): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra rocm` (or `--extra cuda`). The examples below use `rocm`.
 
 The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`, `translate`, `write_srt`, `mux_subtitles`. Before the first step it checks ffmpeg and Ollama.
 
@@ -16,12 +18,20 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--source-lang` | `ja` | Spoken language (Whisper language code) |
 | `--target-lang` | `de` | Subtitle language |
 | `--asr-model` | `openai/whisper-large-v3` | Hugging Face Whisper checkpoint |
-| `--asr-beams` | `1` | Whisper beams; 1 is greedy and uses the least VRAM |
+| `--asr-beams` | `1` | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | `2` | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | `translategemma:12b` | Ollama model tag |
 | `--output-dir` | `output` | Directory for all results |
 
-The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow.
+The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
+
+### VRAM on 16 GB cards
+
+The defaults (greedy, batch size 2) are chosen to fit a 16 GB card: the fp16 Whisper model takes about 3 GB and the decoder cache grows with beams times batch size. Increase them one at a time and watch the VRAM use; if recognition runs out of memory, go back to `--asr-beams 1` and lower `--asr-batch-size`. Whisper is released before the translation model is loaded, so the two never share the card.
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
+```
 
 ## Models
 
@@ -30,7 +40,7 @@ The Ollama address comes from the `OLLAMA_HOST` environment variable (default `h
 
 ```bash
 ollama pull qwen3:14b
-uv run pewpew-syncro video.mkv --translation-model qwen3:14b
+uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 ```
 
 ## Outputs
@@ -47,7 +57,7 @@ The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
 
 ## Web interface
 
-To upload videos in a browser instead, run `uv run pewpew-syncro-web`; see [web.md](web.md).
+To upload videos in a browser instead, run `uv run --extra rocm pewpew-syncro-web`; see [web.md](web.md).
 
 ## Troubleshooting
 
