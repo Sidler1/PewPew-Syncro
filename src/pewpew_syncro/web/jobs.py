@@ -95,8 +95,12 @@ class JobQueue:
         job_dir = self._job_dir(job.id)
         job_dir.mkdir(parents=True)
         if data is not None:
-            with (job_dir / name).open("wb") as out:
-                shutil.copyfileobj(data, out)
+            try:
+                with (job_dir / name).open("wb") as out:
+                    shutil.copyfileobj(data, out)
+            except BaseException:
+                shutil.rmtree(job_dir, ignore_errors=True)
+                raise
         with self._changed:
             self._jobs[job.id] = job
             snapshot = replace(job)

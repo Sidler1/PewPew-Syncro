@@ -43,6 +43,24 @@ For `video.mkv` and the defaults, in `output/`:
 
 The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
 
+## Web interface
+
+```bash
+uv run pewpew-syncro-web            # http://127.0.0.1:8000/
+uv run pewpew-syncro-web --host 0.0.0.0 --port 8080 --jobs-dir /data/jobs
+```
+
+Open the printed URL, pick a video and the languages (defaults `ja` → `de`) and upload. Jobs run one at a time in the background. The table refreshes every 2 seconds and shows `queued`, `running` (with step `n/total` and name), `done` or `failed` (with the error message). Finished jobs offer the `.srt` and the `.mkv` for download.
+
+Each job lives in `<jobs-dir>/<id>/` (default `web-jobs/`) with the upload and all results. Jobs are kept in memory only: after a restart the table is empty, the files stay on disk. There is no login; bind to a non-local address only on a trusted network.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/jobs?filename=...&source=ja&target=de` | Upload: the raw video is the request body. Returns the job (201) |
+| `GET /api/jobs`, `GET /api/jobs/<id>` | Job list and one job as JSON |
+| `GET /api/jobs/<id>/srt`, `/mkv` | Download; 404 until the job is done |
+| `GET /api/config` | Supported languages and the defaults |
+
 ## Troubleshooting
 
 Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the exit code is 1. No work is done when a check fails.

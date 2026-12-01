@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PewPew-Syncro</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
+  label { display: flex; flex-direction: column; font-size: .9rem; gap: .25rem; }
+  progress { width: 100%; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1.5rem; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #ccc; }
+  .queued { color: #666; } .running { color: #0a58ca; } .done { color: #198754; }
+  .failed { color: #b02a37; }
+  #message { color: #b02a37; min-height: 1.2rem; }
+</style>
+</head>
+<body>
+<h1>PewPew-Syncro</h1>
+<form id="upload">
+  <label>Video <input type="file" id="file" accept="video/*,.mkv" required></label>
+  <label>Source language <select id="source"></select></label>
+  <label>Target language <select id="target"></select></label>
+  <button type="submit" id="submit">Upload</button>
+</form>
+<progress id="bar" value="0" max="1" hidden></progress>
+<div id="message"></div>
+<table>
+  <thead><tr><th>File</th><th>Languages</th><th>Status</th><th>Step</th><th>Result</th></tr></thead>
+  <tbody id="jobs"></tbody>
+</table>
+<script>
+const $ = (id) => document.getElementById(id);
+
+function show(text) { $("message").textContent = text; }
+
+async function loadConfig() {
+  const config = await (await fetch("/api/config")).json();
+  for (const id of ["source", "target"]) {
+    for (const [code, name] of Object.entries(config.languages)) {
+      $(id).add(new Option(`${name} (${code})`, code));
+    }
+    $(id).value = config[id];
+  }
+}
+
+function cell(row, content) {
+  const td = row.insertCell();
+  if (typeof content === "string") td.textContent = content;
+  else if (content) td.append(content);
+  return td;
+}
+
+function link(job, kind) {
+  const a = document.createElement("a");
+  a.href = `/api/jobs/${job.id}/${kind}`;
+  a.textContent = `.${kind}`;
+  return a;
+}
+
+function render(jobs) {
+  const body = $("jobs");
+  body.replaceChildren();
+  for (const job of [...jobs].reverse()) {
+    const row = body.insertRow();
+    cell(row, job.filename);
+    cell(row, `${job.source_lang} → ${job.target_lang}`);
+    cell(row, job.status).className = job.status;
+    let step = "";
+    if (job.status === "running" && job.step) step = `${job.step_number}/${job.step_total} ${job.step}`;
+    if (job.status === "failed") step = job.error || "Failed";
+    cell(row, step);
+    const result = cell(row, null);
+    if (job.status === "done") result.append(link(job, "srt"), " ", link(job, "mkv"));
+  }
+}
+
+async function poll() {
+  try {
+    render(await (await fetch("/api/jobs")).json());
+  } catch (err) {
+    show("Server not reachable.");
+  }
+}
+
+$("upload").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const file = $("file").files[0];
+  if (!file) return;
+  const query = new URLSearchParams({
+    filename: file.name, source: $("source").value, target: $("target").value,
+  });
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", `/api/jobs?${query}`);
+  xhr.upload.onprogress = (e) => {
+    if (e.lengthComputable) { $("bar").max = e.total; $("bar").value = e.loaded; }
+  };
+  xhr.onloadend = () => {
+    $("bar").hidden = true;
+    $("submit").disabled = false;
+    if (xhr.status === 201) {
+      show("");
+      $("upload").reset();
+      $("source").value = $("source").dataset.default;
+      $("target").value = $("target").dataset.default;
+      poll();
+    } else {
+      let message = "Upload failed.";
+      try { message = JSON.parse(xhr.responseText).error; } catch (err) { /* keep default */ }
+      show(message);
+    }
+  };
+  show("");
+  $("bar").hidden = false;
+  $("bar").value = 0;
+  $("submit").disabled = true;
+  xhr.send(file);
+});
+
+loadConfig().then(() => {
+  for (const id of ["source", "target"]) $(id).dataset.default = $(id).value;
+  poll();
+  setInterval(poll, 2000);
+});
+</script>
+</body>
+</html>
