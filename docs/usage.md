@@ -59,6 +59,10 @@ The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
 
 To upload videos in a browser instead, run `uv run --extra rocm pewpew-syncro-web`; see [web.md](web.md).
 
+## Benchmark clips
+
+To fetch the licensed Japanese test clips, run `uv run --extra rocm pewpew-syncro-fetch-clips`; see [benchmarks/clips.md](benchmarks/clips.md).
+
 ## Troubleshooting
 
 Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the exit code is 1. No work is done when a check fails.
