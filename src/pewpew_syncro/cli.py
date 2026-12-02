@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from pewpew_syncro import glossary
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
@@ -48,11 +49,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("input_video", type=Path, help="video file to process")
     add_model_options(parser)
     parser.add_argument("--output-dir", type=Path, default=Config(input_video=Path()).output_dir)
+    parser.add_argument("--glossary", type=Path, help="file of fixed term translations, one 'ja = de' per line")
     return parser
 
 
 def config_from_args(args: argparse.Namespace) -> Config:
-    return Config(input_video=args.input_video, output_dir=args.output_dir, **model_options(args))
+    return Config(
+        input_video=args.input_video,
+        output_dir=args.output_dir,
+        glossary_path=args.glossary,
+        **model_options(args),
+    )
 
 
 def print_progress(number: int, total: int, name: str) -> None:
@@ -65,6 +72,8 @@ def main(argv: list[str] | None = None) -> int:
         config = config_from_args(args)
         if not config.input_video.is_file():
             raise FileNotFoundError(f"Input video not found: {config.input_video}")
+        if config.glossary_path:
+            glossary.load(config.glossary_path)  # fail on a bad file before the slow steps
         context = default_pipeline(config).run(PipelineContext(config), print_progress)
     except EXPECTED_ERRORS as err:
         print(f"Error: {err}", file=sys.stderr)

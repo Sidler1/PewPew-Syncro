@@ -21,6 +21,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--asr-beams` | `1` | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | `2` | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | `translategemma:12b` | Ollama model tag |
+| `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -42,6 +43,22 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ollama pull qwen3:14b
 uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 ```
+
+## Glossary
+
+A glossary pins how terms are translated, for example names. It is a UTF-8 text file with one `japanese = german` pair per line. The line is split at the first `=`; blank lines and lines starting with `#` are ignored, and the last entry wins when a term appears twice.
+
+```text
+# names
+桃太郎 = Momotaro
+鬼ヶ島 = Onigashima
+```
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --glossary glossary.txt
+```
+
+For each translation request only the entries whose Japanese term occurs in the batch or in its context lines (longer terms first) are added to the prompt. TranslateGemma reads at most 2048 input tokens, so entries that would not fit next to the subtitle lines are left out (logged at debug level). A missing file, a line without `=` or an empty side stops the run before any step starts, with the file and line number in the message.
 
 ## Outputs
 
