@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +13,7 @@ from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import GIB, ClipInput, Reading
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
-from pewpew_syncro.steps.base import Segment, TranslateStats
+from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
 
 JA = [Segment(0.0, 2.0, "こんにちは"), Segment(3.0, 5.0, "さようなら")]
 DE = [Segment(0.0, 2.0, "Hallo"), Segment(3.0, 5.0, "Tschüss")]
@@ -221,6 +222,49 @@ def test_ollama_peak_is_none_when_the_model_is_never_seen(monkeypatch):
     with bench.ollama_peak("http://ollama", "m:1", interval=0.001) as reading:
         seen.wait()
     assert reading.bytes is None
+
+
+def fake_torch(allocated, reserved, device_used, total=16 * GIB):
+    cuda = SimpleNamespace(
+        reset_peak_memory_stats=lambda: None,
+        max_memory_allocated=lambda: allocated,
+        max_memory_reserved=lambda: reserved,
+        mem_get_info=lambda: (total - device_used, total),
+    )
+    return SimpleNamespace(cuda=cuda)
+
+
+def measure_transcribe(monkeypatch, torch):
+    monkeypatch.setattr(bench, "_cuda_torch", lambda: torch)
+    results = []
+    step = bench.MeasuredStep(FakeStep("transcribe"), results, lambda name, config: bench.torch_peak(0.001), LIMIT, fake_clock(0, 1))
+    step.run(PipelineContext(Config(input_video=VIDEO)))
+    return results[0]
+
+
+@pytest.mark.parametrize(
+    ("reserved", "device_used", "peak"),
+    [(6 * GIB, 9 * GIB, 9 * GIB), (7 * GIB, 3 * GIB, 7 * GIB)],
+)
+def test_torch_peak_is_the_larger_of_reserved_and_device_used(monkeypatch, reserved, device_used, peak):
+    result = measure_transcribe(monkeypatch, fake_torch(4 * GIB, reserved, device_used))
+    assert result.vram_bytes == peak
+    assert result.vram_parts == {"allocated": 4 * GIB, "reserved": reserved, "device_used": device_used}
+
+
+def test_limit_check_uses_device_used_when_allocated_is_under_the_limit(monkeypatch):
+    result = measure_transcribe(monkeypatch, fake_torch(4 * GIB, 5 * GIB, 9 * GIB))
+    assert result.over_limit is True
+    step = bench._step_dict(result)
+    assert step["vram_allocated_bytes"] == 4 * GIB
+    assert step["vram_gib"] == 9.0
+
+
+def test_torch_peak_without_a_gpu_has_null_fields(monkeypatch):
+    result = measure_transcribe(monkeypatch, None)
+    assert result.over_limit is False
+    step = bench._step_dict(result)
+    assert [step[k] for k in ("vram_bytes", "vram_allocated_bytes", "vram_reserved_bytes", "vram_device_used_bytes")] == [None] * 4
 
 
 def write_clip(clips, media, name, ja="1\n00:00:00,000 --> 00:00:01,000\nあ\n", de="1\n00:00:00,000 --> 00:00:01,000\nA\n", fetched=True):

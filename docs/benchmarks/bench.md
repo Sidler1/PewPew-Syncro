@@ -68,7 +68,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `failed` | Clip name to the error message |
 | `over_limit` | `true` when any step of any clip is above the limit |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source` and `over_limit`. `vram_bytes` and `vram_gib` are `null` when nothing could be measured.
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
 
 ## Glossary comparison
 
@@ -137,11 +137,21 @@ Seconds measured with `time.perf_counter` around each step, including model load
 
 | Step | Source (`vram_source`) |
 | --- | --- |
-| `transcribe` | `torch.cuda.max_memory_allocated` after `reset_peak_memory_stats` (CUDA and ROCm builds). It counts tensors torch allocated, not cached or other processes' memory. `n/a` without a GPU. |
+| `transcribe` | The larger of `vram_reserved_bytes` and `vram_device_used_bytes`, see below. `n/a` without a GPU. |
 | `translate` | Ollama runs the model, torch does not see it. The command polls Ollama's `/api/ps` every 0.5 s during the step and reports the largest `size_vram` of the translation model. The model is unloaded when the step ends, so a very short step can be missed (`n/a`). |
 | `extract_audio` | No GPU use; `n/a`, `vram_source` is `null`. |
 
-The two sources measure different things, so compare VRAM only within the same step. The default limit is 8 GiB (`--vram-limit-gb`), because the steps run one after another and each must fit alone on the card. A step above the limit gets `!! >8GB` in the table and `over_limit: true` in the JSON. With `--fail-over-limit` the exit code is 1.
+The torch step (`transcribe`) records three values, all in bytes and measured per step (they are `null` for the other steps):
+
+| JSON key | Counts |
+| --- | --- |
+| `vram_reserved_bytes` | Peak of `torch.cuda.max_memory_reserved`: the pool of the caching allocator, which includes cached blocks that hold no tensor right now |
+| `vram_device_used_bytes` | Peak of the device's used memory, total minus free from `torch.cuda.mem_get_info`, sampled every 0.5 s during the step and once at its end. It includes the CUDA/HIP context and other processes on the card, so run the bench on an idle GPU |
+| `vram_allocated_bytes` | Peak of `torch.cuda.max_memory_allocated`: tensors only. Kept as a secondary value for comparison; it is not used for the peak |
+
+`vram_bytes` (and `vram_gib`) is the larger of the reserved and the device-used value, and it is what `--vram-limit-gb` and `--fail-over-limit` check. The three values are `null` on CPU or when nothing could be measured. CUDA and ROCm builds behave the same, as torch exposes both under `torch.cuda`.
+
+The two sources (torch and Ollama) measure different things, so compare VRAM only within the same step. The default limit is 8 GiB (`--vram-limit-gb`), because the steps run one after another and each must fit alone on the card. A step above the limit gets `!! >8GB` in the table and `over_limit: true` in the JSON. With `--fail-over-limit` the exit code is 1.
 
 ## Reference quality
 
