@@ -49,6 +49,7 @@ OLLAMA_STEPS = frozenset({"translate"})
 TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)"
 VRAM_PARTS = ("allocated", "reserved", "device_used")
 OLLAMA_SOURCE = "ollama /api/ps size_vram (maximum seen while polling during the step)"
+OLLAMA_PARTS = ("size", "size_vram", "cpu")
 POLL_INTERVAL_S = 0.5
 EPISODE_S = 24 * 60
 BLOCK_START = "===== PEWPEW BENCH REPORT ====="
@@ -78,6 +79,15 @@ class StepResult:
     vram_source: str | None
     over_limit: bool
     vram_parts: dict[str, int | None] = field(default_factory=dict)
+
+    @property
+    def cpu_bytes(self) -> int:
+        """Share of the Ollama model that ran on the CPU (size minus size_vram), 0 without offload."""
+        return self.vram_parts.get("cpu") or 0
+
+    @property
+    def offload(self) -> bool:
+        return self.cpu_bytes > 0
 
 
 @dataclass(frozen=True)
@@ -160,20 +170,31 @@ def torch_peak(interval: float = POLL_INTERVAL_S) -> Iterator[Reading]:
         reading.bytes = max(v for v in (reading.parts["reserved"], reading.parts["device_used"]) if v is not None)
 
 
-def ollama_vram(ps: dict, model: str) -> int | None:
-    """size_vram of the loaded model in an /api/ps answer, None when it is not loaded."""
+def ollama_sizes(ps: dict, model: str) -> tuple[int, int] | None:
+    """(size, size_vram) of the loaded model in an /api/ps answer, None when it is not loaded.
+
+    A missing size counts as fully in VRAM.
+    """
     wanted = _normalize_model(model)
     for entry in ps.get("models", []):
         if _normalize_model(entry.get("name") or entry.get("model") or "") == wanted:
-            return int(entry.get("size_vram", 0))
+            size_vram = int(entry.get("size_vram", 0))
+            return int(entry.get("size", size_vram)), size_vram
     return None
+
+
+def ollama_vram(ps: dict, model: str) -> int | None:
+    """size_vram of the loaded model in an /api/ps answer, None when it is not loaded."""
+    sizes = ollama_sizes(ps, model)
+    return None if sizes is None else sizes[1]
 
 
 @contextmanager
 def ollama_peak(base: str, model: str, interval: float = POLL_INTERVAL_S) -> Iterator[Reading]:
-    """Largest size_vram of `model` seen in /api/ps while the block runs.
+    """Largest size_vram of `model` seen in /api/ps while the block runs, with its size and CPU share.
 
     The translation step unloads the model when it ends, so it must be read during the step.
+    The parts hold the largest size, size_vram and CPU share (size minus size_vram) seen.
     """
     reading = Reading(OLLAMA_SOURCE)
     stop = threading.Event()
@@ -181,11 +202,14 @@ def ollama_peak(base: str, model: str, interval: float = POLL_INTERVAL_S) -> Ite
     def poll() -> None:
         while True:
             try:
-                value = ollama_vram(_get_json(f"{base}/api/ps"), model)
+                sizes = ollama_sizes(_get_json(f"{base}/api/ps"), model)
             except (OSError, ValueError):
-                value = None
-            if value is not None:
-                reading.bytes = max(reading.bytes or 0, value)
+                sizes = None
+            if sizes is not None:
+                size, size_vram = sizes
+                reading.bytes = max(reading.bytes or 0, size_vram)
+                for part, value in zip(OLLAMA_PARTS, (size, size_vram, max(0, size - size_vram))):
+                    reading.parts[part] = max(reading.parts.get(part) or 0, value)
             if stop.wait(interval):
                 return
 
@@ -382,11 +406,16 @@ def _step_dict(result: StepResult) -> dict[str, Any]:
         "vram_source": result.vram_source,
         **{f"vram_{part}_bytes": result.vram_parts.get(part) for part in VRAM_PARTS},
         "over_limit": result.over_limit,
+        "ollama_size_bytes": result.vram_parts.get("size"),
+        "ollama_size_vram_bytes": result.vram_parts.get("size_vram"),
+        "cpu_bytes": result.cpu_bytes,
+        "cpu_gib": round(result.cpu_bytes / GIB, 3),
+        "offload": result.offload,
     }
 
 
 def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
-    """Sum runtime per step over the clips; VRAM is the maximum, the limit flag is any."""
+    """Sum runtime per step over the clips; VRAM and CPU share are the maximum, the limit flag is any."""
     merged: dict[str, StepResult] = {}
     for steps in per_clip:
         for step in steps:
@@ -397,7 +426,7 @@ def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
             vram = [v for v in (old.vram_bytes, step.vram_bytes) if v is not None]
             parts = {
                 part: max((v for v in (old.vram_parts.get(part), step.vram_parts.get(part)) if v is not None), default=None)
-                for part in VRAM_PARTS
+                for part in dict.fromkeys([*VRAM_PARTS, *old.vram_parts, *step.vram_parts])
             }
             merged[step.name] = StepResult(
                 step.name,
@@ -455,6 +484,7 @@ def _section(
             "total": _factor(audio_seconds, total),
         },
         "over_limit": any(step.over_limit for step in steps),
+        "offload": any(step.offload for step in steps),
         "steps": {step.name: _step_dict(step) for step in steps},
     }
 
@@ -540,6 +570,7 @@ def build_report(
         "skipped": skipped,
         "failed": failed,
         "over_limit": bool(total and total["over_limit"]),
+        "offload": bool(total and total["offload"]),
     }
 
 
@@ -616,9 +647,10 @@ def format_report(report: dict[str, Any]) -> str:
     for name, section in sections.items():
         for step, values in section["steps"].items():
             vram = "n/a" if values["vram_gib"] is None else f"{values['vram_gib']:.2f}"
-            step_rows.append(
-                [name, step, f"{values['seconds']:.1f}", vram, flag if values["over_limit"] else ""]
-            )
+            flags = [flag] if values["over_limit"] else []
+            if values["offload"]:
+                flags.append(f"!! offload {values['cpu_gib']:.2f}GiB on CPU")
+            step_rows.append([name, step, f"{values['seconds']:.1f}", vram, " ".join(flags)])
     metrics = format_table(
         ["clip", "CER", "chrF", "start dev mean/max s", "end dev mean/max s", "unmatched", "time s", *TRANSLATE_COLUMNS],
         metric_rows,
@@ -676,6 +708,10 @@ def _step_cell(total: dict[str, Any], step: str, key: str) -> str:
     return f"{values[key]:.1f}" if key == "seconds" else f"{values[key]:.2f}"
 
 
+def _offloaded(total: dict[str, Any], step: str) -> bool:
+    return bool(total["steps"].get(step, {}).get("offload"))
+
+
 def _clip_cell(section: dict[str, Any] | None) -> str:
     if section is None:
         return "n/a"
@@ -713,7 +749,8 @@ def _summary_tables(reports: list[dict[str, Any]]) -> str:
                 "n/a" if r["total"]["chrf"] is None else f"{r['total']['chrf']:.1f}",
                 _step_cell(r["total"], "transcribe", "seconds"), _step_cell(r["total"], "translate", "seconds"),
                 f"{r['total']['seconds']:.1f}",
-                _step_cell(r["total"], "transcribe", "vram_gib"), _step_cell(r["total"], "translate", "vram_gib"),
+                _step_cell(r["total"], "transcribe", "vram_gib"),
+                _step_cell(r["total"], "translate", "vram_gib") + (" (CPU offload)" if _offloaded(r["total"], "translate") else ""),
             ]
             for r in done
         ]
@@ -847,7 +884,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip audio and ASR; translate each clip's ja.srt cues (no fetched media needed)",
     )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
-    parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit")
+    parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit or Ollama offloads to the CPU")
     return parser
 
 
@@ -942,11 +979,13 @@ def main(argv: list[str] | None = None) -> int:
         reports.append(report)
     if any(r["over_limit"] for r in reports):
         notes.append(f"Warning: a step used more than {args.vram_limit_gb:g} GiB of VRAM.")
+    if any(r["offload"] for r in reports):
+        notes.append("Warning: Ollama ran the translation model partly on the CPU; its VRAM figure is not what the model needs.")
     files = _write_results(reports, args.output, now, notes)
     folders = [run.srt_dir for run in runs if run.srt_dir and run.srt_dir.is_dir()]
     print(render_report(system, reports, files, notes, crash, folders), flush=True)
     failed = any(run.failed for run in runs)
-    return 1 if code or failed or (args.fail_over_limit and any(r["over_limit"] for r in reports)) else 0
+    return 1 if code or failed or (args.fail_over_limit and any(r["over_limit"] or r["offload"] for r in reports)) else 0
 
 
 if __name__ == "__main__":
