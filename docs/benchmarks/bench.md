@@ -54,22 +54,22 @@ Every run writes its own file in `benchmarks/results/` (git-ignored; the name is
 Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REPORT =====` and `===== END REPORT =====` (progress and errors go to stderr). Copy it 1:1 to share a run; it holds everything needed to read the numbers:
 
 - Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets.
-- GPU and VRAM, torch with its HIP/CUDA build, ROCm, the relevant environment variables.
+- GPU and VRAM, torch with its HIP/CUDA build and, next to it, the system ROCm (the install read from `/opt/rocm/.info/version`, `unknown` without it; it is not the HIP version torch was built with), the relevant environment variables.
 - CPU model, cores, RAM, OS and Ollama version. A value that could not be determined shows `unknown`.
-- The tables below (with several presets, a summary table first), the skipped and failed clips with their reasons, the paths of the result files and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
+- The tables below (a summary first: models, results, CER/chrF per clip and one line per preset with the minutes per 24-minute episode, see [Realtime factor](#realtime-factor)), the skipped and failed clips with their reasons, the paths of the result files and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
 
 The block is also printed after an unexpected error. It then holds the results so far, the preset, clip and step that failed, the traceback and, in the JSON, a `crash` entry; the exit code is 1. The bench never writes [presets.md](presets.md); an agent checks the numbers in the block and fills it. A real block (RX 9070, both presets) is kept unchanged in [bench_result.md](bench_result.md); its checked values and findings are in [presets.md](presets.md#results-gpu).
 
 ### Tables
 
-The block shows the preset, then two aligned tables, each with a `TOTAL` row (a third one follows when a clip has a `vocalizations.tsv`):
+The block shows the preset, then three aligned tables, each with a `TOTAL` row (a fourth one follows when a clip has a `vocalizations.tsv`):
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
+3. Per clip: `audio_s` (length of the extracted audio in seconds) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
+4. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
-3. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
-
-In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, runtime is summed per step, and VRAM is the maximum over the clips.
+In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, runtime is summed per step, the audio length is summed (see [Realtime factor](#realtime-factor)), and VRAM is the maximum over the clips.
 
 ### JSON
 
@@ -77,7 +77,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
 | `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `asr_backend`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
-| `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block) |
+| `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block). `rocm` is the system ROCm from `/opt/rocm/.info/version`, `unknown` when that file is missing; it is independent of `torch_hip` |
 | `crash` | Only after an unexpected error: `preset`, `clip`, `step`, `trace` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
 | `clips` | One entry per clip that ran, see below |
@@ -86,7 +86,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `failed` | Clip name to the error message |
 | `over_limit` | `true` when any step of any clip is above the limit |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
 
 ## Glossary comparison
 
@@ -150,6 +150,12 @@ Each `ja.srt` cue is matched to the transcript segment that overlaps it most. Th
 ### Runtime
 
 Seconds measured with `time.perf_counter` around each step, including model loading. The models are loaded again for every clip. `seconds` of a clip and of `total` is the sum of the three steps, not the wall time of the run.
+
+### Realtime factor
+
+The bench reads the length of the extracted audio of each clip (`audio_seconds`, with `soundfile`, rounded to 3 decimals) and measures the factor as audio seconds divided by step seconds, for `transcribe`, `translate` and for the clip's `seconds` (`total`; it includes `extract_audio`). 10 means the step needs a tenth of the audio length. In the `TOTAL` row the audio seconds of all clips are divided by the summed step seconds. A factor is `null` (`unknown` in the block) when the audio length is unknown, for example with `--translate-only` (no audio is extracted) or when the file cannot be read, or when the step time is 0. `TOTAL` has no audio length unless every clip has one.
+
+Each preset also gets one derived line in the summary: `minutes per 24-min episode` is 24 minutes divided by the measured `total` realtime factor, in minutes. It is derived from the clips of this run, not measured on an episode. The clip times include loading the models for every clip (see [Runtime](#runtime)), so it is an upper-side estimate for a longer file.
 
 ### Peak VRAM and the limit
 

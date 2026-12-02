@@ -25,11 +25,11 @@ The run ends with one [report block](bench.md#report-block) on stdout. The found
 
 ## Results (GPU)
 
-Run of 2026-12-02 (report time 12:33 +01:00), checked against the code and the report's own sums. Six clips ran, none was skipped or failed, and nothing crashed.
+Run of 2026-12-02 (report time 12:33 +01:00), checked against the code and the report's own sums. Six clips ran, none was skipped or failed, and nothing crashed. This block was recorded before the bench printed audio lengths and realtime factors, so it has none (see Speed below); later blocks carry them per clip and in `TOTAL` ([Realtime factor](bench.md#realtime-factor)).
 
 - Commit: `e241891-dirty` (tracked files were modified, so the exact code state is not reproducible from the commit alone)
 - GPU: AMD Radeon RX 9070 (gfx1201), 15.9 GiB VRAM
-- torch `2.15.0+rocm7.14`, HIP `7.14.60850`, CUDA none. The block also says "ROCm 10.1.0": that is the system install read from `/opt/rocm/.info/version`, not the ROCm torch ran on (HIP 7.14 from the torch wheel), so use the HIP version for the backend
+- torch `2.15.0+rocm7.14`, HIP `7.14.60850`, CUDA none. This block also says "ROCm 10.1.0", then without a label: that is the system install read from `/opt/rocm/.info/version`, not the ROCm torch ran on (HIP 7.14 from the torch wheel), so use the HIP version for the backend. The bench now prints it as `system ROCm` next to the HIP version
 - Env variables: none (no `HSA_OVERRIDE_GFX_VERSION` needed on gfx1201)
 - CPU: Intel Core i5-14600KF, 14 physical / 20 logical cores, RAM 62.3 GiB
 - OS: Linux 7.3.3-1-cachyos, Ollama 0.40.19
@@ -62,7 +62,7 @@ Per clip (CER / chrF):
 
 - **Sums.** Per clip and per step the times add up to the totals (best 0.7 + 91.6 + 50.1 = 142.4 s, fast 0.7 + 56.2 + 32.9 = 89.9 s), the translation batch counts add up (best 18, fast 19), and the 16 unmatched cues equal the lines without ASR text (11 vocalizations + 5 speech lines). Rates in the vocalization table match their counts.
 - **Presets.** Models, 1 beam and batch 2 in the block are exactly the `PRESETS` of `config.py`; `settings.preset` is `fast` and `best`.
-- **Speed.** The clips are 5 x 150 s and one of 195 s, about 945 s of audio ([clips.md](clips.md)); the block has no realtime factor, so this is derived, not measured. ASR runs about 17x (`fast`) and 10x (`best`) faster than real time, the whole stage 1 about 10.5x and 6.6x. That is plausible for a 16 GiB RDNA4 card with batch 2 and model loading included for every clip.
+- **Speed.** The clips are 5 x 150 s and one of 195 s, about 945 s of audio ([clips.md](clips.md)); this block predates the measured `audio_seconds` and realtime factors, so the factors here are calculated from the clip lengths in `clips.md` and the step times of the block (945 s divided by the step seconds). New runs print them measured. ASR runs about 17x (`fast`) and 10x (`best`) faster than real time, the whole stage 1 about 10.5x and 6.6x. That is plausible for a 16 GiB RDNA4 card with batch 2 and model loading included for every clip.
 - **VRAM.** Per step, the larger of reserved and device-used is reported ([bench.md](bench.md#peak-vram-and-the-limit)). `best`: allocated 3.89, reserved 4.33, device-used 4.95 GiB. `fast`: allocated 1.85, reserved 2.39, device-used 3.01 GiB. The device-used value is about 0.6 GiB above reserved in both, a constant that fits the HIP context plus other users of the card. The Ollama sizes (`size_vram`) are the same on every clip because the model is loaded once per step: 5.22 GiB for `qwen3.5:9b`, 2.68 GiB for `translategemma:4b`. All plausible for fp16 Whisper (large-v3 about 1.55 B parameters) and 4-bit Ollama models with a 4096 context.
 
 ### Problems and warnings in the report
@@ -72,7 +72,7 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 - **High CER on three clips.** `priest-of-darkness-fight-1936` is above 1 (1.081 / 1.177), `sisters-gion-quiet-1936` is 0.894 / 1.017. A CER above 1 means the transcript is longer than the reference. Likely cause: the references leave out noisy or sparse passages (12 cues in 150 s for the fight clip, 18 cues for the quiet clip), and Whisper writes text there, which counts as errors ([Reference quality](bench.md#reference-quality)). Possible hallucinations in the noise are not ruled out; the transcripts were not inspected. These CERs say little about recognition quality.
 - **Lines without ASR text.** The 16 `unmatched` cues of both presets are the lines the ASR gave no text for, not wrong text. In the vocalization table this is 11 of 14 vocalizations and 5 of 22 speech lines, so the speech false-drop rate is 0.227 for both presets, while the rule alone drops no speech (`reference` 0.000). The numbers and the start/end deviations of these two clips are identical for `fast` and `best`, so the cause is upstream of the Whisper model: no Silero VAD span overlaps the line, or the shared hallucination guards in `steps/asr.py` (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) drop the text. The annotations of both clips are unchecked machine drafts (11 of 12 cues of the fight clip are ambiguous), so some of these lines may not exist in the audio. Read [vocalizations.md](vocalizations.md) before quoting them.
 - **`fast` slower than `best` once.** On `priest-of-darkness-fight-1936` the ASR step took 7.5 s with `fast` and 6.8 s with `best`, on every other clip `best` needs 1.2 to 2.0 times as long. Likely cause: the clip has little speech, so loading and the length of the decoded text dominate, and `fast` probably wrote more text (CER 1.177 against 1.081). One run each, so this may be noise.
-- **ROCm label.** See the hardware list: the block's "ROCm" is the system install, the backend is HIP 7.14.
+- **ROCm label.** The block's "ROCm" is the system install, the backend is HIP 7.14. Fixed in the bench: later blocks label it `system ROCm` next to the HIP version.
 - **Dirty commit.** `e241891-dirty`: the run is not exactly reproducible from the commit.
 
 ### Does `best` fit 8 GB?
@@ -96,7 +96,7 @@ In priority order, each with its evidence from [bench_result.md](bench_result.md
 3. **Inspect the transcripts of the high-CER clips.** Evidence: CER 1.081 / 1.177 (fight clip) and 0.894 / 1.017 (quiet clip). Decide whether Whisper hallucinates there or the reference misses speech, and either fix the guards or mark these clips as not comparable on CER.
 4. **Measure on an 8 GB card and with more beams.** Evidence: the verdict above rests on a 15.9 GiB card with 1 beam and batch 2; use the first two commands of the pending list.
 5. **Separate ASR and translation in the `best` vs `fast` gap.** Evidence: `best` has the better chrF on all four clips (+1.3 to +8.1) but also the better ASR, so the gain cannot be assigned to one model. Use the swapped-model commands of the pending list. Repeat the run once to see the spread (single run now).
-6. **Make the report block easier to read.** Evidence: the block says "ROCm 10.1.0" next to HIP 7.14 and has no audio length, so no realtime factor. Proposals: label the system ROCm, print the audio seconds per clip and a realtime factor.
+6. **Make the report block easier to read (done).** Evidence: the block said "ROCm 10.1.0" next to HIP 7.14 and had no audio length, so no realtime factor. The bench now labels the system ROCm and prints `audio_s`, `rt_transcribe`, `rt_translate` and `rt_total` per clip and in `TOTAL`, plus a derived `minutes per 24-min episode` line per preset ([Realtime factor](bench.md#realtime-factor)). Nothing left to do except reading them in the next run.
 
 ## Results (CPU)
 
