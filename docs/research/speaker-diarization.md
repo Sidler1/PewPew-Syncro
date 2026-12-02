@@ -17,7 +17,7 @@ Two different jobs are covered:
 | Voice embedding | **Anime ECAPA-TDNN `char`** (MIT card); store the model name with every print | sherpa-onnx with WeSpeaker ResNet34-LM (CN-Celeb) or 3D-Speaker CAM++ | Only the anime model is trained on Japanese acted voices; on the benchmark clips (not anime) it was in the leading group, while the VoxCeleb-trained embedders were clearly worse (section 7.5) |
 | Vocal separation first? | **No by default.** Diarize and embed the original mix | - | Enhancement and separation often hurt speaker embeddings (section 5); on a CPU the separator ran at about 16 times real time and an 8-segment test was inconclusive (section 7.7) |
 
-Sections 1 to 6 rest on published numbers for other data. Section 7 adds a small measurement on the four benchmark clips (CPU only, live-action films from 1936 and 1937, no speaker labels, so no DER); section 8 gives the recommendation, section 9 the character workflow and section 10 the open risks.
+Sections 1 to 6 rest on published numbers for other data. Section 7 adds a small measurement on the four benchmark clips (CPU only, live-action films from 1936 and 1937, no speaker labels, so no DER); section 8 gives the recommendation, section 9 the character workflow, section 10 the open risks and section 11 the verdict (NOT SUFFICIENT: DER and purity were not measurable).
 
 ## 1. Versions
 
@@ -379,6 +379,39 @@ Speakers stay **internal**: they are stored per job and never written into the s
 9. **Privacy and consent.** Voice prints are biometric data of voice actors. Keep them local and deletable; later TTS from a reference clip needs the consent considerations already listed in local-ai-stack.md.
 10. **Wrong merges drift the bank.** One wrong auto-accept adds a wrong exemplar; the rules of step 6 limit this, but the rate of founder corrections in the first real episodes must be watched.
 11. **Carried over from the research:** the exact pyannote minimum segment length, and whether the `pyannote-community` mirror downloads without a token, remain unchecked.
+
+## 11. Verdict
+
+**NOT SUFFICIENT.** The measurement cannot show that within-episode speaker separation is reliable enough to build per-character voice profiles on. This is a lack of evidence, not a measured failure: the numbers that decide the question were not measured.
+
+**Threshold.** Separation counts as reliable when, on labelled material from one episode, the DER is at most 25 % and the speaker-cluster purity (share of a cluster's speech time that belongs to its majority true speaker) is at least 85 %. A voice profile is the centroid of a cluster's segments, and the bank in section 9 only gets cleaner exemplars through founder confirmation. These values are chosen by this project, not taken from a source: with up to 15 % foreign speech in a cluster the centroid still follows the majority voice, and the founder's one-time naming and the margin rule can correct the rest; a DER above 25 % means that more than a quarter of the speech time is missing, false or misassigned. Both values need the truth labels that do not exist for these clips.
+
+**What was measured, against the threshold:**
+
+| Needed | Measured | Where | Counts as evidence? |
+| --- | --- | --- | --- |
+| DER | Not measurable: no clip has speaker labels | `docs/research/speaker-diarization.md:183` | No |
+| Cluster purity | Not measurable, same reason; every "accuracy" is agreement with another system or with Nemotron's labels | `docs/research/speaker-diarization.md:183` | No |
+| True speaker count | Unknown; Nemotron finds 4 / 3 / 2 / 5 speakers on the four clips, sherpa-onnx finds 1 to 17 depending on embedder and threshold | `docs/research/speaker-diarization.md:221-227` | No |
+| One cue, one speaker | Nemotron 114 of 121 cues (94 %), sherpa-onnx 93 to 94 %; it does not tell the systems apart and the cues come from an unchecked `ja.srt` | `docs/research/speaker-diarization.md:233` | Weak; not purity |
+| Agreement between systems | 42 % to 100 % of the compared frames; 100 % (ARI 1.00) on one clip with CAM++ (VoxCeleb), 42 % to 81 % with ResNet34-LM (VoxCeleb) | `docs/research/speaker-diarization.md:236-243` | No: two systems can agree and be wrong |
+| Same against different speaker | Best AUC 0.917 and EER 15.0 % (ResNet34-LM CN-Celeb); anime `char` AUC 0.874, EER 19.6 %; the "truth" is Nemotron's labels | `docs/research/speaker-diarization.md:254-255` | No: it measures the embedder against the diarizer's own labels |
+| Top-1 match against the label centroids | 94.0 % for `char` and ResNet34-LM CN-Celeb; the test is circular and optimistic (same clip, same channel, labels from Nemotron) | `docs/research/speaker-diarization.md:268-275` | No |
+
+The 15.0 % EER and the 94 % values look like they pass the threshold, but they are not DER or purity: they are computed against the labels of the system under test, so a wrong cluster counts as right whenever the embedder follows it.
+
+**Limits of the measurement:**
+
+- **No labels.** Nobody has labelled speakers in any clip (`:183`).
+- **No anime.** The four clips are live-action films from 1936 and 1937 with narrow-band optical sound; there is no licensed anime with speech in the set (`:184`). They do not show stylised voices, non-verbal sounds or modern anime mixing.
+- **Few and short clips.** Four clips of 150 s, 118 segments (`:213`); no whole episode of about 24 minutes, so the offline mode, memory growth, chunked processing and label stability over a long episode are untested (`:323`, section 10 point 2).
+- **CPU only.** No GPU access (`:185`); ROCm on gfx1201 and CUDA were not run.
+- **pyannote `community-1` not run** (`:186`); the fallback has no measured quality.
+- **Shared recording channel.** Same-film similarity is inflated by the channel (`:260`), so thresholds from these clips do not carry over.
+- **Vocal stem inconclusive** (eight segments, `:309`).
+- **Machine-made references.** `ja.srt` is unchecked (`:233`).
+
+**What is missing before the verdict can change.** Speaker labels by hand for two or three real anime episodes (one with music over speech, one with many speakers, one with shouting or whispering), as already named in section 10 point 1. On them: DER and purity per episode for Nemotron, sherpa-onnx and `community-1`, character accuracy of the matching with a leave-one-out test against the labels (not against a system), and the share of questions asked. The verdict is SUFFICIENT only if DER is at most 25 % and purity at least 85 % in every one of those episodes; a licensed anime with speech must first be found for that.
 
 ## Sources
 
