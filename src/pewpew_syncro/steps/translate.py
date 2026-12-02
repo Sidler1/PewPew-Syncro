@@ -13,7 +13,7 @@ from dataclasses import replace
 from pewpew_syncro import glossary, skip
 from pewpew_syncro.library import Library
 from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
-from pewpew_syncro.tools import _base_url, check_ollama
+from pewpew_syncro.tools import _base_url, check_ollama, ollama_loaded_size
 from pewpew_syncro.vocalization import SPEECH
 
 BATCH_SIZE = 15
@@ -198,6 +198,18 @@ def unload_model(base: str, model: str) -> None:
     _post_json(f"{base}/api/generate", {"model": model, "keep_alive": 0})
 
 
+def _warn_if_offloaded(base: str, model: str) -> None:
+    """Warn when Ollama keeps part of the loaded model out of VRAM."""
+    loaded = ollama_loaded_size(base, model)
+    if loaded is not None and loaded[1] < loaded[0]:
+        size, size_vram = (value / 2**30 for value in loaded)
+        log.warning(
+            "Ollama runs '%s' partly on the CPU (%.1f GiB of %.1f GiB in VRAM), so translation is slow. "
+            "Use --preset fast or close other GPU programs.",
+            model, size_vram, size,
+        )
+
+
 class Translate:
     """Translate the segments 1:1 into the target language."""
 
@@ -228,6 +240,8 @@ class Translate:
             for start in range(0, len(sources), BATCH_SIZE):
                 stats.batches += 1
                 translated += translator.batch(start, min(start + BATCH_SIZE, len(sources)))
+                if start == 0:
+                    _warn_if_offloaded(base, config.translation_model)
         finally:
             unload_model(base, config.translation_model)
         translated_segments = [

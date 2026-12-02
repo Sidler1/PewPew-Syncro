@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pewpew_syncro import tools
 from pewpew_syncro.config import Config
 from pewpew_syncro.steps import translate
 from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
@@ -71,8 +72,10 @@ class FakeOllama:
     def __init__(self, monkeypatch, reply):
         self.reply = reply
         self.calls = []
+        self.ps: dict = {"models": []}
         monkeypatch.setattr(translate, "_post_json", self.post)
         monkeypatch.setattr(translate, "check_ollama", lambda host, model: None)
+        monkeypatch.setattr(tools, "_get_json", lambda url: self.ps)
 
     def post(self, url, payload):
         self.calls.append((url, payload))
@@ -137,6 +140,47 @@ def test_parsing_batches_keep_their_prompt_and_log_nothing(monkeypatch, caplog):
         result = run_step([Segment(i, i + 1, text) for i, text in enumerate(texts)])
     assert chat_prompts(fake)[0] == translate.build_prompt(texts[:15], "translategemma:12b", "ja", "de")
     assert result.translate_stats == TranslateStats(batches=2, requests=2)
+    assert caplog.records == []
+
+
+GIB = 2**30
+
+
+def loaded(size_gib, vram_gib):
+    return {"models": [{"name": "translategemma:12b", "size": size_gib * GIB, "size_vram": vram_gib * GIB}]}
+
+
+def run_with_ps(monkeypatch, caplog, ps):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    fake.ps = ps
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
+    return result, caplog.records
+
+
+def test_offloaded_model_warns_once_with_both_sizes_and_hint(monkeypatch, caplog):
+    result, records = run_with_ps(monkeypatch, caplog, loaded(8, 6))
+    assert result.translate_stats.batches == 2
+    assert len(records) == 1
+    message = records[0].getMessage()
+    assert "6.0 GiB of 8.0 GiB" in message
+    assert "--preset fast" in message
+
+
+def test_fully_loaded_model_does_not_warn(monkeypatch, caplog):
+    _, records = run_with_ps(monkeypatch, caplog, loaded(8, 8))
+    assert records == []
+
+
+def test_failing_memory_query_does_not_warn_or_fail_the_job(monkeypatch, caplog):
+    def refuse(url):
+        raise urllib.error.URLError("refused")
+
+    FakeOllama(monkeypatch, numbered_translation)
+    monkeypatch.setattr(tools, "_get_json", refuse)
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
+    assert len(result.translated_segments) == 20
     assert caplog.records == []
 
 
