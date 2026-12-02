@@ -9,7 +9,7 @@ How well the [vocalization rule](../usage.md) keeps shouts, gasps and laughs out
 
 ## Annotation
 
-A clip with a `vocalizations.tsv` next to its `metadata.json` is scored. The file is UTF-8 and tab-separated, one row per cue of the clip's `ja.srt`. The intended clip is `benchmarks/clips/dbz-goku-vs-vegeta` (a local, copyrighted clip for local testing only).
+A clip with a `vocalizations.tsv` next to its `metadata.json` is scored. The file is UTF-8 and tab-separated, one row per cue of the clip's `ja.srt`. Two clips have one: `benchmarks/clips/dbz-goku-vs-vegeta` (a local, copyrighted clip for local testing only; its video is git-ignored and must be placed in the folder by hand, see [clips.md](clips.md)) and the freely licensed `benchmarks/clips/priest-of-darkness-fight-1936` (fetched by `pewpew-syncro-fetch-clips`).
 
 | Column | Meaning |
 | --- | --- |
@@ -27,6 +27,8 @@ The bench reads `start_s`, `end_s`, `kind` and `text`; the other columns are for
 ### Sources of the current annotation
 
 `benchmarks/clips/dbz-goku-vs-vegeta` (195 s, 24 cues: 8 vocalizations, 16 speech, 13 ambiguous). It was pre-annotated on 2026-12-02 from Whisper large-v3 and SenseVoice (both sherpa-onnx int8 exports from the k2-fsa/sherpa-onnx `asr-models` release, run on CPU) with Silero VAD for the spans; the exact models and the method are in `references.ja` of its `metadata.json`. Nobody has listened to it, so the labels and the screams in particular are unchecked: Whisper writes runs of あ for screams and also for loud noise, and it omits some shouts, so some are missing. `ja.srt` and the annotation are CC0; the clip itself is not.
+
+`benchmarks/clips/priest-of-darkness-fight-1936` (150 s, 12 cues: 6 vocalizations, 6 speech, 11 ambiguous). Pre-annotated on 2026-12-02 with the same models (Whisper large-v3 on 4 s windows, SenseVoice on 3 s windows and VAD segments; method and `not_transcribed` spans in its `metadata.json`). The 1936 sound is noisy and narrow-band, so the models read little: most of the clip is not annotated, speech cues contain an ellipsis where words are audible but unreadable, and no laughter was found. Nobody has listened to it; both annotations are unchecked drafts and the freely licensed clip is the one to be checked first.
 
 ## How it is scored
 
@@ -60,7 +62,8 @@ Environment of the measurements below: 2026-12-02, CPU only (20 cores, no GPU), 
 
 | What | Status |
 | --- | --- |
-| Rule on the annotated text (`reference`) | 6 of 8 vocalizations dropped (recall 0.75), 0 of 16 speech lines dropped (false-drop 0.0), measured on the unchecked annotation with the command above (no ASR). The two misses are the single-mora `ん` and `ん？` (the rule keeps a single mora and a question mark as speech), both ambiguous rows |
+| Rule on the annotated text of `dbz-goku-vs-vegeta` (`reference`) | 6 of 8 vocalizations dropped (recall 0.75), 0 of 16 speech lines dropped (false-drop 0.0), measured on the unchecked annotation with the command above (no ASR). The two misses are the single-mora `ん` and `ん？` (the rule keeps a single mora and a question mark as speech), both ambiguous rows |
+| Rule on the annotated text of the fight clip (`priest-of-darkness-fight-1936`) | 4 of 6 vocalizations dropped (recall 0.6667), 0 of 6 speech lines dropped (false-drop 0.0), measured on the unchecked annotation (no ASR). The two misses are the single-mora `ん` and the call `よっ！`, both ambiguous rows |
 | Whisper run (`asr`) | **pending**: the bench's own run needs the pipeline's model weights and a running Ollama, and was not made |
 | Does Whisper transcribe the shouts, or do its guards drop them? | **pending**: after the run, compare `vocalizations_without_text` (no text: Whisper or its guards dropped it) with `vocalizations_dropped` minus that (text that the rule classified) in the `asr` entry of the report |
 
