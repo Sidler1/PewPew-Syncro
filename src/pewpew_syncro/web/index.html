@@ -22,6 +22,9 @@
   <label>Video <input type="file" id="file" accept="video/*,.mkv" required></label>
   <label>Source language <select id="source"></select></label>
   <label>Target language <select id="target"></select></label>
+  <label>Glossary (optional, .txt with lines “japanese = german”)
+    <input type="file" id="glossary" accept=".txt,text/plain">
+  </label>
   <button type="submit" id="submit">Upload</button>
 </form>
 <progress id="bar" value="0" max="1" hidden></progress>
@@ -84,38 +87,62 @@ async function poll() {
   }
 }
 
-$("upload").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const file = $("file").files[0];
-  if (!file) return;
+function finish(message) {
+  $("bar").hidden = true;
+  $("submit").disabled = false;
+  show(message);
+}
+
+async function uploadGlossary(file) {
+  const response = await fetch("/api/glossary", { method: "POST", body: file })
+    .catch(() => { throw new Error("Server not reachable."); });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Glossary upload failed.");
+  return data.token;
+}
+
+function uploadVideo(file, glossaryToken) {
   const query = new URLSearchParams({
     filename: file.name, source: $("source").value, target: $("target").value,
   });
+  if (glossaryToken) query.set("glossary", glossaryToken);
   const xhr = new XMLHttpRequest();
   xhr.open("POST", `/api/jobs?${query}`);
   xhr.upload.onprogress = (e) => {
     if (e.lengthComputable) { $("bar").max = e.total; $("bar").value = e.loaded; }
   };
   xhr.onloadend = () => {
-    $("bar").hidden = true;
-    $("submit").disabled = false;
     if (xhr.status === 201) {
-      show("");
+      finish("");
       $("upload").reset();
       $("source").value = $("source").dataset.default;
       $("target").value = $("target").dataset.default;
       poll();
     } else {
-      let message = "Upload failed.";
+      let message = "Upload failed. Check that the server is running and try again.";
       try { message = JSON.parse(xhr.responseText).error; } catch (err) { /* keep default */ }
-      show(message);
+      finish(message);
     }
   };
+  $("bar").value = 0;
+  xhr.send(file);
+}
+
+$("upload").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const file = $("file").files[0];
+  if (!file) return;
   show("");
   $("bar").hidden = false;
-  $("bar").value = 0;
   $("submit").disabled = true;
-  xhr.send(file);
+  let token = null;
+  try {
+    if ($("glossary").files[0]) token = await uploadGlossary($("glossary").files[0]);
+  } catch (err) {
+    finish(`${err.message} Choose another glossary or clear the field, then try again.`);
+    return;
+  }
+  uploadVideo(file, token);
 });
 
 loadConfig().then(() => {

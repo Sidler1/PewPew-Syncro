@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import shutil
 import threading
 import time
@@ -14,6 +15,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO
 
+from pewpew_syncro import glossary
 from pewpew_syncro.cli import EXPECTED_ERRORS
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
@@ -22,6 +24,10 @@ from pewpew_syncro.steps.base import PipelineContext
 log = logging.getLogger(__name__)
 
 PipelineFactory = Callable[[Config], Pipeline]
+
+GLOSSARY_NAME = "glossary.txt"
+_STAGING_DIR = "glossaries"
+_TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
 class JobStatus(StrEnum):
@@ -80,13 +86,42 @@ class JobQueue:
         self._worker = threading.Thread(target=self._work, name="job-worker")
         self._worker.start()
 
+    def stage_glossary(self, data: BinaryIO) -> str:
+        """Store an uploaded glossary and return a token for ``submit``."""
+        token = uuid.uuid4().hex
+        path = self._staged_glossary(token)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("wb") as out:
+                shutil.copyfileobj(data, out)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return token
+
+    def _staged_glossary(self, token: str) -> Path:
+        return self.base_dir / _STAGING_DIR / f"{token}.txt"
+
     def submit(
-        self, filename: str, source_lang: str, target_lang: str, data: BinaryIO | None = None
+        self,
+        filename: str,
+        source_lang: str,
+        target_lang: str,
+        data: BinaryIO | None = None,
+        glossary_token: str | None = None,
     ) -> Job:
-        """Queue a job. ``data`` is copied to the job's input file before the job is queued."""
+        """Queue a job. ``data`` is copied to the job's input file before the job is queued.
+
+        ``glossary_token`` (from ``stage_glossary``) becomes ``glossary.txt`` in the job directory.
+        """
         name = Path(filename).name
         if not name:
             raise ValueError("The input filename is empty.")
+        staged = None
+        if glossary_token is not None:
+            staged = self._staged_glossary(glossary_token)
+            if not _TOKEN.fullmatch(glossary_token) or not staged.is_file():
+                raise ValueError("Unknown glossary upload; upload the glossary again.")
         job = Job(
             id=uuid.uuid4().hex,
             filename=name,
@@ -96,13 +131,15 @@ class JobQueue:
         )
         job_dir = self._job_dir(job.id)
         job_dir.mkdir(parents=True)
-        if data is not None:
-            try:
+        try:
+            if data is not None:
                 with (job_dir / name).open("wb") as out:
                     shutil.copyfileobj(data, out)
-            except BaseException:
-                shutil.rmtree(job_dir, ignore_errors=True)
-                raise
+            if staged is not None:
+                staged.replace(job_dir / GLOSSARY_NAME)
+        except BaseException:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
         with self._changed:
             self._jobs[job.id] = job
             snapshot = replace(job)
@@ -176,12 +213,16 @@ class JobQueue:
             target_lang=job.target_lang,
             output_dir=job_dir,
         )
+        if (job_dir / GLOSSARY_NAME).is_file():
+            config = replace(config, glossary_path=job_dir / GLOSSARY_NAME)
         self._update(job_id, status=JobStatus.RUNNING)
 
         def progress(number: int, total: int, name: str) -> None:
             self._update(job_id, step=name, step_number=number, step_total=total)
 
         try:
+            if config.glossary_path:
+                glossary.load(config.glossary_path)  # fail on a bad file before the slow steps
             context = self._pipeline_factory(config).run(PipelineContext(config), progress)
         except EXPECTED_ERRORS as err:
             self._fail(job_id, str(err))

@@ -9,6 +9,7 @@ import pytest
 from pewpew_syncro.pipeline import Pipeline
 from pewpew_syncro.tools import ToolError
 from pewpew_syncro.web.jobs import JobQueue
+from pewpew_syncro.web import server
 from pewpew_syncro.web.server import JobServer, sanitize_filename
 
 TIMEOUT = 10  # only a guard against a hung test, never used to synchronise
@@ -118,3 +119,31 @@ def test_sanitize_filename_drops_path_and_odd_characters():
     assert sanitize_filename("../../etc/pass wd.mp4") == "pass wd.mp4"
     assert sanitize_filename("C:\\videos\\clip<1>.mkv") == "clip_1_.mkv"
     assert sanitize_filename("..") == ""
+
+
+def test_uploaded_glossary_is_stored_next_to_the_video(web):
+    base, jobs = web
+    status, _, body = request(f"{base}/api/glossary", "鬼 = Oni\n".encode())
+    assert status == 201
+    token = json.loads(body)["token"]
+
+    status, _, body = request(
+        f"{base}/api/jobs?filename=clip.mp4&source=ja&target=de&glossary={token}", b"video-bytes"
+    )
+    assert status == 201
+    job_id = json.loads(body)["id"]
+    jobs.wait(job_id, TIMEOUT)
+    assert (jobs.base_dir / job_id / "glossary.txt").read_text(encoding="utf-8") == "鬼 = Oni\n"
+
+
+def test_bad_glossary_requests_are_rejected(web, monkeypatch):
+    monkeypatch.setattr(server, "MAX_GLOSSARY_BYTES", 8)
+    base, jobs = web
+    assert request(f"{base}/api/glossary", b"")[0] == 411
+    assert request(f"{base}/api/glossary", b"x" * 9)[0] == 413
+    status, _, body = request(
+        f"{base}/api/jobs?filename=clip.mp4&source=ja&target=de&glossary={'0' * 32}", b"video-bytes"
+    )
+    assert status == 400
+    assert "glossary" in json.loads(body)["error"]
+    assert jobs.list() == []
