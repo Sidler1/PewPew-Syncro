@@ -26,6 +26,32 @@ def test_generic_model_prompt_asks_for_numbered_output():
     assert "same numbers" in prompt
 
 
+def test_generic_model_prompt_without_glossary_is_unchanged():
+    assert translate.build_prompt(["a"], "qwen3:14b", "ja", "de") == (
+        "You are a professional Japanese (ja) to German (de) translator. Your goal is to "
+        "accurately convey the meaning and nuances of the original Japanese text while adhering "
+        "to German grammar, vocabulary, and cultural sensitivities.\n"
+        "Produce only the German translation, without any additional explanations or commentary. "
+        "Please translate the following Japanese text into German:\n"
+        "The text is a numbered list of subtitle lines. Return the same numbers, "
+        "one translated line per number, nothing else.\n\n\n1. a"
+    )
+
+
+def test_glossary_terms_go_before_the_numbered_lines():
+    prompt = translate.build_prompt(["鬼だ"], "translategemma:12b", "ja", "de", [("鬼", "Oni")])
+    head, lines = prompt.split("\n\n\n", 1)
+    assert lines == "1. 鬼だ"
+    assert "鬼 = Oni\n" in head
+
+
+def test_glossary_entries_beyond_the_input_budget_are_dropped():
+    terms = [(f"term{i}", "x" * 100) for i in range(100)]
+    prompt = translate.build_prompt(["a"], "translategemma:12b", "ja", "de", terms)
+    assert len(prompt) <= translate.INPUT_LIMIT_CHARS
+    assert "term0 = " in prompt and "term99 = " not in prompt
+
+
 def test_parse_numbered_accepts_wrapped_lines():
     assert translate.parse_numbered("1. Hallo\n2. Wie geht\nes dir?\n", 2) == ["Hallo", "Wie geht es dir?"]
 
@@ -115,3 +141,26 @@ def test_retries_without_think_when_model_has_no_thinking_mode(monkeypatch):
     monkeypatch.setattr(translate, "_post_json", post)
     assert translate._chat("http://x:1", "translategemma:12b", "p") == "1. Hallo"
     assert seen == [True, False]
+
+
+def prompts_with_glossary(monkeypatch, tmp_path, texts, glossary_text):
+    path = tmp_path / "g.txt"
+    path.write_text(glossary_text, encoding="utf-8")
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1", glossary_path=path)
+    segments = [Segment(i, i + 1, text) for i, text in enumerate(texts)]
+    translate.Translate().run(PipelineContext(config=config, segments=segments))
+    return [payload["messages"][0]["content"] for url, payload in fake.calls if url.endswith("/api/chat")]
+
+
+def test_glossary_block_only_for_batches_with_matching_terms(monkeypatch, tmp_path):
+    texts = ["鬼が来た"] + [f"t{i}" for i in range(1, 20)]
+    first, second = prompts_with_glossary(monkeypatch, tmp_path, texts, "鬼 = Oni\n犬 = Hund\n")
+    assert "鬼 = Oni" in first and "犬" not in first
+    assert "=" not in second.split("\n\n\n", 1)[0]
+
+
+def test_glossary_term_in_context_segments_is_included(monkeypatch, tmp_path):
+    texts = [f"t{i}" for i in range(14)] + ["鬼"] + [f"u{i}" for i in range(6)]
+    _, second = prompts_with_glossary(monkeypatch, tmp_path, texts, "鬼 = Oni\n")
+    assert "鬼 = Oni" in second

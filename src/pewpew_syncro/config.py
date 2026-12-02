@@ -27,6 +27,8 @@ class Config:
     # "cuda" also selects the ROCm build of PyTorch.
     device: str = "cuda"
     output_dir: Path = Path("output")
+    # Optional file of fixed term translations, see glossary.py.
+    glossary_path: Path | None = None
 
     def __post_init__(self) -> None:
         for name in ("asr_num_beams", "asr_batch_size"):
