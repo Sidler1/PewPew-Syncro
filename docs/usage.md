@@ -34,7 +34,7 @@ The Ollama address comes from the `OLLAMA_HOST` environment variable (default `h
 | `best` (default) | `openai/whisper-large-v3` | 1 | 2 | `qwen3.5:9b` |
 | `fast` | `openai/whisper-large-v3-turbo` | 1 | 2 | `translategemma:4b` |
 
-A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` swaps the speech model (about 1.6x faster, slightly worse) and uses the smaller `translategemma:4b`, which translates about 3 times faster on the CPU but scores lower in chrF. Both translation models fit an 8 GB card with their KV cache; the earlier default `translategemma:12b` does not, so it is opt-in with `--translation-model translategemma:12b` (see [translation-models.md](benchmarks/translation-models.md)).
+A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` swaps the speech model (about 1.6x faster, slightly worse) and uses the smaller `translategemma:4b`, which translates about 3 times faster on the CPU but scores lower in chrF. Both translation models fit an 8 GB card with their KV cache. The earlier default `translategemma:12b` does not (see [Larger translation model](#larger-translation-model)).
 
 ### VRAM on 16 GB cards
 
@@ -53,6 +53,17 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ollama pull qwen3:14b
 uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 ```
+
+### Larger translation model
+
+`translategemma:12b` is opt-in for cards with more than 8 GB. Its weights are 8.1 GB (Ollama reports 7.51 GiB loaded) and the KV cache at the configured context of 4096 tokens comes on top (estimated 0.6 to 1.5 GiB), so it does not fit 8 GB. Pull it and select it with `--translation-model`, which replaces the model of either preset:
+
+```bash
+ollama pull translategemma:12b
+uv run --extra rocm pewpew-syncro video.mkv --translation-model translategemma:12b
+```
+
+Measurements and the comparison with the defaults: [benchmarks/translation-models.md](benchmarks/translation-models.md).
 
 ## Glossary
 
