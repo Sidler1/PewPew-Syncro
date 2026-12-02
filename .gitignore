@@ -5,8 +5,11 @@ __pycache__/
 *.egg-info/
 dist/
 output/
+.idea/
 
 # Downloaded clip sources and cuts (see docs/benchmarks/clips.md)
 benchmarks/media/
 # Benchmark result files (see docs/benchmarks/bench.md)
 benchmarks/results/
+# uploads / Tests
+web-jobs/
