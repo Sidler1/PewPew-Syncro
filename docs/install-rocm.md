@@ -30,7 +30,7 @@ uv sync --extra rocm
 
 This installs Python 3.12, torch with the ROCm 7.14.1 runtime and the bundled ffmpeg. The download is several GB. The torch, ROCm SDK and device wheels come from the PyTorch index `https://download.pytorch.org/whl/rocm7.14`, which links the ROCm wheels hosted at `repo.amd.com`. `uv.lock` is committed, so versions are reproducible.
 
-The `rocm` extra targets the RDNA4 family (gfx1200/gfx1201, for example RX 9070 / 9070 XT). In `pyproject.toml` the device wheel is `rocm-sdk-device-gfx1201`; for another AMD GPU change that package name, its entry in `[tool.uv.sources]` and the `device-gfx1201` extra in `override-dependencies`, then run `uv lock`.
+The `rocm` extra targets the RDNA4 family (gfx1200/gfx1201, for example RX 9070 / 9070 XT). For RDNA3 (RX 7600 to RX 7900: gfx1100, gfx1101, gfx1102) use the `rocm-gfx110x` extra instead: `uv sync --extra rocm-gfx110x`, and `--extra rocm-gfx110x` in every `uv run`. The extras exclude each other and each one installs only the device wheels of its chips. For another AMD GPU, copy an extra in `pyproject.toml` with that chip's `rocm-sdk-device-gfx…` package, add its entry in `[tool.uv.sources]` and to the `conflicts` list, then run `uv lock`.
 
 The `rocm` and `cuda` extras exclude each other.
 
