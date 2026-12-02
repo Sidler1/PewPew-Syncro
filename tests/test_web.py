@@ -1,8 +1,10 @@
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -61,6 +63,19 @@ def test_index_page_is_served(web):
     assert status == 200
     assert headers["Content-Type"].startswith("text/html")
     assert b"PewPew-Syncro" in body
+
+
+def test_failed_state_is_red_and_differs_from_queued(web):
+    page = request(web[0] + "/")[2].decode()
+    tokens = json.loads((Path(__file__).parents[1] / "docs/design/tokens.json").read_text(encoding="utf-8"))
+
+    def colour(selector):
+        value = re.search(rf"{re.escape(selector)}\s*\{{[^}}]*?(?<![-\w])color:\s*([^;}}]+)", page).group(1).strip()
+        var = re.fullmatch(r"var\((--[\w-]+)\)", value)
+        return re.search(rf"{var.group(1)}:\s*([^;]+);", page).group(1) if var else value
+
+    assert colour(".failed") == tokens["color"]["red"]["$value"]["hex"]
+    assert colour(".failed") != colour(".queued")
 
 
 def test_config_has_default_languages(web):
