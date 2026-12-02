@@ -59,7 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="pewpew-syncro",
         description="Transcribe and translate a video into subtitles.",
     )
-    parser.add_argument("input_video", type=Path, help="video file to process")
+    parser.add_argument("input_video", type=Path, nargs="?", help="video file to process")
     add_model_options(parser)
     parser.add_argument("--output-dir", type=Path, default=Config(input_video=Path()).output_dir)
     parser.add_argument("--glossary", type=Path, help="file of fixed term translations, one 'ja = de' per line")
@@ -73,6 +73,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--ending", type=_range, metavar="START-END", help="ending to skip, same format as --opening"
+    )
+    parser.add_argument(
+        "--import-characters", type=Path, metavar="FILE",
+        help="add the characters of a TSV, CSV or JSON file to --series as pending suggestions, then exit",
     )
     return parser
 
@@ -113,9 +117,23 @@ def print_progress(number: int, total: int, name: str) -> None:
     print(f"[{number}/{total}] {name}", flush=True)
 
 
+def import_characters(args: argparse.Namespace) -> None:
+    added = Library(args.library).import_characters(series_id(args.library, args.series), args.import_characters)
+    print(f"Added {added} character suggestion(s) to '{args.series}'. Confirm or reject them in the web interface.")
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.import_characters:
+        if not args.series or args.input_video:
+            parser.error("--import-characters needs --series and takes no video")
+    elif args.input_video is None:
+        parser.error("the input_video argument is required")
     try:
+        if args.import_characters:
+            import_characters(args)
+            return 0
         config = config_from_args(args)
         if not config.input_video.is_file():
             raise FileNotFoundError(f"Input video not found: {config.input_video}")

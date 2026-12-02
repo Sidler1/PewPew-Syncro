@@ -60,7 +60,7 @@ name_ja	name_de	variants	voice_actor
 太郎	Taro	タロウ|Tarou	山田 花子
 ```
 
-Variants and the voice actor stay with the suggestion; confirming it creates the register entry with the variants and the note `Voice actor: <name>`. A name that is in the glossary or register, already pending or rejected is skipped; the call returns how many were added. `name_de` may be empty: enter it when confirming.
+Variants and the voice actor stay with the suggestion; confirming it creates the register entry with the variants and the note `Voice actor: <name>`. A name that is in the glossary or register, already pending or rejected is skipped; the call returns how many were added. `name_de` may be empty: enter it when confirming. The command line (`--import-characters`) and the web interface ([web.md](../web.md#series-library)) call it.
 
 ## Benchmark
 
