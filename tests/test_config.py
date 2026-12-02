@@ -103,3 +103,17 @@ def test_cli_preset_with_overrides_winning():
     assert (mixed.asr_model, mixed.asr_num_beams, mixed.asr_batch_size) == ("m", 3, 2)
     with pytest.raises(SystemExit):
         parser.parse_args(["clip.mp4", "--preset", "turbo"])
+
+
+def test_asr_backend_defaults_to_transformers_and_is_set_by_cli():
+    assert Config(input_video=Path("clip.mp4")).asr_backend == "transformers"
+    parser = build_parser()
+    assert config_from_args(parser.parse_args(["clip.mp4"])).asr_backend == "transformers"
+    assert config_from_args(parser.parse_args(["clip.mp4", "--asr-backend", "ctranslate2"])).asr_backend == "ctranslate2"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["clip.mp4", "--asr-backend", "onnx"])
+
+
+def test_unknown_asr_backend_is_rejected():
+    with pytest.raises(ValueError, match="Unknown ASR backend 'onnx'.*transformers"):
+        Config(input_video=Path("clip.mp4"), asr_backend="onnx")

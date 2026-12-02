@@ -22,6 +22,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--asr-beams` | preset | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | preset | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | preset | Ollama model tag |
+| `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--output-dir` | `output` | Directory for all results |
 
@@ -35,6 +36,19 @@ The Ollama address comes from the `OLLAMA_HOST` environment variable (default `h
 | `fast` | `openai/whisper-large-v3-turbo` | 1 | 2 | `translategemma:4b` |
 
 A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` swaps the speech model (about 1.6x faster, slightly worse) and uses the smaller `translategemma:4b`, which translates about 3 times faster on the CPU but scores lower in chrF. Both translation models fit an 8 GB card with their KV cache. The earlier default `translategemma:12b` does not (see [Larger translation model](#larger-translation-model)).
+
+### ASR backend
+
+`--asr-backend` (`Config.asr_backend`) selects how Whisper runs:
+
+| Value | Runtime | Where |
+| --- | --- | --- |
+| `transformers` (default) | Hugging Face transformers on torch | NVIDIA, AMD and CPU |
+| `ctranslate2` | faster-whisper on CTranslate2 | NVIDIA (the `cuda` extra) and CPU |
+
+ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs a warning and falls back. The `ctranslate2` backend uses `float16` for `best`, `int8_float16` for `fast` and `int8` on the CPU. `openai/whisper-large-v3` and `openai/whisper-large-v3-turbo` map to the faster-whisper models `large-v3` and `large-v3-turbo`; any other `--asr-model` is passed on unchanged and must be a faster-whisper name or a CTranslate2 repository. The web interface always uses the default.
+
+**The default stays `transformers`.** The comparison of both backends on an NVIDIA GPU is still to be done. `ctranslate2` may become the CUDA default if its CER stays within 0.5 points of `transformers`; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
 
 ### VRAM on 16 GB cards
 

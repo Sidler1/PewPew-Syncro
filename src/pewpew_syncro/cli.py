@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from pewpew_syncro import glossary
-from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
+from pewpew_syncro.config import ASR_BACKENDS, DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.pipeline import default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
 from pewpew_syncro.steps.ffmpeg import FfmpegError
@@ -31,6 +31,10 @@ def add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--asr-beams", type=int, help="Whisper beams, 1 = greedy (default: from the preset)")
     parser.add_argument("--asr-batch-size", type=int, help="speech spans decoded at once (default: from the preset)")
     parser.add_argument("--translation-model", help="Ollama model tag (default: from the preset)")
+    parser.add_argument(
+        "--asr-backend", choices=ASR_BACKENDS, default=defaults.asr_backend,
+        help="Whisper runtime; ROCm always uses transformers (default: %(default)s)",
+    )
 
 
 def model_options(args: argparse.Namespace) -> dict[str, object]:
@@ -43,6 +47,7 @@ def model_options(args: argparse.Namespace) -> dict[str, object]:
         "asr_num_beams": args.asr_beams,
         "asr_batch_size": args.asr_batch_size,
         "translation_model": args.translation_model,
+        "asr_backend": args.asr_backend,
     }
 
 

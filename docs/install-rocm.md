@@ -11,6 +11,8 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 | Ollama | 0.40.19 or newer, with the ROCm archive | system |
 | Translation models | `qwen3.5:9b` (6.6 GB, preset `best`), `translategemma:4b` (3.3 GB, preset `fast`) | `ollama pull` |
 
+The ctranslate2 ASR backend is NVIDIA-only; on ROCm, speech recognition always uses transformers (see [usage.md](usage.md#asr-backend)).
+
 Target: Ubuntu 24.04. Choose `<extra>` from the table in [section 2](#2-uv-and-the-python-packages).
 
 ## Verified on hardware

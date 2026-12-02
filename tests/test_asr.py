@@ -172,3 +172,103 @@ def test_speech_spans_keep_the_torch_thread_count(monkeypatch):
         assert torch.get_num_threads() == 2
     finally:
         torch.set_num_threads(threads)
+
+
+def fake_torch_version(monkeypatch, hip):
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(version=types.SimpleNamespace(hip=hip)))
+
+
+def test_backend_defaults_to_transformers_without_importing_torch(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", None)  # an import would fail
+    assert asr.resolve_backend(Config(input_video=Path("a.mp4"))) == "transformers"
+
+
+def test_ctranslate2_is_used_without_rocm(monkeypatch):
+    fake_torch_version(monkeypatch, hip=None)
+    assert asr.resolve_backend(Config(input_video=Path("a.mp4"), asr_backend="ctranslate2")) == "ctranslate2"
+
+
+def test_ctranslate2_falls_back_to_transformers_on_rocm(monkeypatch, caplog):
+    fake_torch_version(monkeypatch, hip="7.1")
+    assert asr.resolve_backend(Config(input_video=Path("a.mp4"), asr_backend="ctranslate2")) == "transformers"
+    assert "ROCm" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("preset", "device", "expected"),
+    [("fast", "cuda", "int8_float16"), ("best", "cuda", "float16"), ("fast", "cpu", "int8"), ("best", "cpu", "int8")],
+)
+def test_ct2_compute_type_follows_the_preset(preset, device, expected):
+    assert asr.ct2_compute_type(Config(input_video=Path("a.mp4"), preset=preset), device) == expected
+
+
+def fake_faster_whisper(monkeypatch, found):
+    """A faster_whisper module whose model returns `found` (start, end, text) for every span."""
+    seen = {"calls": []}
+
+    class WhisperModel:
+        def __init__(self, model, **kwargs):
+            seen.update(model=model, **kwargs)
+
+        def transcribe(self, audio, **kwargs):
+            seen["calls"].append((len(audio), kwargs))
+            return iter([types.SimpleNamespace(start=s, end=e, text=t) for s, e, t in found]), None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [("openai/whisper-large-v3", "large-v3"), ("openai/whisper-large-v3-turbo", "large-v3-turbo"), ("org/ct2-model", "org/ct2-model")],
+)
+def test_ct2_model_ids_are_mapped(monkeypatch, model, expected):
+    seen = fake_faster_whisper(monkeypatch, [])
+    asr._load_ct2(Config(input_video=Path("a.mp4"), asr_model=model, preset="fast"), "cuda")
+    assert (seen["model"], seen["device"], seen["compute_type"]) == (expected, "cuda", "int8_float16")
+
+
+def test_ct2_uses_the_guards_and_language_of_the_config(monkeypatch):
+    config = Config(input_video=Path("a.mp4"), source_lang="en", asr_num_beams=3)
+    seen = fake_faster_whisper(monkeypatch, [])
+    asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 5, [(1.0, 4.0)], config)
+    (length, kwargs), = seen["calls"]
+    assert length == 3 * asr.SAMPLE_RATE
+    assert (kwargs["language"], kwargs["task"], kwargs["beam_size"]) == ("en", "transcribe", 3)
+    assert kwargs["condition_on_previous_text"] is False
+    assert kwargs["compression_ratio_threshold"] == 1.35
+    assert kwargs["log_prob_threshold"] == -1.0
+    assert kwargs["no_speech_threshold"] == 0.6
+    assert kwargs["temperature"] == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+
+
+def test_both_backends_give_the_same_offsets(monkeypatch):
+    """The same raw timestamps and spans give the same video times through either backend."""
+    fake_torch(monkeypatch, available=False)
+    spans = [(10.0, 16.0), (20.0, 24.0)]
+    raw = [(0.0, 2.5, " a "), (2.5, 3.0, " "), (3.0, 4.0, "b")]
+    audio = [0.0] * (asr.SAMPLE_RATE * 30)
+    config = Config(input_video=Path("a.mp4"))
+
+    def fake_asr(inputs, **kwargs):
+        return [{"chunks": [{"timestamp": (s, e), "text": t} for s, e, t in raw]} for _ in inputs]
+
+    fake_faster_whisper(monkeypatch, raw)
+    ct2 = asr._transcribe_ct2(asr._load_ct2(config, "cuda"), audio, spans, config)
+    assert ct2 == asr._transcribe(fake_asr, audio, spans, config)
+    assert ct2 == [Segment(10.0, 12.5, "a"), Segment(13.0, 14.0, "b"), Segment(20.0, 22.5, "a"), Segment(23.0, 24.0, "b")]
+
+
+def test_transcribe_runs_the_ctranslate2_path_and_releases_the_model(monkeypatch):
+    seen = fake_faster_whisper(monkeypatch, [(0.0, 1.0, "x")])
+    fake_torch_version(monkeypatch, hip=None)
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * asr.SAMPLE_RATE * 5)
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio: [(1.0, 4.0)])
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cuda")
+    released = []
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: released.append(True))
+    config = Config(input_video=Path("a.mp4"), asr_backend="ctranslate2")
+    result = asr.Transcribe().run(PipelineContext(config=config, audio_path=Path("a.wav")))
+    assert result.segments == [Segment(1.0, 2.0, "x")]
+    assert seen["compute_type"] == "float16"
+    assert released == [True]

@@ -8,6 +8,9 @@ from pathlib import Path
 
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 DEFAULT_PRESET = "best"
+# "ctranslate2" runs Whisper through faster-whisper; ROCm always uses "transformers", see steps/asr.py.
+ASR_BACKENDS = ("transformers", "ctranslate2")
+DEFAULT_ASR_BACKEND = ASR_BACKENDS[0]
 # Greedy decoding and small batches keep VRAM use low; beams multiply the decoder cache.
 # Both translation models fit 8 GB with their KV cache; translategemma:12b does not and is opt-in.
 PRESETS: dict[str, dict[str, str | int]] = {
@@ -41,6 +44,7 @@ class Config:
     asr_num_beams: int | None = None
     asr_batch_size: int | None = None
     translation_model: str | None = None
+    asr_backend: str = DEFAULT_ASR_BACKEND
     ollama_host: str = field(default_factory=_default_ollama_host)
     # "cuda" also selects the ROCm build of PyTorch.
     device: str = "cuda"
@@ -51,6 +55,8 @@ class Config:
     def __post_init__(self) -> None:
         if self.preset not in PRESETS:
             raise ValueError(f"Unknown preset '{self.preset}'; choose one of: {', '.join(PRESETS)}.")
+        if self.asr_backend not in ASR_BACKENDS:
+            raise ValueError(f"Unknown ASR backend '{self.asr_backend}'; choose one of: {', '.join(ASR_BACKENDS)}.")
         for name, value in PRESETS[self.preset].items():
             if getattr(self, name) is None:
                 object.__setattr__(self, name, value)
