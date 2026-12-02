@@ -20,6 +20,7 @@ rocm = [
   "triton-rocm~=3.9.0",
   "rocm-sdk-core==7.14.*",
   "rocm-sdk-libraries==7.14.*",
+  "rocm-sdk-device-gfx1200==7.14.*",
   "rocm-sdk-device-gfx1201==7.14.*",
 ]
 rocm-gfx110x = [
@@ -78,6 +79,7 @@ torchaudio = [
 triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
 rocm-sdk-core = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
 rocm-sdk-libraries = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
+rocm-sdk-device-gfx1200 = { index = "pytorch-rocm", extra = "rocm" }
 rocm-sdk-device-gfx1201 = { index = "pytorch-rocm", extra = "rocm" }
 rocm-sdk-device-gfx1100 = { index = "pytorch-rocm", extra = "rocm-gfx110x" }
 rocm-sdk-device-gfx1101 = { index = "pytorch-rocm", extra = "rocm-gfx110x" }
