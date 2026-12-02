@@ -40,7 +40,7 @@
   <label>Quality <select id="preset"></select></label>
   <label>Series (optional) <select id="job-series"><option value="">No series</option></select></label>
   <label>Glossary (optional, .txt with lines “japanese = german”)
-    <input type="file" id="glossary" accept=".txt,text/plain">
+    <input type="file" id="job-glossary" accept=".txt,text/plain">
   </label>
   <label>Opening start (optional) <input id="opening-start" class="time" placeholder="0:05" title="seconds or mm:ss"></label>
   <label>Opening end <input id="opening-end" class="time" placeholder="1:35" title="seconds or mm:ss"></label>
@@ -233,7 +233,7 @@ $("upload").addEventListener("submit", async (event) => {
   $("submit").disabled = true;
   let token = null;
   try {
-    if ($("glossary").files[0]) token = await uploadGlossary($("glossary").files[0]);
+    if ($("job-glossary").files[0]) token = await uploadGlossary($("job-glossary").files[0]);
   } catch (err) {
     finish(`${err.message} Choose another glossary or clear the field, then try again.`);
     return;
