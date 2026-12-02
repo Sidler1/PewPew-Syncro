@@ -58,7 +58,7 @@ Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REP
 - CPU model, cores, RAM, OS and Ollama version. A value that could not be determined shows `unknown`.
 - The tables below (with several presets, a summary table first), the skipped and failed clips with their reasons, the paths of the result files and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
 
-The block is also printed after an unexpected error. It then holds the results so far, the preset, clip and step that failed, the traceback and, in the JSON, a `crash` entry; the exit code is 1. The bench never writes [presets.md](presets.md); an agent checks the numbers in the block and fills it.
+The block is also printed after an unexpected error. It then holds the results so far, the preset, clip and step that failed, the traceback and, in the JSON, a `crash` entry; the exit code is 1. The bench never writes [presets.md](presets.md); an agent checks the numbers in the block and fills it. A real block (RX 9070, both presets) is kept unchanged in [bench_result.md](bench_result.md); its checked values and findings are in [presets.md](presets.md#results-gpu).
 
 ### Tables
 
