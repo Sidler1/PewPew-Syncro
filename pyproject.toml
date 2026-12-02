@@ -33,6 +33,10 @@ rocm-gfx110x = [
 cuda = [
   "torch==2.15.0",
   "torchaudio==2.11.1",
+  "faster-whisper==1.2.1",
+  "ctranslate2==4.9.1",
+  "nvidia-cublas-cu12==12.*",
+  "nvidia-cudnn-cu12==9.*",
 ]
 
 [project.scripts]
