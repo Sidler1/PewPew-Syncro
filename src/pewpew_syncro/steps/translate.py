@@ -13,7 +13,14 @@ from dataclasses import replace
 from pewpew_syncro import glossary, skip
 from pewpew_syncro.library import Library
 from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
-from pewpew_syncro.tools import _base_url, check_ollama, fail_message, ollama_loaded_size
+from pewpew_syncro.tools import (
+    _base_url,
+    _normalize_model,
+    check_ollama,
+    fail_message,
+    ollama_loaded_size,
+    ollama_vram_models,
+)
 from pewpew_syncro.vocalization import SPEECH
 
 BATCH_SIZE = 15
@@ -218,6 +225,27 @@ class _Translator:
 def unload_model(base: str, model: str) -> None:
     """Free the model's VRAM."""
     _post_json(f"{base}/api/generate", {"model": model, "keep_alive": 0})
+
+
+def free_ollama_vram(host: str, model: str) -> None:
+    """Before Whisper loads: warn about Ollama models that hold VRAM and unload `model`, the translation model.
+
+    Other models are never unloaded. Errors are ignored.
+    """
+    base = _base_url(host)
+    held = []
+    for name, size_vram in ollama_vram_models(base):
+        if _normalize_model(name) == _normalize_model(model):
+            try:
+                unload_model(base, name)
+                action = "unloaded, it is loaded again for the translation"
+            except Exception:  # noqa: BLE001 - a diagnostic must never fail the job
+                action = f"could not unload it, run `ollama stop {name}`"
+        else:
+            action = f"run `ollama stop {name}`"
+        held.append(f"'{name}' {size_vram / 2**30:.1f} GiB ({action})")
+    if held:
+        log.warning("Ollama holds VRAM that speech recognition needs: %s.", "; ".join(held))
 
 
 def _warn_if_offloaded(base: str, model: str) -> None:

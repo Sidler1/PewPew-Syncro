@@ -238,6 +238,55 @@ def test_retries_without_think_when_model_has_no_thinking_mode(monkeypatch):
     assert seen == [True, False]
 
 
+def resident(monkeypatch, caplog, models):
+    """Run the pre-transcribe check against a faked /api/ps; returns the fake and the warnings."""
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    fake.ps = {"models": [{"name": name, "size": size_vram, "size_vram": size_vram} for name, size_vram in models]}
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        translate.free_ollama_vram("http://x:1", "translategemma:12b")
+    return fake, caplog.records
+
+
+def test_foreign_model_in_vram_is_warned_once_and_not_unloaded(monkeypatch, caplog):
+    fake, records = resident(monkeypatch, caplog, [("qwen3:14b", 3 * GIB), ("gemma:2b", GIB)])
+    assert len(records) == 1
+    message = records[0].getMessage()
+    assert "'qwen3:14b' 3.0 GiB" in message and "ollama stop qwen3:14b" in message
+    assert "'gemma:2b' 1.0 GiB" in message and "ollama stop gemma:2b" in message
+    assert fake.calls == []
+
+
+def test_translation_model_in_vram_is_unloaded_and_foreign_one_is_not(monkeypatch, caplog):
+    fake, records = resident(monkeypatch, caplog, [("translategemma:12b", 8 * GIB), ("qwen3:14b", GIB)])
+    assert fake.calls == [("http://x:1/api/generate", {"model": "translategemma:12b", "keep_alive": 0})]
+    assert len(records) == 1
+    assert "'translategemma:12b' 8.0 GiB (unloaded" in records[0].getMessage()
+    assert "ollama stop qwen3:14b" in records[0].getMessage()
+
+
+def test_nothing_in_vram_is_silent(monkeypatch, caplog):
+    fake, records = resident(monkeypatch, caplog, [("qwen3:14b", 0)])
+    assert records == [] and fake.calls == []
+
+
+def test_failing_ps_or_unload_is_ignored(monkeypatch, caplog):
+    def refuse(url):
+        raise urllib.error.URLError("refused")
+
+    FakeOllama(monkeypatch, numbered_translation)
+    monkeypatch.setattr(tools, "_get_json", refuse)
+    translate.free_ollama_vram("http://x:1", "translategemma:12b")
+
+    fake, _ = resident(monkeypatch, caplog, [])
+    fake.ps = {"models": [{"name": "translategemma:12b", "size": 1, "size_vram": 1}]}
+    monkeypatch.setattr(tools, "_get_json", lambda url: fake.ps)
+    monkeypatch.setattr(translate, "_post_json", refuse)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        translate.free_ollama_vram("http://x:1", "translategemma:12b")
+    assert "could not unload" in caplog.records[0].getMessage()
+
+
 def refuse_chat(monkeypatch, code, body):
     def post(url, payload):
         raise urllib.error.HTTPError(url, code, "Internal Server Error", {}, io.BytesIO(body))
