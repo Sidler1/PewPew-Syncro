@@ -9,7 +9,7 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 | Python | 3.12 | uv downloads it |
 | ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
 | Ollama | 0.40.19 or newer | system |
-| Translation model | `translategemma:12b` (8.1 GB) | `ollama pull` |
+| Translation models | `qwen3.5:9b` (6.6 GB, preset `best`), `translategemma:4b` (3.3 GB, preset `fast`) | `ollama pull` |
 
 16 GB of VRAM is enough: Whisper and the translation model run one after another and are unloaded in between.
 
@@ -45,8 +45,11 @@ If Ollama falls back to the CPU after a driver update, reload the UVM module: `s
 ## 4. Translation model
 
 ```bash
-ollama pull translategemma:12b
+ollama pull qwen3.5:9b
+ollama pull translategemma:4b
 ```
+
+Both fit an 8 GB card. `translategemma:12b` (8.1 GB) needs more than 8 GB with its KV cache; pull it only for a larger card and select it with `--translation-model translategemma:12b`, see [translation-models.md](benchmarks/translation-models.md).
 
 To use another model, see [usage.md](usage.md#models).
 
@@ -58,6 +61,6 @@ ollama list
 uv run --extra cuda pewpew-syncro --help
 ```
 
-The first command must print a CUDA version, `True` and your GPU name. `ollama list` must show `translategemma:12b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
+The first command must print a CUDA version, `True` and your GPU name. `ollama list` must show `qwen3.5:9b` and `translategemma:4b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
 
 The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.

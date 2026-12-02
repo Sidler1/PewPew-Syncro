@@ -11,7 +11,7 @@ def test_defaults(monkeypatch):
     config = Config(input_video=Path("clip.mp4"))
     assert (config.source_lang, config.target_lang) == ("ja", "de")
     assert config.asr_model == "openai/whisper-large-v3"
-    assert config.translation_model == "translategemma:12b"
+    assert config.translation_model == "qwen3.5:9b"
     assert config.ollama_host == "http://localhost:11434"
 
 
@@ -59,24 +59,29 @@ def test_cli_defaults_and_overrides():
     assert (config.asr_num_beams, config.asr_batch_size) == (5, 3)
 
 
-# Values before presets existed; "best" must keep them.
-PREVIOUS_DEFAULTS = ("openai/whisper-large-v3", 1, 2, "translategemma:12b")
+BEST = ("openai/whisper-large-v3", 1, 2, "qwen3.5:9b")
 
 
 def settings(config):
     return (config.asr_model, config.asr_num_beams, config.asr_batch_size, config.translation_model)
 
 
-def test_best_preset_is_the_default_and_equals_the_previous_defaults():
+def test_best_preset_is_the_default():
     config = Config(input_video=Path("clip.mp4"))
     assert config.preset == "best"
-    assert settings(config) == PREVIOUS_DEFAULTS
-    assert settings(Config(input_video=Path("clip.mp4"), preset="best")) == PREVIOUS_DEFAULTS
+    assert settings(config) == BEST
+    assert settings(Config(input_video=Path("clip.mp4"), preset="best")) == BEST
 
 
-def test_fast_preset_uses_the_turbo_model():
+def test_fast_preset_uses_the_turbo_and_the_small_translation_model():
     config = Config(input_video=Path("clip.mp4"), preset="fast")
-    assert settings(config) == ("openai/whisper-large-v3-turbo", 1, 2, "translategemma:12b")
+    assert settings(config) == ("openai/whisper-large-v3-turbo", 1, 2, "translategemma:4b")
+
+
+def test_translategemma_12b_is_selectable_explicitly():
+    parser = build_parser()
+    config = config_from_args(parser.parse_args(["clip.mp4", "--preset", "fast", "--translation-model", "translategemma:12b"]))
+    assert settings(config)[3] == "translategemma:12b"
 
 
 def test_explicit_settings_override_the_preset():
@@ -91,7 +96,7 @@ def test_unknown_preset_is_rejected():
 
 def test_cli_preset_with_overrides_winning():
     parser = build_parser()
-    assert settings(config_from_args(parser.parse_args(["clip.mp4"]))) == PREVIOUS_DEFAULTS
+    assert settings(config_from_args(parser.parse_args(["clip.mp4"]))) == BEST
     fast = config_from_args(parser.parse_args(["clip.mp4", "--preset", "fast"]))
     assert fast.asr_model == "openai/whisper-large-v3-turbo"
     mixed = config_from_args(parser.parse_args(["clip.mp4", "--preset", "fast", "--asr-model", "m", "--asr-beams", "3"]))

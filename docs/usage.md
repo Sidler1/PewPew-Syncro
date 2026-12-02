@@ -31,10 +31,10 @@ The Ollama address comes from the `OLLAMA_HOST` environment variable (default `h
 
 | Preset | `--asr-model` | `--asr-beams` | `--asr-batch-size` | `--translation-model` |
 | --- | --- | --- | --- | --- |
-| `best` (default) | `openai/whisper-large-v3` | 1 | 2 | `translategemma:12b` |
-| `fast` | `openai/whisper-large-v3-turbo` | 1 | 2 | `translategemma:12b` |
+| `best` (default) | `openai/whisper-large-v3` | 1 | 2 | `qwen3.5:9b` |
+| `fast` | `openai/whisper-large-v3-turbo` | 1 | 2 | `translategemma:4b` |
 
-A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` only swaps the speech model (about 1.6x faster, slightly worse): the research gives no lighter translation model that is good enough, 4B models are weak on Japanese honorifics and word order (see [local-ai-stack.md](research/local-ai-stack.md)).
+A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` swaps the speech model (about 1.6x faster, slightly worse) and uses the smaller `translategemma:4b`, which translates about 3 times faster on the CPU but scores lower in chrF. Both translation models fit an 8 GB card with their KV cache; the earlier default `translategemma:12b` does not, so it is opt-in with `--translation-model translategemma:12b` (see [translation-models.md](benchmarks/translation-models.md)).
 
 ### VRAM on 16 GB cards
 
@@ -47,7 +47,7 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ## Models
 
 - **ASR:** any Hugging Face Whisper checkpoint, for example `openai/whisper-large-v3-turbo` (about 1.6x faster, slightly worse) or `kotoba-tech/kotoba-whisper-v2.2`. It is downloaded on first use.
-- **Translation:** any Ollama tag you pulled, for example `gemma4:12b` or `qwen3:14b`. Run `ollama pull <tag>` first. `translategemma:12b` is the default; other models get a prompt that asks for numbered lines. When the model does not return the expected numbered lines for a batch, the batch is retried once as two halves, then line by line; each step logs a warning. The counts are in the [benchmark report](benchmarks/bench.md#translation-counts).
+- **Translation:** any Ollama tag you pulled, for example `gemma4:12b` or `qwen3:14b`. Run `ollama pull <tag>` first. `qwen3.5:9b` (`best`) and `translategemma:4b` (`fast`) are the defaults; models other than `translategemma` get a prompt that asks for numbered lines. When the model does not return the expected numbered lines for a batch, the batch is retried once as two halves, then line by line; each step logs a warning. The counts are in the [benchmark report](benchmarks/bench.md#translation-counts).
 
 ```bash
 ollama pull qwen3:14b

@@ -88,7 +88,7 @@ def numbered_translation(prompt):
 
 
 def run_step(segments):
-    config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1")
+    config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1", translation_model="translategemma:12b")
     return translate.Translate().run(PipelineContext(config=config, segments=segments))
 
 
@@ -198,7 +198,7 @@ def prompts_with_glossary(monkeypatch, tmp_path, texts, glossary_text):
     path = tmp_path / "g.txt"
     path.write_text(glossary_text, encoding="utf-8")
     fake = FakeOllama(monkeypatch, numbered_translation)
-    config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1", glossary_path=path)
+    config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1", translation_model="translategemma:12b", glossary_path=path)
     segments = [Segment(i, i + 1, text) for i, text in enumerate(texts)]
     translate.Translate().run(PipelineContext(config=config, segments=segments))
     return [payload["messages"][0]["content"] for url, payload in fake.calls if url.endswith("/api/chat")]
