@@ -15,11 +15,13 @@ def library(tmp_path):
     return Library(tmp_path / "library.sqlite3")
 
 
-def run_suggest(monkeypatch, library, reply):
-    prompts = []
+def run_suggest(monkeypatch, library, reply, calls=None):
+    calls = [] if calls is None else calls
 
     def post(url, payload):
-        prompts.append(payload["messages"][0]["content"])
+        calls.append(payload)
+        if "messages" not in payload:
+            return {}
         if isinstance(reply, Exception):
             raise reply
         return {"message": {"content": reply}}
@@ -32,7 +34,7 @@ def run_suggest(monkeypatch, library, reply):
         translated_segments=[Segment(0, 1, "Momotaro kam")],
     )
     assert suggest.Suggest().run(context) is context
-    return prompts
+    return [call["messages"][0]["content"] for call in calls if "messages" in call]
 
 
 def pending(library, series_id):
@@ -77,6 +79,15 @@ def test_bad_reply_or_failure_stores_nothing_and_does_not_raise(monkeypatch, lib
     run_suggest(monkeypatch, library, reply)
     assert pending(library, 1) == []
     assert "suggestions skipped" in caplog.text
+
+
+@pytest.mark.parametrize("reply", ["[]", OSError("connection refused")])
+def test_the_last_ollama_call_unloads_the_model_also_after_a_failure(monkeypatch, library, reply):
+    library.create_series("Momo")
+    calls = []
+    run_suggest(monkeypatch, library, reply, calls)
+    assert "messages" in calls[0]
+    assert calls[-1] == {"model": Config(input_video=Path("a.mp4")).translation_model, "keep_alive": 0}
 
 
 def test_invalid_entries_are_dropped_but_valid_ones_stay(monkeypatch, library):

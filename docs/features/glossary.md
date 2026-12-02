@@ -47,7 +47,7 @@ Speakers and voices are not part of the series library yet: it holds no speaker,
 
 ### Suggestions
 
-A job with a series ends with a `suggest` step. One Ollama call with the configured translation model gets the source and translated lines (`ja | de`, cut at 2500 characters) and answers a JSON list of `{kind: name|term, ja, de, context}`. New entries are stored as pending suggestions of the series; entries already in the glossary or register, already pending or rejected before are skipped. A reply that is not valid JSON, or any other failure, is logged as a warning and stores nothing; the job still succeeds.
+A job with a series ends with a `suggest` step. One Ollama call with the configured translation model gets the source and translated lines (`ja | de`, cut at 2500 characters) and answers a JSON list of `{kind: name|term, ja, de, context}`. New entries are stored as pending suggestions of the series; entries already in the glossary or register, already pending or rejected before are skipped. A reply that is not valid JSON, or any other failure, is logged as a warning and stores nothing; the job still succeeds. The step unloads the translation model from Ollama when it ends, also after a failure, so a job with a series does not leave it in VRAM.
 
 Suggestions are only stored. In the web interface you confirm or reject each one: a confirmed `name` goes into the register and a confirmed `term` into the glossary, with the German side as suggested or edited; a rejected one is remembered and not suggested again for the series. Nothing reaches the translation before it is confirmed.
 
