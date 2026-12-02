@@ -22,6 +22,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--asr-beams` | preset | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | preset | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | preset | Ollama model tag |
+| `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2` (faster-whisper; `int8_float16` for `fast`, `float16` for `best`, `int8` on the CPU). ROCm always uses `transformers` and logs a warning when `ctranslate2` was asked for |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--output-dir` | `output` | Directory for all results |
 

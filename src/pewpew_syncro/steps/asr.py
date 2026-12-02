@@ -1,4 +1,4 @@
-"""Speech recognition: Silero VAD, then Whisper through transformers."""
+"""Speech recognition: Silero VAD, then Whisper through transformers or faster-whisper (ctranslate2)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,12 @@ HALLUCINATION_GUARDS = {
     "no_speech_threshold": 0.6,
     "temperature": (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
 }
+
+
+# faster-whisper names of the guards above, where they differ.
+_CT2_GUARD_NAMES = {"condition_on_prev_tokens": "condition_on_previous_text", "logprob_threshold": "log_prob_threshold"}
+# Other model ids are passed on unchanged (a faster-whisper size name or a CTranslate2 repository).
+_CT2_MODELS = {"openai/whisper-large-v3": "large-v3", "openai/whisper-large-v3-turbo": "large-v3-turbo"}
 
 
 def to_segments(chunks: list[dict], offset: float, span_end: float) -> list[Segment]:
@@ -57,6 +63,35 @@ def generate_kwargs(config: Config) -> dict[str, Any]:
         "language": config.source_lang,
         "num_beams": config.asr_num_beams,
     }
+
+
+def ct2_kwargs(config: Config) -> dict[str, Any]:
+    """The transcribe arguments of faster-whisper: the same guards and settings as generate_kwargs."""
+    guards = {_CT2_GUARD_NAMES.get(name, name): value for name, value in HALLUCINATION_GUARDS.items()}
+    return {
+        **guards,
+        "task": "transcribe",
+        "language": config.source_lang,
+        "beam_size": config.asr_num_beams,
+    }
+
+
+def ct2_compute_type(config: Config, device: str) -> str:
+    """int8_float16 for the fast preset, float16 for the others; the CPU has no float16 kernels."""
+    if device == "cpu":
+        return "int8"
+    return "int8_float16" if config.preset == "fast" else "float16"
+
+
+def resolve_backend(config: Config) -> str:
+    """The ASR backend to use: ROCm builds of torch always run transformers."""
+    if config.asr_backend == "ctranslate2":
+        import torch
+
+        if getattr(torch.version, "hip", None):
+            log.warning("ctranslate2 is not available on ROCm, using transformers.")
+            return "transformers"
+    return config.asr_backend
 
 
 def release_gpu_memory() -> None:
@@ -145,10 +180,34 @@ def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: 
             return_timestamps=True,
             generate_kwargs=generate_kwargs(config),
         )
+    return collect_segments(spans, [result["chunks"] for result in results])
+
+
+def collect_segments(spans: list[tuple[float, float]], chunks_per_span: list[list[dict]]) -> list[Segment]:
+    """Segments of all spans in video time; shared by both backends."""
     segments: list[Segment] = []
-    for (start, end), result in zip(spans, results):
-        segments.extend(to_segments(result["chunks"], start, end))
+    for (start, end), chunks in zip(spans, chunks_per_span):
+        segments.extend(to_segments(chunks, start, end))
     return segments
+
+
+def _load_ct2(config: Config, device: str) -> Any:
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(
+        _CT2_MODELS.get(config.asr_model, config.asr_model),
+        device=device,
+        compute_type=ct2_compute_type(config, device),
+    )
+
+
+def _transcribe_ct2(model: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+    kwargs = ct2_kwargs(config)
+    chunks_per_span = []
+    for start, end in spans:
+        found, _info = model.transcribe(audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], **kwargs)
+        chunks_per_span.append([{"text": s.text, "timestamp": (s.start, s.end)} for s in found])
+    return collect_segments(spans, chunks_per_span)
 
 
 class Transcribe:
@@ -162,10 +221,16 @@ class Transcribe:
             raise ValueError("Transcribe needs context.audio_path; run ExtractAudio first.")
         audio = _read_audio(context.audio_path)
         spans = _speech_spans(audio)
+        ctranslate2 = resolve_backend(config) == "ctranslate2"
         asr = None
         try:
-            asr = _load_asr(config, select_device(config.device))
-            segments = _transcribe(asr, audio, spans, config)
+            device = select_device(config.device)
+            if ctranslate2:
+                asr = _load_ct2(config, device)
+                segments = _transcribe_ct2(asr, audio, spans, config)
+            else:
+                asr = _load_asr(config, device)
+                segments = _transcribe(asr, audio, spans, config)
         finally:
             del asr
             release_gpu_memory()
