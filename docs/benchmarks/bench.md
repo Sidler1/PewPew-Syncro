@@ -61,7 +61,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | Key | Content |
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `asr_backend`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
 | `clips` | One entry per clip that ran, see below |
 | `total` | The same entry over all clips (`null` when no clip ran) |
