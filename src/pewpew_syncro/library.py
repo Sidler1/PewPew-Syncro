@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
-from pewpew_syncro import glossary
+from pewpew_syncro import characters, glossary
 
 KINDS = ("name", "term")
 
@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS register (
 CREATE TABLE IF NOT EXISTS suggestions (
     id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
     kind TEXT NOT NULL, ja TEXT NOT NULL, de TEXT NOT NULL, context TEXT NOT NULL DEFAULT '',
-    job_id TEXT NOT NULL DEFAULT '', UNIQUE (series_id, kind, ja)
+    job_id TEXT NOT NULL DEFAULT '', variants TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+    UNIQUE (series_id, kind, ja)
 );
 CREATE TABLE IF NOT EXISTS rejected (
     series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
@@ -55,6 +56,11 @@ class Library:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
             db.executescript(_SCHEMA)
+            # Libraries made before names carried variants and notes.
+            have = {row["name"] for row in db.execute("PRAGMA table_info(suggestions)")}
+            for column in ("variants", "notes"):
+                if column not in have:
+                    db.execute(f"ALTER TABLE suggestions ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -163,10 +169,28 @@ class Library:
                 ).rowcount
             return added
 
+    def import_characters(self, series_id: int, path: Path) -> int:
+        """Add the characters of a list file as pending name suggestions; returns how many.
+
+        Nothing reaches the register before it is confirmed. The voice actor is kept as a note.
+        Skipped: names the series already has, that are already pending or were rejected before.
+        """
+        suggestions = [
+            {
+                "kind": "name",
+                "ja": character.name_ja,
+                "de": character.name_de,
+                "variants": ", ".join(character.variants),
+                "notes": f"Voice actor: {character.voice_actor}" if character.voice_actor else "",
+            }
+            for character in characters.load(path)
+        ]
+        return self.add_suggestions(series_id, suggestions)
+
     # Suggestions
 
     def add_suggestions(self, series_id: int, suggestions: list[dict[str, str]], job_id: str = "") -> int:
-        """Store suggestions (`kind`, `ja`, `de`, optional `context`) that are new; returns how many.
+        """Store suggestions (`kind`, `ja`, `de`, optional `context`, `variants`, `notes`) that are new; returns how many.
 
         Skipped: ones already in the glossary or register, already pending, or rejected before.
         """
@@ -187,20 +211,25 @@ class Library:
                 if known:
                     continue
                 added += db.execute(
-                    "INSERT OR IGNORE INTO suggestions (series_id, kind, ja, de, context, job_id) VALUES (?, ?, ?, ?, ?, ?)",
-                    (series_id, item["kind"], ja, item.get("de", "").strip(), item.get("context", ""), job_id),
+                    "INSERT OR IGNORE INTO suggestions (series_id, kind, ja, de, context, job_id, variants, notes)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        series_id, item["kind"], ja, item.get("de", "").strip(), item.get("context", ""), job_id,
+                        item.get("variants", "").strip(), item.get("notes", "").strip(),
+                    ),
                 ).rowcount
             return added
 
     def confirm_suggestion(self, suggestion_id: int, de: str | None = None) -> None:
-        """Move a suggestion into the glossary (term) or the register (name), with `de` if edited."""
+        """Move a suggestion into the glossary (term) or the register (name, with its variants and notes), with `de` if edited."""
         with self._db() as db:
             row = self._suggestion(db, suggestion_id)
             de = _required(row["de"] if de is None else de, "de")
             if row["kind"] == "name":
                 db.execute(
-                    "INSERT OR IGNORE INTO register (series_id, name_ja, name_de) VALUES (?, ?, ?)",
-                    (row["series_id"], row["ja"], de),
+                    "INSERT OR IGNORE INTO register (series_id, name_ja, name_de, variants, notes)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (row["series_id"], row["ja"], de, row["variants"], row["notes"]),
                 )
             else:
                 db.execute(

@@ -51,6 +51,17 @@ A job with a series ends with a `suggest` step. One Ollama call with the configu
 
 Suggestions are only stored. In the web interface you confirm or reject each one: a confirmed `name` goes into the register and a confirmed `term` into the glossary, with the German side as suggested or edited; a rejected one is remembered and not suggested again for the series. Nothing reaches the translation before it is confirmed.
 
+### Character list import
+
+`Library.import_characters(series_id, path)` adds the characters of a file as pending `name` suggestions, never straight into the register. The file is UTF-8 with the columns `name_ja` (required), `name_de`, `variants` (separated by `|`) and `voice_actor`, as TSV or CSV with a header (tab-separated when the header has a tab), or as a `.json` list of objects with the same keys (`variants` may be a list). A bad row stops the import with `file:line` (JSON: `entry n`) and stores nothing.
+
+```
+name_ja	name_de	variants	voice_actor
+太郎	Taro	タロウ|Tarou	山田 花子
+```
+
+Variants and the voice actor stay with the suggestion; confirming it creates the register entry with the variants and the note `Voice actor: <name>`. A name that is in the glossary or register, already pending or rejected is skipped; the call returns how many were added. `name_de` may be empty: enter it when confirming.
+
 ## Benchmark
 
 Each [benchmark clip](../benchmarks/clips.md) has a `glossary.txt` with its names and recurring terms. `pewpew-syncro-bench` ignores them by default so runs stay comparable; `--glossary` turns them on for the whole run and stores `"glossary": true` in the JSON. See [bench.md](../benchmarks/bench.md#glossary-comparison).
