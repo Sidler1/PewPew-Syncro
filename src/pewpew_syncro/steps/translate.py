@@ -13,13 +13,14 @@ from dataclasses import replace
 from pewpew_syncro import glossary, skip
 from pewpew_syncro.library import Library
 from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
-from pewpew_syncro.tools import _base_url, check_ollama, ollama_loaded_size
+from pewpew_syncro.tools import _base_url, check_ollama, fail_message, ollama_loaded_size
 from pewpew_syncro.vocalization import SPEECH
 
 BATCH_SIZE = 15
 CONTEXT_SEGMENTS = 3
 NUM_CTX = 4096
 REQUEST_TIMEOUT_S = 600
+ERROR_TEXT_CHARS = 300
 # TranslateGemma reads at most 2K input tokens. One character is counted as one token, which
 # is above the real rate for Japanese and German, so the glossary never pushes the prompt over.
 INPUT_LIMIT_CHARS = 2048
@@ -131,12 +132,33 @@ def _chat(base: str, model: str, prompt: str) -> str:
     try:
         reply = _post_json(f"{base}/api/chat", payload)
     except urllib.error.HTTPError as err:
+        body = _error_body(err)
         # Models without a thinking mode reject the `think` field.
-        if err.code != 400 or b"think" not in err.read():
-            raise
+        if err.code != 400 or "think" not in body:
+            raise _chat_error(model, err, body) from err
         del payload["think"]
-        reply = _post_json(f"{base}/api/chat", payload)
+        try:
+            reply = _post_json(f"{base}/api/chat", payload)
+        except urllib.error.HTTPError as retry:
+            raise _chat_error(model, retry, _error_body(retry)) from retry
     return reply["message"]["content"]
+
+
+def _error_body(err: urllib.error.HTTPError) -> str:
+    return err.read().decode("utf-8", errors="replace")
+
+
+def _chat_error(model: str, err: urllib.error.HTTPError, body: str) -> TranslationError:
+    """Name the model, the status and Ollama's own error text; memory errors get a fix."""
+    try:
+        text = json.loads(body)["error"]
+    except (ValueError, TypeError, KeyError):
+        text = body
+    text = " ".join(str(text).split())[:ERROR_TEXT_CHARS] or str(err.reason)
+    problem = f"Ollama could not translate with '{model}' (HTTP {err.code}): {text}"
+    if "memory" in text.lower():
+        return TranslationError(fail_message(problem, "run with --preset fast, or free GPU memory used by other programs."))
+    return TranslationError(problem)
 
 
 class _Translator:

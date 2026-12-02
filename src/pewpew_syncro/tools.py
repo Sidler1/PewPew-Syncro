@@ -19,8 +19,12 @@ class GpuMemoryError(ToolError):
     """The GPU ran out of memory during a step."""
 
 
+def fail_message(problem: str, fix: str) -> str:
+    return f"{problem}\nFix: {fix}\nSee {DOCS_PAGE}."
+
+
 def _fail(problem: str, fix: str, error: type[ToolError] = ToolError) -> ToolError:
-    return error(f"{problem}\nFix: {fix}\nSee {DOCS_PAGE}.")
+    return error(fail_message(problem, fix))
 
 
 def check_ffmpeg() -> str:
