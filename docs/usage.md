@@ -90,7 +90,7 @@ After recognition, on both backends, the transcribe step cleans the segments bef
 - A segment with the same text as the previous kept segment, starting within 2.5 s of its end, is dropped.
 - A segment that only holds a known Whisper outro hallucination (`ご視聴ありがとうございました`, `チャンネル登録` and a few similar) is dropped.
 
-Texts are compared without whitespace and punctuation. [Vocalizations](#vocalizations) are never changed or dropped. The counts of dropped and shortened segments are in `AsrStats`.
+Texts are compared without whitespace and punctuation. [Vocalizations](#vocalizations) are never changed or dropped. The counts of dropped and shortened segments are in `AsrStats`; the [benchmark](benchmarks/bench.md) report prints them per clip.
 
 ### VRAM on 16 GB cards
 
