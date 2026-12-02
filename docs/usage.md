@@ -54,6 +54,17 @@ ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs 
 
 **The default stays `transformers`.** The comparison of both backends on an NVIDIA GPU is still to be done. `ctranslate2` may become the CUDA default if its CER stays within 0.5 points of `transformers`; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
 
+### Voice activity detection
+
+Silero VAD cuts the audio into speech spans before Whisper runs. Two `Config` fields set it:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `vad_threshold` | `0.5` | Speech probability above which Silero counts audio as speech; above 0 and below 1. Lower values keep weaker speech and more noise |
+| `vad_pad_ms` | `30` | Padding added around each speech span in milliseconds; 0 or more |
+
+The defaults are Silero's own, so the pipeline behaves as before unless you change them. The main command has no option for them; the [benchmark](benchmarks/bench.md) sets them with `--vad-threshold` and `--vad-pad-ms` to compare values. A value outside the range is rejected when the `Config` is built.
+
 ### VRAM on 16 GB cards
 
 The defaults (greedy, batch size 2) are chosen to fit a 16 GB card: the fp16 Whisper model takes about 3 GB and the decoder cache grows with beams times batch size. Increase them one at a time and watch the VRAM use; if recognition runs out of memory, go back to `--asr-beams 1` and lower `--asr-batch-size`. Whisper is released before the translation model is loaded, so the two never share the card.

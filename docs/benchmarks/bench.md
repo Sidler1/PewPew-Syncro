@@ -26,6 +26,8 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | --- | --- |
 | `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
 | `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
+| `--vad-threshold X` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold` |
+| `--vad-pad-ms N` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms` |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
@@ -41,6 +43,7 @@ Run each preset on the same clips. The preset sets the models, beams and batch s
 ```bash
 uv run --extra rocm pewpew-syncro-bench --preset fast best
 uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1
+uv run --extra rocm pewpew-syncro-bench --preset best --vad-threshold 0.35 --vad-pad-ms 200   # VAD sweep, example values
 ```
 
 The measured quality and runtime of both presets are in [presets.md](presets.md).
@@ -53,7 +56,7 @@ Every run writes its own file in `benchmarks/results/` (git-ignored; the name is
 
 Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REPORT =====` and `===== END REPORT =====` (progress and errors go to stderr). Copy it 1:1 to share a run; it holds everything needed to read the numbers:
 
-- Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets.
+- Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets and the VAD settings (`VAD: threshold 0.5, pad 30 ms`), so runs of a VAD sweep can be told apart.
 - GPU and VRAM, torch with its HIP/CUDA build and, next to it, the system ROCm (the install read from `/opt/rocm/.info/version`, `unknown` without it; it is not the HIP version torch was built with), the relevant environment variables.
 - CPU model, cores, RAM, OS and Ollama version. A value that could not be determined shows `unknown`.
 - The tables below (a summary first: models, results, CER/chrF per clip and one line per preset with the minutes per 24-minute episode, see [Realtime factor](#realtime-factor)), the skipped and failed clips with their reasons, the paths of the result files and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
@@ -62,21 +65,22 @@ The block is also printed after an unexpected error. It then holds the results s
 
 ### Tables
 
-The block shows the preset, then three aligned tables, each with a `TOTAL` row (a fourth one follows when a clip has a `vocalizations.tsv`):
+The block shows the preset, then four aligned tables, each with a `TOTAL` row (a fifth one follows when a clip has a `vocalizations.tsv`):
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
-2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
-3. Per clip: `audio_s` (length of the extracted audio in seconds) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
-4. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
+2. Per clip, under the heading `unmatched cues by cause`: the unmatched reference cues of table 1 split by where the text got lost, in the columns `no VAD span`, `span, empty text` and `text, unmatched` (see [Unmatched cues by cause](#unmatched-cues-by-cause)).
+3. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
+4. Per clip: `audio_s` (length of the extracted audio in seconds) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
+5. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
-In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, runtime is summed per step, the audio length is summed (see [Realtime factor](#realtime-factor)), and VRAM is the maximum over the clips.
+In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts are summed, runtime is summed per step, the audio length is summed (see [Realtime factor](#realtime-factor)), and VRAM is the maximum over the clips.
 
 ### JSON
 
 | Key | Content |
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `asr_backend`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `asr_backend`, `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
 | `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block). `rocm` is the system ROCm from `/opt/rocm/.info/version`, `unknown` when that file is missing; it is independent of `torch_hip` |
 | `crash` | Only after an unexpected error: `preset`, `clip`, `step`, `trace` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
@@ -86,7 +90,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `failed` | Clip name to the error message |
 | `over_limit` | `true` when any step of any clip is above the limit |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `unmatched_cues` (`no_vad_span`, `empty_span`, `text_unmatched`; together they add up to `timing.unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
 
 ## Glossary comparison
 
@@ -135,6 +139,18 @@ Character n-gram F-score of the translation against `de.srt`: n-grams of order 1
 ### Timing deviation (seconds, lower is better)
 
 Each `ja.srt` cue is matched to the transcript segment that overlaps it most. The deviation is the absolute difference of start times and of end times. The tables show mean/max over the matched cues. A cue without any overlapping segment is `unmatched` and is not part of the means. A high `unmatched` count points to speech the ASR missed (or reference cues the ASR left out on purpose, such as noise). Segments that are split or merged differently from the reference cues raise the deviation without being wrong.
+
+### Unmatched cues by cause
+
+Each unmatched cue (no transcript segment overlaps it, see above) is assigned to one cause by the VAD spans the transcribe step handed to Whisper (`AsrStats` of the pipeline context: the Silero spans after the opening and ending ranges were cut out, and those of them that produced no text after the Whisper guards):
+
+| JSON key in `unmatched_cues` | Column | Meaning |
+| --- | --- | --- |
+| `no_vad_span` | `no VAD span` | No VAD span overlaps the cue: the VAD found no speech there. Try a lower `--vad-threshold` or a larger `--vad-pad-ms`. |
+| `empty_span` | `span, empty text` | VAD spans overlap the cue, but every one of them produced no text: Whisper or its guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) dropped it. |
+| `text_unmatched` | `text, unmatched` | An overlapping span produced text, but no segment overlaps the cue: the text lies outside the cue's time range, for example split or shifted. |
+
+The counts are per clip and in `TOTAL`. With `--translate-only` no VAD runs and the reference is compared with itself, so all three are 0. A VAD sweep (`--vad-threshold`, `--vad-pad-ms`) shows in these counts whether the lost lines moved from the first column to text.
 
 ### Translation counts
 
