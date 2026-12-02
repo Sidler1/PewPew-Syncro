@@ -64,10 +64,11 @@ def _torch_version(attr: str | None) -> str:
 
 
 def _rocm_version() -> str:
+    """The system ROCm install (/opt/rocm); not the HIP version torch was built with (`torch_hip`)."""
     try:
         return ROCM_VERSION_FILE.read_text().strip() or UNKNOWN
     except OSError:
-        return _torch_version("hip")
+        return UNKNOWN
 
 
 def _env() -> str:
