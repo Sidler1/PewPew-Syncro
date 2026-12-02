@@ -113,6 +113,16 @@ uv run --extra rocm pewpew-syncro video.mkv --translation-model translategemma:1
 
 Measurements and the comparison with the defaults: [benchmarks/translation-models.md](benchmarks/translation-models.md).
 
+### Translation model and CPU offload
+
+A translation model that does not fit into the free VRAM is run partly on the CPU by Ollama, and translation becomes very slow. After the first batch the translate step asks Ollama (`/api/ps`) and, when part of the model is not in VRAM, logs one warning per run:
+
+```text
+Ollama runs '<model>' partly on the CPU (<in VRAM> GiB of <total> GiB in VRAM), so translation is slow. Use --preset fast or close other GPU programs.
+```
+
+The warning does not stop the job, and a failed query is ignored. To fix it, run with `--preset fast` (the smaller translation model), pick a smaller `--translation-model`, or close other programs that use the GPU. The [benchmark](benchmarks/bench.md#ollama-cpu-offload) flags the same case as `offload`.
+
 ## Glossary
 
 `--glossary FILE` pins term translations (one `japanese = german` pair per line):
@@ -214,5 +224,6 @@ Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the
 | `Whisper model '...' is not downloaded` | Run `pewpew-syncro-fetch-models`; it downloads the models of both presets. |
 | `Ollama model '...' is not available` | Run `ollama pull <model>` with the tag from the message. |
 | `The GPU ran out of memory in the transcribe step (model ..., preset ..., batch size ...)` | Whisper did not fit the card (CUDA and ROCm, both ASR backends). Run with `--preset fast` or `--asr-batch-size 1` (see [VRAM on 16 GB cards](#vram-on-16-gb-cards)), or close other programs that use the GPU. The web interface shows the same message on the failed job. |
+| `Ollama runs '...' partly on the CPU (... GiB of ... GiB in VRAM), so translation is slow.` | A warning, not an error: the translation model does not fit into the free VRAM. Run with `--preset fast` or close other programs that use the GPU (see [Translation model and CPU offload](#translation-model-and-cpu-offload)). |
 | `Input video not found` | The path is wrong. |
 | `No GPU available, running speech recognition on the CPU` | torch has no GPU build or no GPU is visible. Run `uv sync --extra <extra>` and repeat the verification in the install guide. |
