@@ -6,10 +6,10 @@ Quality and runtime of the [presets](../usage.md#presets) `best` and `fast` on t
 
 | Preset | ASR model | Translation model |
 | --- | --- | --- |
-| `best` | `openai/whisper-large-v3` | `translategemma:12b` |
-| `fast` | `openai/whisper-large-v3-turbo` | `translategemma:12b` |
+| `best` | `openai/whisper-large-v3` | `qwen3.5:9b` |
+| `fast` | `openai/whisper-large-v3-turbo` | `translategemma:4b` |
 
-Both presets use greedy decoding (1 beam) and batch size 2, so the speech model is the only difference. The translation step differs between the presets only through the ASR text it receives.
+Both presets use greedy decoding (1 beam) and batch size 2; they differ in the speech model and the translation model. Why these translation models: [translation-models.md](translation-models.md).
 
 ## Run on the GPU
 
@@ -17,7 +17,7 @@ Prerequisites and the full option list are in [bench.md](bench.md). Run both pre
 
 ```bash
 uv run --extra rocm pewpew-syncro-fetch-clips      # once; --extra rocm-gfx110x or --extra cuda on other cards
-ollama pull translategemma:12b                     # once
+ollama pull qwen3.5:9b && ollama pull translategemma:4b   # once
 uv run --extra rocm pewpew-syncro-bench --preset fast
 uv run --extra rocm pewpew-syncro-bench --preset best
 ```

@@ -124,7 +124,7 @@ def test_report_has_settings_backend_clips_and_total():
     assert report["settings"]["asr_model"] == "openai/whisper-large-v3-turbo"
     assert report["timestamp"] == "2026-12-01T12:00:00+00:00"
     assert report["settings"]["asr_num_beams"] == 3
-    assert report["settings"]["translation_model"] == "translategemma:12b"
+    assert report["settings"]["translation_model"] == "translategemma:4b"
     assert "input_video" not in report["settings"]
     assert report["backend"] == {"torch": "2.15.0"}
     assert set(report["clips"]) == {"clip-a"}

@@ -12,7 +12,7 @@
    uv run --extra rocm pewpew-syncro-fetch-clips   # or --extra rocm-gfx110x, --extra cuda
    ```
    Use `--only NAME ...` to fetch a subset (the sources are about 3.4 GB in total).
-3. Ollama is running and has the translation model, by default `ollama pull translategemma:12b`. Without it the check fails before any work is done.
+3. Ollama is running and has the translation model, by default `ollama pull qwen3.5:9b` (`ollama pull translategemma:4b` for `--preset fast`). Without it the check fails before any work is done.
 
 ## Run
 
