@@ -81,7 +81,7 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 
 ### Pending
 
-- Both presets on an 8 GB card: `uv run --extra rocm pewpew-syncro-bench --preset fast best` on that card.
+- Both presets on an 8 GB card: `uv run --extra rocm pewpew-syncro-bench --preset fast best` on that card. The bench now flags a translation model that Ollama runs partly on the CPU (`offload`, [Ollama CPU offload](bench.md#ollama-cpu-offload)); check that no step is flagged, because the `size_vram` of an offloaded model is below what it needs.
 - More beams and batch 1 on `best` (VRAM headroom): `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1`.
 - Translation model alone (ASR held fixed): `uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b` and `uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b`.
 - Spread between runs: repeat `uv run --extra rocm pewpew-syncro-bench --preset fast best`.

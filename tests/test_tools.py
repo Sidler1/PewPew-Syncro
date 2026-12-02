@@ -36,6 +36,19 @@ def test_ollama_model_missing_names_pull_and_docs(monkeypatch):
     assert tools.DOCS_PAGE in str(err.value)
 
 
+def test_ollama_loaded_size_reads_size_and_size_vram(monkeypatch):
+    ps = {"models": [{"name": "other:1b", "size": 1, "size_vram": 1}, {"name": "translategemma:12b", "size": 8, "size_vram": 5}]}
+    monkeypatch.setattr(tools, "_get_json", lambda url: ps)
+    assert tools.ollama_loaded_size("http://h:1", "translategemma:12b") == (8, 5)
+    assert tools.ollama_loaded_size("http://h:1", "missing:1b") is None
+
+
+@pytest.mark.parametrize("reply", [{"models": [{"name": "m:1", "size": 8}]}, {"models": "x"}, ["x"]])
+def test_ollama_loaded_size_is_none_on_bad_answer(monkeypatch, reply):
+    monkeypatch.setattr(tools, "_get_json", lambda url: reply)
+    assert tools.ollama_loaded_size("http://h:1", "m:1") is None
+
+
 def test_ollama_unreachable(monkeypatch):
     def refuse(url):
         raise urllib.error.URLError("refused")

@@ -34,7 +34,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
 | `--translate-only` | Skip audio and ASR: the `translate` step runs on the `ja.srt` cues of each clip, so no fetched media is needed. CER and timing then compare the reference with itself (0), and only chrF and the translate runtime mean something. Stored as `settings.translate_only`. Used for [translation-models.md](translation-models.md) |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
-| `--fail-over-limit` | Exit with 1 when a step is above the limit |
+| `--fail-over-limit` | Exit with 1 when a step is above the limit or Ollama ran the translation model partly on the CPU ([offload](#ollama-cpu-offload)) |
 
 ## Compare runs
 
@@ -75,7 +75,7 @@ The block shows the preset, then four aligned tables, each with a `TOTAL` row (a
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip, under the heading `unmatched cues by cause`: the unmatched reference cues of table 1 split by where the text got lost, in the columns `no VAD span`, `span, empty text` and `text, unmatched` (see [Unmatched cues by cause](#unmatched-cues-by-cause)).
-3. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
+3. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`), a translate step that Ollama partly ran on the CPU is marked `!! offload <n>GiB on CPU` (see [Ollama CPU offload](#ollama-cpu-offload)).
 4. Per clip: `audio_s` (length of the extracted audio in seconds) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
 5. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
@@ -95,8 +95,9 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `skipped` | Clip name to the reason it was not run |
 | `failed` | Clip name to the error message |
 | `over_limit` | `true` when any step of any clip is above the limit |
+| `offload` | `true` when Ollama ran the translation model partly on the CPU in any clip |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `unmatched_cues` (`no_vad_span`, `empty_span`, `text_unmatched`; together they add up to `timing.unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `unmatched_cues` (`no_vad_span`, `empty_span`, `text_unmatched`; together they add up to `timing.unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes`, `over_limit`, `ollama_size_bytes`, `ollama_size_vram_bytes`, `cpu_bytes`, `cpu_gib` and `offload`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured. `clips` entries and `total` also hold `offload` (any step); the last five step keys are explained in [Ollama CPU offload](#ollama-cpu-offload).
 
 ## Glossary comparison
 
@@ -184,7 +185,7 @@ Each preset also gets one derived line in the summary: `minutes per 24-min episo
 | Step | Source (`vram_source`) |
 | --- | --- |
 | `transcribe` | The larger of `vram_reserved_bytes` and `vram_device_used_bytes`, see below. `n/a` without a GPU. |
-| `translate` | Ollama runs the model, torch does not see it. The command polls Ollama's `/api/ps` every 0.5 s during the step and reports the largest `size_vram` of the translation model. The model is unloaded when the step ends, so a very short step can be missed (`n/a`). |
+| `translate` | Ollama runs the model, torch does not see it. The command polls Ollama's `/api/ps` every 0.5 s during the step and reports the largest `size_vram` of the translation model (and records `size` and the CPU share, see [Ollama CPU offload](#ollama-cpu-offload)). The model is unloaded when the step ends, so a very short step can be missed (`n/a`). |
 | `extract_audio` | No GPU use; `n/a`, `vram_source` is `null`. |
 
 The torch step (`transcribe`) records three values, all in bytes and measured per step (they are `null` for the other steps):
@@ -198,6 +199,27 @@ The torch step (`transcribe`) records three values, all in bytes and measured pe
 `vram_bytes` (and `vram_gib`) is the larger of the reserved and the device-used value, and it is what `--vram-limit-gb` and `--fail-over-limit` check. The three values are `null` on CPU or when nothing could be measured. CUDA and ROCm builds behave the same, as torch exposes both under `torch.cuda`.
 
 The two sources (torch and Ollama) measure different things, so compare VRAM only within the same step. The default limit is 8 GiB (`--vram-limit-gb`), because the steps run one after another and each must fit alone on the card. A step above the limit gets `!! >8GB` in the table and `over_limit: true` in the JSON. With `--fail-over-limit` the exit code is 1.
+
+### Ollama CPU offload
+
+When the translation model does not fit into VRAM, Ollama keeps the rest in RAM and runs that part on the CPU. `size_vram` then only counts the GPU part, so the step can look as if it fits the limit while it needs more and runs slowly. The bench therefore also reads `size` (the whole loaded model) from `/api/ps`, polled the same way as `size_vram`, and takes the CPU share as `size` minus `size_vram`. A run counts as offloaded when the largest CPU share seen during the step is above 0. A missing `size` counts as fully in VRAM.
+
+The `translate` step of each clip holds:
+
+| JSON key | Content |
+| --- | --- |
+| `ollama_size_bytes` | Largest `size` seen (`null` for the other steps or when the model was not seen) |
+| `ollama_size_vram_bytes` | Largest `size_vram` seen, the same value as `vram_bytes` of this step |
+| `cpu_bytes`, `cpu_gib` | Largest CPU share (`size` minus `size_vram`), 0 without offload |
+| `offload` | `true` when `cpu_bytes` is above 0 |
+
+Where `offload` shows up:
+
+- **Block:** the table of runtime and VRAM adds `!! offload <n>GiB on CPU` to the step, and the summary table adds `(CPU offload)` after the translation VRAM of the preset. A line `Warning: Ollama ran the translation model partly on the CPU; its VRAM figure is not what the model needs.` is added to the notes.
+- **JSON:** `offload` on the step, on each clip and on `total`, and at the top level next to `over_limit`. Over several clips the CPU share of `total` is the maximum.
+- **Exit code:** the flag is independent of `over_limit` and of `--vram-limit-gb`. `--fail-over-limit` exits with 1 when a step is above the limit or any run offloaded.
+
+The VRAM figure of an offloaded step is not what the model needs, so do not compare it with the limit or with other models. Use a smaller model or the `fast` preset, or close other programs that use the GPU. The pipeline itself warns about it too ([usage.md](../usage.md#translation-model-and-cpu-offload)).
 
 ## Reference quality
 
