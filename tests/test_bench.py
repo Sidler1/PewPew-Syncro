@@ -83,12 +83,14 @@ def test_report_has_settings_backend_clips_and_total():
     first = run_clip({"transcribe": 7 * GIB, "translate": 9 * GIB}, fake_clock(0, 1, 1, 4, 4, 10))
     second = run_clip({"transcribe": 6 * GIB}, fake_clock(0, 2, 2, 3, 3, 4))
     report = bench.build_report(
-        "preset", Config(input_video=VIDEO, asr_num_beams=3), 8.0, [first, second],
+        Config(input_video=VIDEO, preset="fast", asr_num_beams=3), 8.0, [first, second],
         {"clip-c": "not fetched"}, {}, {"torch": "2.15.0"},
         datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
     )
     report = json.loads(json.dumps(report))
-    assert report["label"] == "preset"
+    assert "label" not in report
+    assert report["settings"]["preset"] == "fast"
+    assert report["settings"]["asr_model"] == "openai/whisper-large-v3-turbo"
     assert report["timestamp"] == "2026-12-01T12:00:00+00:00"
     assert report["settings"]["asr_num_beams"] == 3
     assert report["settings"]["translation_model"] == "translategemma:12b"
@@ -109,13 +111,13 @@ def test_report_has_settings_backend_clips_and_total():
 def test_translate_counts_are_per_clip_and_summed_in_total():
     results = [run_clip({}, fake_clock(*range(6))) for _ in range(2)]
     report = json.loads(json.dumps(bench.build_report(
-        None, Config(input_video=VIDEO), 8.0, results, {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc),
+        Config(input_video=VIDEO), 8.0, results, {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc),
     )))
     assert report["clips"]["clip-a"]["translate"] == {
         "batches": 3, "half_retries": 1, "line_fallbacks": 2, "requests": 9,
     }
     assert report["total"]["translate"] == {"batches": 6, "half_retries": 2, "line_fallbacks": 4, "requests": 18}
-    header, *rows = bench.format_report(report).split("\n\n")[0].splitlines()
+    header, *rows = bench.format_report(report).split("\n\n")[1].splitlines()
     assert header.split()[-4:] == ["batch", "half", "fb", "req"]
     assert all(row.split()[-4:] == ["3", "1", "2", "9"] for row in rows[:-1])
     assert rows[-1].split()[-4:] == ["6", "2", "4", "18"]
@@ -124,7 +126,7 @@ def test_translate_counts_are_per_clip_and_summed_in_total():
 def test_report_records_whether_glossaries_were_used():
     def settings(**kwargs):
         report = bench.build_report(
-            None, Config(input_video=VIDEO), 8.0, [], {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc), **kwargs
+            Config(input_video=VIDEO), 8.0, [], {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc), **kwargs
         )
         return json.loads(json.dumps(report))["settings"]
 
@@ -150,10 +152,11 @@ def test_clip_glossary_goes_to_the_pipeline_config():
 def test_table_flags_steps_above_the_limit_and_shows_na():
     result = run_clip({"translate": 9 * GIB}, fake_clock(0, 1, 1, 4, 4, 10))
     report = bench.build_report(
-        None, Config(input_video=VIDEO), 8.0, [result], {}, {}, {},
+        Config(input_video=VIDEO), 8.0, [result], {}, {}, {},
         datetime(2026, 12, 1, tzinfo=timezone.utc),
     )
     lines = bench.format_report(report).splitlines()
+    assert lines[0] == "preset: best"
     translate = [line for line in lines if " translate " in line]
     assert len(translate) == 2  # the clip and TOTAL
     assert all(line.endswith("9.00  !! >8GB") for line in translate)
@@ -166,7 +169,7 @@ def test_clip_below_limit_is_not_flagged():
     result = run_clip({"transcribe": 8 * GIB}, fake_clock(*range(6)))
     assert not any(step.over_limit for step in result.steps)
     assert "!!" not in bench.format_report(
-        bench.build_report(None, Config(input_video=VIDEO), 8.0, [result], {}, {}, {},
+        bench.build_report(Config(input_video=VIDEO), 8.0, [result], {}, {}, {},
                            datetime(2026, 12, 1, tzinfo=timezone.utc))
     )
 
@@ -278,3 +281,12 @@ def test_every_clip_has_a_parsing_glossary():
 def test_main_rejects_unknown_clip():
     with pytest.raises(SystemExit):
         bench.main(["--clips", "no-such-clip"])
+
+
+def test_bench_parser_takes_the_preset_and_has_no_label():
+    parser = bench.build_parser()
+    args = parser.parse_args(["--preset", "fast", "--asr-beams", "3"])
+    config = Config(input_video=Path(), **bench.model_options(args))
+    assert (config.preset, config.asr_model, config.asr_num_beams) == ("fast", "openai/whisper-large-v3-turbo", 3)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--label", "x"])
