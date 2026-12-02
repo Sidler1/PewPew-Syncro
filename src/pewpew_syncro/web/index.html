@@ -28,6 +28,7 @@
   .empty { color: var(--mute); }
   section { margin-top: 2rem; }
   td input { width: 100%; box-sizing: border-box; }
+  input.time { width: 5rem; }
 </style>
 </head>
 <body>
@@ -41,12 +42,16 @@
   <label>Glossary (optional, .txt with lines “japanese = german”)
     <input type="file" id="glossary" accept=".txt,text/plain">
   </label>
+  <label>Opening start (optional) <input id="opening-start" class="time" placeholder="0:05" title="seconds or mm:ss"></label>
+  <label>Opening end <input id="opening-end" class="time" placeholder="1:35" title="seconds or mm:ss"></label>
+  <label>Ending start (optional) <input id="ending-start" class="time" placeholder="22:10" title="seconds or mm:ss"></label>
+  <label>Ending end <input id="ending-end" class="time" placeholder="23:40" title="seconds or mm:ss"></label>
   <button type="submit" id="submit">Upload</button>
 </form>
 <progress id="bar" value="0" max="1" hidden></progress>
 <div id="message"></div>
 <table>
-  <thead><tr><th>File</th><th>Languages</th><th>Preset</th><th>Status</th><th>Step</th><th>Result</th></tr></thead>
+  <thead><tr><th>File</th><th>Languages</th><th>Preset</th><th>Status</th><th>Step</th><th>Skipped</th><th>Result</th></tr></thead>
   <tbody id="jobs"></tbody>
 </table>
 <section>
@@ -114,6 +119,23 @@ function link(job, kind) {
   return a;
 }
 
+function clock(seconds) {
+  const total = Math.round(seconds);
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
+  return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(s).padStart(2, "0")}`;
+}
+
+// The ranges a job skips with their source; a job that is not done yet shows the manual ones it was given.
+function skipped(job) {
+  let ranges = job.skip_ranges;
+  if (!ranges.length) {
+    ranges = [["opening", job.skip_opening], ["ending", job.skip_ending]]
+      .filter(([, span]) => span)
+      .map(([kind, [start, end]]) => ({ kind, start, end, source: "manual" }));
+  }
+  return ranges.map((r) => `${r.kind} ${clock(r.start)}–${clock(r.end)} (${r.source})`).join(", ");
+}
+
 function render(jobs) {
   const body = $("jobs");
   body.replaceChildren();
@@ -127,6 +149,7 @@ function render(jobs) {
     if (job.status === "running" && job.step) step = `${job.step_number}/${job.step_total} ${job.step}`;
     if (job.status === "failed") step = job.error || "Failed";
     cell(row, step);
+    cell(row, skipped(job));
     const result = cell(row, null);
     if (job.status === "done") result.append(link(job, "srt"), " ", link(job, "mkv"));
   }
@@ -154,11 +177,19 @@ async function uploadGlossary(file) {
   return data.token;
 }
 
-function uploadVideo(file, glossaryToken) {
+// START-END of a manual range, "" when both fields are empty; null when only one is filled.
+function manualRange(kind) {
+  const [start, end] = ["start", "end"].map((part) => $(`${kind}-${part}`).value.trim());
+  if (!start && !end) return "";
+  return start && end ? `${start}-${end}` : null;
+}
+
+function uploadVideo(file, glossaryToken, ranges) {
   const query = new URLSearchParams({
     filename: file.name, source: $("source").value, target: $("target").value,
     preset: $("preset").value,
   });
+  for (const [kind, range] of Object.entries(ranges)) if (range) query.set(kind, range);
   if ($("job-series").value) query.set("series", $("job-series").value);
   if (glossaryToken) query.set("glossary", glossaryToken);
   const xhr = new XMLHttpRequest();
@@ -189,6 +220,10 @@ $("upload").addEventListener("submit", async (event) => {
   const file = $("file").files[0];
   if (!file) return;
   show("");
+  const ranges = { opening: manualRange("opening"), ending: manualRange("ending") };
+  for (const [kind, range] of Object.entries(ranges)) {
+    if (range === null) { show(`Fill in both the start and the end of the ${kind}, or leave both empty.`); return; }
+  }
   $("bar").hidden = false;
   $("submit").disabled = true;
   let token = null;
@@ -198,7 +233,7 @@ $("upload").addEventListener("submit", async (event) => {
     finish(`${err.message} Choose another glossary or clear the field, then try again.`);
     return;
   }
-  uploadVideo(file, token);
+  uploadVideo(file, token, ranges);
 });
 
 const KINDS = {
