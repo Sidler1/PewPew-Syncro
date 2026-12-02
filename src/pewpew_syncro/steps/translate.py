@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from pewpew_syncro import glossary
+from pewpew_syncro.library import Library
 from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
 from pewpew_syncro.tools import _base_url, check_ollama
 
@@ -23,6 +24,7 @@ REQUEST_TIMEOUT_S = 600
 INPUT_LIMIT_CHARS = 2048
 
 GLOSSARY_TITLE = "Use these fixed translations for the terms:\n"
+REGISTER_TITLE = "Character names, spelling and form of address:\n"
 
 log = logging.getLogger(__name__)
 
@@ -49,10 +51,12 @@ def build_prompt(
     source: str,
     target: str,
     terms: Sequence[tuple[str, str]] = (),
+    names: Sequence[str] = (),
 ) -> str:
     """Numbered lines in one user message; TranslateGemma gets its fixed template.
 
-    `terms` are glossary entries (longest first); only those that fit the input limit are added.
+    `names` are formatted register lines and `terms` glossary entries (longest first); only those
+    that fit the input limit are added, names first.
     """
     src, tgt = language_name(source), language_name(target)
     intro = (
@@ -70,22 +74,24 @@ def build_prompt(
         )
     lines = "\n".join(f"{i}. {' '.join(text.split())}" for i, text in enumerate(texts, 1))
     body = f"{suffix}\n\n\n{lines}"
-    block = _glossary_block(terms, INPUT_LIMIT_CHARS - len(intro + instruction + body))
-    return f"{intro}{block}{instruction}{body}"
+    budget = INPUT_LIMIT_CHARS - len(intro + instruction + body)
+    register = _block(REGISTER_TITLE, list(names), budget)
+    glossary_lines = [f"{term} = {translation}" for term, translation in terms]
+    block = _block(GLOSSARY_TITLE, glossary_lines, budget - len(register))
+    return f"{intro}{register}{block}{instruction}{body}"
 
 
-def _glossary_block(terms: Sequence[tuple[str, str]], budget: int) -> str:
-    """Glossary lines that fit into `budget` characters, '' when none does."""
-    budget -= len(GLOSSARY_TITLE)
+def _block(title: str, lines: list[str], budget: int) -> str:
+    """`lines` that fit into `budget` characters below `title`, '' when none does."""
+    budget -= len(title)
     chosen: list[str] = []
-    for term, translation in terms:
-        line = f"{term} = {translation}\n"
-        if len(line) > budget:
-            log.debug("Glossary entry dropped, prompt budget exhausted: %s", term)
+    for line in lines:
+        if len(line) + 1 > budget:
+            log.debug("Prompt entry dropped, prompt budget exhausted: %s", line)
             continue
-        budget -= len(line)
-        chosen.append(line)
-    return GLOSSARY_TITLE + "".join(chosen) if chosen else ""
+        budget -= len(line) + 1
+        chosen.append(line + "\n")
+    return title + "".join(chosen) if chosen else ""
 
 
 def parse_numbered(content: str, expected: int) -> list[str] | None:
@@ -144,12 +150,16 @@ class _Translator:
         sources: list[str],
         terms: Mapping[str, str],
         stats: TranslateStats,
+        register: Sequence[Mapping[str, str]] = (),
     ) -> None:
         self.base, self.model, self.source, self.target = base, model, source, target
-        self.sources, self.terms, self.stats = sources, terms, stats
+        self.sources, self.terms, self.stats, self.register = sources, terms, stats, register
 
     def _ask(self, texts: list[str]) -> str:
-        prompt = build_prompt(texts, self.model, self.source, self.target, glossary.select(self.terms, texts))
+        names = [glossary.format_register(entry) for entry in glossary.select_register(self.register, texts)]
+        prompt = build_prompt(
+            texts, self.model, self.source, self.target, glossary.select(self.terms, texts), names
+        )
         self.stats.requests += 1
         return _chat(self.base, self.model, prompt)
 
@@ -196,11 +206,19 @@ class Translate:
         config = context.config
         check_ollama(config.ollama_host, config.translation_model)
         terms = glossary.load(config.glossary_path) if config.glossary_path else {}
+        register: list[dict] = []
+        if config.series_id is not None:
+            try:
+                library = Library(config.library_path)
+                terms |= library.glossary(config.series_id)  # the series wins over the file
+                register = library.register(config.series_id)
+            except KeyError as err:
+                raise TranslationError(err.args[0]) from None
         base = _base_url(config.ollama_host)
         sources = [segment.text for segment in context.segments]
         stats = TranslateStats()
         translator = _Translator(
-            base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats
+            base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats, register
         )
         translated: list[str] = []
         try:

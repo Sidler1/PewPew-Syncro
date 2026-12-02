@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import signal
+import tempfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -14,13 +15,20 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
+from pewpew_syncro.library import Library
 from pewpew_syncro.steps.translate import LANGUAGE_NAMES
-from pewpew_syncro.web.jobs import JobQueue, JobStatus
+from pewpew_syncro.web.jobs import LIBRARY_NAME, JobQueue, JobStatus
 
 _JOB_PATH = re.compile(r"^/api/jobs/([0-9a-f]+)(?:/(srt|mkv))?$")
 _UNSAFE_NAME = re.compile(r"[^\w.\- ]")
+_SERIES_PATH = re.compile(r"^/api/series(?:/(\d+)(?:/(glossary|register|suggestions|import))?)?$")
+_ENTRY_PATH = re.compile(r"^/api/(glossary|register)/(\d+)$")
+_SUGGESTION_PATH = re.compile(r"^/api/suggestions/(\d+)/(confirm|reject)$")
+# Fields of a library entry; the first two are required.
+_ENTRY_FIELDS = {"glossary": ("ja", "de", "note"), "register": ("name_ja", "name_de", "variants", "notes")}
 STOP_WAIT_SECONDS = 5
 MAX_GLOSSARY_BYTES = 1024 * 1024
+MAX_JSON_BYTES = 64 * 1024
 
 
 def sanitize_filename(name: str) -> str:
@@ -88,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, [job.to_dict() for job in self.server.jobs.list()])
         elif match := _JOB_PATH.match(path):
             self._get_job(*match.groups())
-        else:
+        elif not self._library("GET", path):
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
 
     def _get_job(self, job_id: str, kind: str | None) -> None:
@@ -120,8 +128,117 @@ class Handler(BaseHTTPRequestHandler):
             self._post_job(parse_qs(url.query))
         elif url.path == "/api/glossary":
             self._post_glossary()
-        else:
+        elif not self._library("POST", url.path):
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
+
+    def do_PUT(self) -> None:
+        if not self._library("PUT", urlsplit(self.path).path):
+            self._error(HTTPStatus.NOT_FOUND, "Not found.")
+
+    def do_DELETE(self) -> None:
+        if not self._library("DELETE", urlsplit(self.path).path):
+            self._error(HTTPStatus.NOT_FOUND, "Not found.")
+
+    def _json_body(self, required: bool = True) -> dict:
+        """The JSON object of the request body; ValueError when it is missing or not an object."""
+        length = self.headers.get("Content-Length", "")
+        if not length.isdigit() or int(length) == 0:
+            if required:
+                raise ValueError("Send a JSON object as the request body.")
+            return {}
+        if int(length) > MAX_JSON_BYTES:
+            self.close_connection = True
+            raise ValueError(f"The request is larger than {MAX_JSON_BYTES // 1024} KiB.")
+        try:
+            body = json.loads(self.rfile.read(int(length)))
+        except ValueError:
+            raise ValueError("The request body is not valid JSON.") from None
+        if not isinstance(body, dict) or not all(isinstance(value, str) for value in body.values()):
+            raise ValueError("The request body must be a JSON object with text values.")
+        return body
+
+    def _library(self, method: str, path: str) -> bool:
+        """Series library endpoints; False when `path` is none of them."""
+        routes = (_SERIES_PATH, _ENTRY_PATH, _SUGGESTION_PATH)
+        match = next((m for route in routes if (m := route.match(path))), None)
+        if match is None:
+            return False
+        try:
+            status, data = self._library_call(method, match)
+        except KeyError as err:
+            self._error(HTTPStatus.NOT_FOUND, str(err.args[0]))
+        except ValueError as err:
+            self._error(HTTPStatus.BAD_REQUEST, str(err))
+        except OSError as err:
+            self.close_connection = True
+            self._error(HTTPStatus.BAD_REQUEST, f"Request failed: {err}")
+        else:
+            if status is None:
+                self._error(HTTPStatus.METHOD_NOT_ALLOWED, "Method not allowed.")
+            else:
+                self._json(status, data)
+        return True
+
+    def _library_call(self, method: str, match: re.Match) -> tuple[int | None, object]:
+        library, route = self.server.library, match.re
+        ok = HTTPStatus.OK
+        if route is _SERIES_PATH:
+            series, part = (int(match.group(1)) if match.group(1) else None), match.group(2)
+            if series is None:
+                if method == "GET":
+                    return ok, library.list_series()
+                if method == "POST":
+                    return HTTPStatus.CREATED, {"id": library.create_series(self._json_body().get("name", ""))}
+            elif part is None:
+                if method == "GET":
+                    return ok, library.get_series(series)
+                if method == "PUT":
+                    library.rename_series(series, self._json_body().get("name", ""))
+                    return ok, {}
+            elif part == "suggestions" and method == "GET":
+                return ok, library.get_series(series)["suggestions"]
+            elif part == "import" and method == "POST":
+                return ok, {"added": self._import_glossary(series)}
+            elif part in ("glossary", "register") and method == "POST":
+                add = library.add_glossary_entry if part == "glossary" else library.add_register_entry
+                return HTTPStatus.CREATED, {"id": add(series, **self._entry_body(part, required=True))}
+        elif route is _ENTRY_PATH:
+            kind, entry = match.group(1), int(match.group(2))
+            if method == "PUT":
+                update = library.update_glossary_entry if kind == "glossary" else library.update_register_entry
+                update(entry, **self._entry_body(kind))
+                return ok, {}
+            if method == "DELETE":
+                (library.delete_glossary_entry if kind == "glossary" else library.delete_register_entry)(entry)
+                return ok, {}
+        elif method == "POST":
+            suggestion = int(match.group(1))
+            if match.group(2) == "reject":
+                library.reject_suggestion(suggestion)
+            else:
+                library.confirm_suggestion(suggestion, self._json_body(required=False).get("de"))
+            return ok, {}
+        return None, None
+
+    def _entry_body(self, kind: str, required: bool = False) -> dict:
+        """The JSON body of a glossary or register entry, checked against the fields of `kind`."""
+        fields, body = _ENTRY_FIELDS[kind], self._json_body()
+        if set(body) - set(fields) or (required and not set(fields[:2]) <= set(body)):
+            need = f"Send {' and '.join(fields[:2])}; optional: {', '.join(fields[2:])}." if required else ""
+            raise ValueError(need or f"Send some of: {', '.join(fields)}.")
+        return body
+
+    def _import_glossary(self, series: int) -> int:
+        length = self.headers.get("Content-Length", "")
+        if not length.isdigit() or int(length) == 0:
+            raise ValueError("Send the glossary file as the request body.")
+        if int(length) > MAX_GLOSSARY_BYTES:
+            self.close_connection = True
+            raise ValueError(f"The glossary is larger than {MAX_GLOSSARY_BYTES // 1024} KiB; use a smaller file.")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "glossary.txt"
+            path.write_bytes(self.rfile.read(int(length)))
+            return self.server.library.import_glossary(series, path)
 
     def _post_glossary(self) -> None:
         length = self.headers.get("Content-Length", "")
@@ -148,6 +265,7 @@ class Handler(BaseHTTPRequestHandler):
         target = query.get("target", [""])[0]
         glossary = query.get("glossary", [None])[0]
         preset = query.get("preset", [DEFAULT_PRESET])[0]
+        series = query.get("series", [""])[0]
         length = self.headers.get("Content-Length", "")
         if not filename:
             self._error(HTTPStatus.BAD_REQUEST, "Missing or invalid filename.")
@@ -158,12 +276,15 @@ class Handler(BaseHTTPRequestHandler):
             )
         elif preset not in PRESETS:
             self._error(HTTPStatus.BAD_REQUEST, f"Unknown preset; use one of: {', '.join(PRESETS)}.")
+        elif series and not series.isdigit():
+            self._error(HTTPStatus.BAD_REQUEST, "Unknown series; choose one from the list.")
         elif not length.isdigit() or int(length) == 0:
             self._error(HTTPStatus.LENGTH_REQUIRED, "Send the video as the request body.")
         else:
             try:
                 job = self.server.jobs.submit(
-                    filename, source, target, _Body(self.rfile, int(length)), glossary, preset
+                    filename, source, target, _Body(self.rfile, int(length)), glossary, preset,
+                    int(series) if series else None,
                 )
             except ValueError as err:
                 self.close_connection = True
@@ -182,6 +303,7 @@ class JobServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], jobs: JobQueue):
         super().__init__(address, Handler)
         self.jobs = jobs
+        self.library = Library(jobs.base_dir / LIBRARY_NAME)
 
 
 def main(argv: list[str] | None = None) -> int:

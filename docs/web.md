@@ -30,7 +30,8 @@ There is no login. Use a non-local `--host` (for example `0.0.0.0`) only on a tr
 2. Choose the source (spoken) and target (subtitle) language. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`.
 3. Choose the quality: `Best quality` (default) or `Fast`, the presets of the command line (see [Presets](usage.md#presets)). The job list shows the preset of each job.
 4. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [features/glossary.md](features/glossary.md). It is uploaded first (at most 1 MiB), then the video.
-5. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
+5. Optionally choose a series from the list (see [Series library](#series-library)); its glossary and character register are used for the translation. A job with a series has a sixth step, `suggest`, that adds name and term suggestions to the series. The default is no series.
+6. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
 
 The job table below refreshes every 2 seconds, newest job first:
 
@@ -45,6 +46,16 @@ A glossary with a malformed line fails the job before any step runs; the message
 
 Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles added as a track tagged with the target language).
 
+## Series library
+
+The **Series** section below the job table holds the series library, stored in `<jobs-dir>/library.sqlite3` (the command line can use the same file with `--library`, see [usage.md](usage.md#series)). Create a series with a name, then select it to work on it:
+
+- **Glossary** and **Character register** are tables with one editable row per entry: change the fields and click **Save**, or **Delete**. The last row adds an entry. A glossary entry has the Japanese and German term and a note; a register entry has the Japanese and German name, spelling variants and notes such as du or Sie. The Japanese side must be unique within the series. How the entries reach the prompt: [features/glossary.md](features/glossary.md#series).
+- **Import** adds the entries of a glossary file (the format of [features/glossary.md](features/glossary.md)) to the glossary; entries the series already has are kept unchanged. The page shows how many were added. A malformed file is rejected with the line in the message.
+- **Suggestions** lists the names and terms found by finished jobs of the series, with the Japanese line they occurred in. Edit the German side if needed and **Confirm** (names go to the register, terms to the glossary) or **Reject** (removed and not suggested again). The list is empty until a job with the series has finished.
+
+Failures are shown below the table they belong to. Series are never deleted from the page, and renaming is only possible through the API. Speakers and voices are not part of the series library yet.
+
 ## Jobs
 
 - Jobs run strictly one at a time in a background thread, in submission order, because only one model fits into the GPU memory at once. Further uploads stay `queued`.
@@ -57,7 +68,14 @@ Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles
 | --- | --- |
 | `GET /` | The page |
 | `POST /api/glossary` | Upload a glossary: the raw file is the request body. Returns `{"token": ...}` with status 201; 411 without a body, 413 above 1 MiB |
-| `POST /api/jobs?filename=...&source=ja&target=de[&preset=fast][&glossary=<token>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. `preset` is `best` (default) or `fast`. Returns the job as JSON with status 201; 400 for a bad filename, language, preset or unknown token, 411 without a body |
+| `POST /api/jobs?filename=...&source=ja&target=de[&preset=fast][&glossary=<token>][&series=<id>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. `preset` is `best` (default) or `fast`. `series` is a series id; 400 when it does not exist. Returns the job as JSON with status 201; 400 for a bad filename, language, preset or unknown token, 411 without a body |
 | `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON |
 | `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
+| `GET /api/series`, `POST /api/series` | List the series (`id`, `name`); create one with the JSON body `{"name": ...}` (201, returns the id). The library endpoints below answer 400 for an invalid body or empty required field and 404 for an unknown series, entry or suggestion |
+| `GET /api/series/<id>`, `PUT /api/series/<id>` | One series with `glossary`, `register` and `suggestions`; rename with `{"name": ...}` |
+| `POST /api/series/<id>/glossary`, `POST /api/series/<id>/register` | Add an entry: `{"ja", "de", "note"}` or `{"name_ja", "name_de", "variants", "notes"}` (the first two required); 201 with the entry id, 400 for a duplicate or empty field |
+| `PUT` and `DELETE /api/glossary/<entry>`, `/api/register/<entry>` | Change some fields of an entry; delete it. 404 for an unknown entry |
+| `POST /api/series/<id>/import` | Import a glossary file sent as the raw body (at most 1 MiB); returns `{"added": n}` |
+| `GET /api/series/<id>/suggestions` | The pending suggestions |
+| `POST /api/suggestions/<id>/confirm`, `POST /api/suggestions/<id>/reject` | Confirm, with an optional edited `{"de": ...}`, or reject a suggestion |
 | `GET /api/config` | Supported languages and presets, and the default source, target and preset |
