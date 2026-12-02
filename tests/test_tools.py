@@ -24,7 +24,8 @@ def test_error_docs_pages_exist():
 
 def test_ollama_model_present(monkeypatch):
     fake_server(monkeypatch, ["translategemma:12b"])
-    tools.check_ollama("localhost:11434", "translategemma:12b")
+    assert tools.check_ollama("localhost:11434", "translategemma:12b") == "0.40.19"
+    assert tools.ollama_version("localhost:11434") == "0.40.19"
 
 
 def test_ollama_model_missing_names_pull_and_docs(monkeypatch):
