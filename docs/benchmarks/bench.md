@@ -49,10 +49,12 @@ Every run writes its own file in `benchmarks/results/` (git-ignored; the name is
 
 ## Output
 
-The console shows the preset, then two aligned tables, each with a `TOTAL` row:
+The console shows the preset, then two aligned tables, each with a `TOTAL` row (a third one follows when a clip has a `vocalizations.tsv`):
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
+
+3. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
 In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, runtime is summed per step, and VRAM is the maximum over the clips.
 
