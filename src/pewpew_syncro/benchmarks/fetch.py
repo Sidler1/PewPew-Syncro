@@ -68,6 +68,11 @@ def load_clip(path: Path) -> Clip:
     return clip
 
 
+def is_local_only(path: Path) -> bool:
+    """True for a clip whose video sits in its own folder: there is nothing to fetch."""
+    return bool(json.loads(path.read_text(encoding="utf-8")).get("local_only"))
+
+
 def _validate(clip: Clip) -> str | None:
     if clip.name != clip.path.parent.name:
         return f"name {clip.name!r} differs from the folder name"
@@ -217,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--probe", action="store_true", help="report the silent share of each cut")
     args = parser.parse_args(argv)
 
-    paths = sorted(CLIPS_DIR.glob("*/metadata.json"))
+    paths = [path for path in sorted(CLIPS_DIR.glob("*/metadata.json")) if not is_local_only(path)]
     names = [path.parent.name for path in paths]
     unknown = set(args.only or ()) - set(names)
     if unknown:

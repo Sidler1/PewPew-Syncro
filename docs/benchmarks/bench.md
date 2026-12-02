@@ -20,7 +20,7 @@
 uv run --extra rocm pewpew-syncro-bench   # or --extra rocm-gfx110x, --extra cuda
 ```
 
-A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de.srt` is missing or empty. A clip that fails is reported, the others still run, and the exit code is 1. The command exits with 0 otherwise, also when a step is above the VRAM limit, unless `--fail-over-limit` is given. Without a clip to run it exits with 1 and writes nothing.
+A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de.srt` is missing or empty. A clip with a `vocalizations.tsv` needs no `de.srt` (its `chrf` is `null` and it is left out of the total chrF) and may keep its video in its own folder; it also gets a third table with [vocalization recall and speech false-drop rate](vocalizations.md). A clip that fails is reported, the others still run, and the exit code is 1. The command exits with 0 otherwise, also when a step is above the VRAM limit, unless `--fail-over-limit` is given. Without a clip to run it exits with 1 and writes nothing.
 
 | Option | Meaning |
 | --- | --- |
@@ -49,10 +49,12 @@ Every run writes its own file in `benchmarks/results/` (git-ignored; the name is
 
 ## Output
 
-The console shows the preset, then two aligned tables, each with a `TOTAL` row:
+The console shows the preset, then two aligned tables, each with a `TOTAL` row (a third one follows when a clip has a `vocalizations.tsv`):
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
+
+3. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
 In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, runtime is summed per step, and VRAM is the maximum over the clips.
 
@@ -69,7 +71,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `failed` | Clip name to the error message |
 | `over_limit` | `true` when any step of any clip is above the limit |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes` and `over_limit`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured.
 
 ## Glossary comparison
 

@@ -1,0 +1,101 @@
+{
+  "name": "dbz-goku-vs-vegeta",
+  "title": "Dragon Ball Z, Goku vs. Vegeta fight",
+  "local_only": true,
+  "original_source": "Provided by the founder as Vegeta-Vs-Goku.mp4. The file is git-ignored and kept only in this folder on the founder's machine (an earlier commit, 9867799, tracked it by mistake and it was untracked afterwards). The original upload and its rights holder are not recorded.",
+  "licence": {
+    "name": "Copyrighted, provided by the founder for local testing only, not for redistribution",
+    "proof": {
+      "note": "Statement of the founder in the task; no licence text exists. The video is a copyrighted anime cut and must not be published or fetched from a public host."
+    },
+    "reasoning": "Not freely licensed. It is kept because the benchmark needs a Japanese anime fight with shouts, and no freely licensed one was found. ja.srt, vocalizations.tsv and glossary.txt are the project's own work, but quote the clip's text only as far as a benchmark needs."
+  },
+  "source": {
+    "file": "Vegeta-Vs-Goku.mp4",
+    "size_bytes": 11712620,
+    "sha256": "69a4cabe7a1dda90c158bfbb7e34edb3336bee285c137438c5303cf9447f4259",
+    "format": "MP4, H.264 484x360 30 fps, AAC 44.1 kHz stereo, 195.3 s"
+  },
+  "time_range": {
+    "start": "00:00:00",
+    "end": "00:03:15",
+    "status": "the whole file (195.3 s), not cut; all times in ja.srt and vocalizations.tsv are relative to its start"
+  },
+  "covers": {
+    "anime_style_with_music_effects": "yes: anime fight with background music (BGM) and loud effects throughout (mean level -12.5 dB, peak 0 dB)",
+    "several_speakers": "probably two (a challenger and a reply); not verified by listening",
+    "fast_dialogue": false,
+    "quiet": false,
+    "vocalizations": "sustained screams (power-up shouts), a laugh, grunts and 'Hm?' sounds between spoken lines",
+    "other": "Japanese audio. Music passages with sung or wordless vocals exist (about 0 to 1 s, 33 to 47 s) and are not annotated."
+  },
+  "references": {
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "Self-made, no existing Japanese subtitles. The audio of the file (ffmpeg, 16 kHz mono) was cut into speech candidates by Silero VAD, each decoded by two ASR models on CPU (sherpa-onnx 2.0.3); a second pass ran SenseVoice over the whole clip in overlapping 3 s windows and over the longer spoken passages for token times. The text was reconciled and the cues cut from those token times by an AI model (Claude Sonnet 5.5). Spoken lines and vocalizations are separate cues; the cue index matches vocalizations.tsv.",
+      "draft_models": [
+        "Whisper large-v3 (sherpa-onnx int8 export, sherpa-onnx-whisper-large-v3 from the k2-fsa/sherpa-onnx asr-models release, greedy decoding, language ja): draft text and the sound captions and sustained 'あ' runs used for the vocalizations",
+        "SenseVoice small zh-en-ja-ko-yue 2024-07-17 (sherpa-onnx int8, language ja, no inverse text normalisation): second hypothesis, token times and the audio event labels (Speech, BGM, Breath, Event_UNK)",
+        "Silero VAD (silero_vad.onnx from the same release; threshold 0.4, minimum silence 0.25 s): speech candidates"
+      ],
+      "checking": "Each cue was compared across the two hypotheses; text follows Whisper where SenseVoice agrees, and SenseVoice where Whisper dropped the passage. Cue starts and ends come from SenseVoice token times for words and from the VAD span for vocalizations. The model output was not corrected by ear. NO human listened to the audio and the author cannot hear it: this is a machine-made reference, not a transcription by a native speaker.",
+      "date": "2026-12-02",
+      "status": "machine-made draft, unchecked, awaiting a check by a Japanese speaker who listens",
+      "cue_count": 24,
+      "uncertain_cues": [2, 3, 4, 6, 8, 14, 17, 18, 19, 20, 21, 22, 23],
+      "not_transcribed": [
+        {
+          "start": "00:00:00.3",
+          "end": "00:00:01.0",
+          "reason": "music (Whisper wrote a music note)"
+        },
+        {
+          "start": "00:00:33.6",
+          "end": "00:00:37.6",
+          "reason": "loud; Whisper gave an unreadable word, SenseVoice nothing; music or an effect"
+        },
+        {
+          "start": "00:00:42.4",
+          "end": "00:00:46.6",
+          "reason": "music (Whisper wrote a music note)"
+        },
+        {
+          "start": "00:00:57.5",
+          "end": "00:00:58.6",
+          "reason": "loud noise; Whisper gave a known hallucination phrase ('thanks for watching'), SenseVoice 'ピ'"
+        },
+        {
+          "start": "00:01:00.2",
+          "end": "00:01:01.4",
+          "reason": "the models disagree (Whisper 'ファイナル', SenseVoice 'うん' in a window pass); possibly a short sound"
+        },
+        {
+          "start": "00:01:51.0",
+          "end": "00:01:58.0",
+          "reason": "the VAD saw speech-level activity after the spoken line ending at 111 s, but neither model gave words; possibly a scream"
+        },
+        {
+          "start": "00:02:12.0",
+          "end": "00:02:27.0",
+          "reason": "SenseVoice labelled the windows 'Speech' at the loudest part of the clip, with garbled or no text and no VAD segment; possibly a long scream under effects"
+        }
+      ],
+      "notes": "Dialogue is in colloquial male Japanese ('オラ' in cue 11). Cue 6: both models read 'ラッパ', probably a name. Cues 22 and 23 rest on SenseVoice alone. The long screams (cues 3, 17, 18, 20) are known only from Whisper's repeated 'あ' and from the absence of words; Whisper also produces such runs on loud noise."
+    },
+    "annotation": {
+      "file": "vocalizations.tsv",
+      "format": "see docs/benchmarks/vocalizations.md",
+      "labelling_method": "Each ja.srt cue is labelled 'speech' when a model heard words (a lexical item, name or sentence) and 'vocalization' when the sound is an inarticulate shout, scream, grunt, gasp or laugh with no words. The labels come from the two ASR texts, the SenseVoice audio event labels and the level of the span, not from listening. A cue is flagged ambiguous when the models disagree, when only one model produced the text, when the kind depends on how it sounded (single-mora sounds such as ん, えっ and the 'Hm?' and 'Huh?' type), or when a loud effect or music could be the source. The kana of a vocalization is a conventional rendering (long runs of 'あ' are a placeholder for a sustained scream).",
+      "limits": "No human listened. Whisper tends to omit or hallucinate on screams and loud music, so vocalizations that Whisper wrote nothing for are missing from the annotation (see not_transcribed), and some annotated ones may be effects or music. Start and end of the vocalization cues are VAD spans, accurate to about a second. Recall measured on this file shows agreement with the draft, not the true rate.",
+      "date": "2026-12-02",
+      "annotation_status": "unchecked",
+      "status": "unchecked: pre-annotated with Whisper and SenseVoice, to be confirmed by a person who listens",
+      "cue_count": 24,
+      "vocalization_cues": 8,
+      "speech_cues": 16,
+      "ambiguous_cues": 13
+    },
+    "licence_of_references": "CC0, released with this repository",
+    "status": "ja.srt and vocalizations.tsv: machine-made drafts, unchecked (see ja and annotation)"
+  }
+}

@@ -5,8 +5,15 @@ __pycache__/
 *.egg-info/
 dist/
 output/
+.idea/
 
 # Downloaded clip sources and cuts (see docs/benchmarks/clips.md)
 benchmarks/media/
 # Benchmark result files (see docs/benchmarks/bench.md)
 benchmarks/results/
+# uploads / Tests
+web-jobs/
+# Local-only clip media kept in a clip folder (copyrighted, see docs/benchmarks/clips.md)
+benchmarks/clips/*/*.mp4
+benchmarks/clips/*/*.mkv
+benchmarks/clips/*/*.webm

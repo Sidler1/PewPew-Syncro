@@ -1,0 +1,25 @@
+cue	start_s	end_s	kind	text	ambiguous	note
+1	2.40	6.80	speech	では努力だけではどうやっても超えられぬ壁を見せてやろう	0	
+2	7.20	7.80	vocalization	ん	1	Whisper 'ん', SenseVoice 'うん': a grunt or a spoken 'um/yeah' (speech); a single mora, not heard
+3	39.40	41.20	vocalization	ああああ	1	Whisper: a long run of 'あ'; SenseVoice: no words; loud music underneath, so it may be a voiced shout or a sung or effect sound
+4	62.80	63.40	vocalization	ん？	1	Both models: 'ん?' or 'うん'; 'Hm?' as a questioning sound (vocalization) or 'うん' as a word (speech)
+5	74.10	77.00	speech	どうしたカカロット！そんな程度じゃないだろ！	0	
+6	77.20	80.60	speech	ラッパの奴を倒した時は、こんなもんじゃなかったはずだ！	1	Both models read 'ラッパ'; probably a character name, not verified
+7	81.50	82.70	speech	見せてみろ！	0	
+8	89.90	90.50	vocalization	ははは	1	Whisper wrote the caption 笑い声 ('laughter'), SenseVoice nothing; the kana is a conventional rendering, the actual laugh was not heard
+9	91.80	92.80	speech	流石だ	0	
+10	94.20	96.80	speech	奴はまだ全然本気じゃねーのに	0	
+11	97.10	100.30	speech	スピードも技もオラを超えてやがる	0	
+12	102.00	103.30	speech	見せてみろ	0	
+13	104.10	106.60	speech	それとももう力を使い果たしたか	0	
+14	107.90	108.80	speech	分かったよ	1	Whisper '対応'; SenseVoice 'たよ' on the short span but '分かったよ' on a longer one; text from the longer pass
+15	109.80	111.00	speech	見せてやるよ！	0	
+16	119.90	121.60	vocalization	ああああ	0	
+17	128.90	132.70	vocalization	ああああ	1	Whisper: a long run of 'あ'; SenseVoice: no words, event label Event_UNK; a scream or a loud effect
+18	148.30	151.70	vocalization	ああああ	1	Whisper: a long run of 'あ'; SenseVoice: no words, event label BGM; a scream or music
+19	160.30	162.20	speech	バカ！	1	Whisper only; SenseVoice heard 'いな'; may be 'ばかな' or a hallucination
+20	162.70	168.50	vocalization	ああああ	1	Whisper: a long run of 'あ'; SenseVoice: no words, event label BGM; a scream or music
+21	171.20	174.70	speech	えっ	1	Whisper 'えっ', SenseVoice 'え' and a later 'ん' (about 173 s); a word-like 'Eh?' (speech) or a gasp (vocalization); the span also holds the 'ん'
+22	175.40	178.80	speech	今のが限界だとしたら、とんだ期待外れだぜ	1	Only SenseVoice decoded this (Whisper's segment starts later); 'とんだ期待外れ' reconstructed from its '飛んだ機体外れた'
+23	181.10	182.40	speech	なんて野郎だ	1	Only SenseVoice ('なんてやろうだ'); 野郎 reconstructed
+24	185.30	191.30	speech	でもよ、こんなヤバい時だってのにワクワクしてきやがったぜ	0	

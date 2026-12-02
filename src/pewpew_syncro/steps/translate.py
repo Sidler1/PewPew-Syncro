@@ -14,6 +14,7 @@ from pewpew_syncro import glossary, skip
 from pewpew_syncro.library import Library
 from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
 from pewpew_syncro.tools import _base_url, check_ollama
+from pewpew_syncro.vocalization import SPEECH
 
 BATCH_SIZE = 15
 CONTEXT_SEGMENTS = 3
@@ -216,7 +217,8 @@ class Translate:
                 raise TranslationError(err.args[0]) from None
         base = _base_url(config.ollama_host)
         segments = skip.drop_segments(context.segments, context.skip_ranges)
-        sources = [segment.text for segment in segments]
+        spoken = [segment for segment in segments if segment.kind == SPEECH]  # vocalizations stay as they are
+        sources = [segment.text for segment in spoken]
         stats = TranslateStats()
         translator = _Translator(
             base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats, register
@@ -229,6 +231,6 @@ class Translate:
         finally:
             unload_model(base, config.translation_model)
         translated_segments = [
-            Segment(segment.start, segment.end, text) for segment, text in zip(segments, translated, strict=True)
+            Segment(segment.start, segment.end, text) for segment, text in zip(spoken, translated, strict=True)
         ]
         return replace(context, segments=segments, translated_segments=translated_segments, translate_stats=stats)

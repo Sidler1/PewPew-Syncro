@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from pewpew_syncro import skip
+from pewpew_syncro import skip, vocalization
 from pewpew_syncro.config import ASR_BACKENDS, PRESETS, Config
 from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import _fail
@@ -46,7 +46,7 @@ def to_segments(chunks: list[dict], offset: float, span_end: float) -> list[Segm
             continue
         start, end = chunk["timestamp"]
         end = span_end if end is None else offset + end
-        segments.append(Segment(start=offset + start, end=end, text=text))
+        segments.append(Segment(offset + start, end, text, vocalization.classify(text)))
     return segments
 
 

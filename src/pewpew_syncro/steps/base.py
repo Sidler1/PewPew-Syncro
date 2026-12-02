@@ -8,6 +8,7 @@ from typing import Protocol
 
 from pewpew_syncro.config import Config
 from pewpew_syncro.skip import SkipRange
+from pewpew_syncro.vocalization import SPEECH
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,8 @@ class Segment:
     start: float
     end: float
     text: str
+    # `speech` or `vocalization`, see vocalization.py; data without it is speech.
+    kind: str = SPEECH
 
 
 @dataclass
