@@ -62,7 +62,8 @@ def test_very_long_text_is_split_into_consecutive_cues():
     text = " ".join(["wort"] * 40)
     cues = build_cues([Segment(0, 10, text)])
     assert len(cues) == 3
-    assert (cues[0].start, cues[-1].end) == (0, 10)
+    assert cues[0].start == 0
+    assert cues[-1].end >= 10  # the last cue may be extended for reading speed
     assert all(a.end == b.start for a, b in zip(cues, cues[1:]))
     assert " ".join(c.text for c in cues) == text
 
@@ -79,3 +80,22 @@ def test_write_srt_file(tmp_path):
         "1\n00:00:00,000 --> 00:00:01,500\nGrüße!\n\n"
         "2\n00:00:02,000 --> 00:00:03,000\nTschüss\n"
     )
+
+
+def test_fast_cue_is_extended_to_reading_speed_into_a_free_gap():
+    text = " ".join(["wort"] * 13)  # 64 characters
+    cues = build_cues([Segment(0.0, 2.0, text), Segment(10.0, 11.0, "b")])
+    assert cues[0].start == 0.0
+    assert cues[0].end == pytest.approx(64 / 17)
+
+
+def test_extension_stops_before_the_next_cue():
+    text = " ".join(["wort"] * 13)
+    cues = build_cues([Segment(0.0, 2.0, text), Segment(3.0, 6.0, "b")])
+    assert cues[0].end == pytest.approx(3.0 - 0.08)
+    assert (cues[1].start, cues[1].end) == (3.0, 6.0)
+
+
+def test_readable_cue_is_not_changed():
+    cues = build_cues([Segment(0.0, 3.0, "Hallo Welt")])
+    assert (cues[0].start, cues[0].end) == (0.0, 3.0)

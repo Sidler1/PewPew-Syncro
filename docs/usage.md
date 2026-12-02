@@ -200,6 +200,8 @@ For `video.mkv` and the defaults, in `output/`:
 
 The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
 
+Cue timing is checked after translation: a cue is at least 1 s long, cues never overlap, and a cue that would be read faster than 17 characters per second is extended into the gap before the next cue. The extension keeps 0.08 s before the next cue, never makes a cue longer than 7 s and never shortens or moves one. The benchmark metrics use the raw recognised segments and are not affected.
+
 ## Web interface
 
 To upload videos in a browser instead, run `uv run --extra rocm pewpew-syncro-web`; see [web.md](web.md).
