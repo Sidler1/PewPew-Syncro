@@ -24,6 +24,10 @@
   .done { color: var(--green); }
   .failed { color: var(--red); }
   #message { color: var(--red); min-height: 1.2rem; }
+  .msg { min-height: 1.2rem; }
+  .empty { color: var(--mute); }
+  section { margin-top: 2rem; }
+  td input { width: 100%; box-sizing: border-box; }
 </style>
 </head>
 <body>
@@ -33,6 +37,7 @@
   <label>Source language <select id="source"></select></label>
   <label>Target language <select id="target"></select></label>
   <label>Quality <select id="preset"></select></label>
+  <label>Series (optional) <select id="job-series"><option value="">No series</option></select></label>
   <label>Glossary (optional, .txt with lines “japanese = german”)
     <input type="file" id="glossary" accept=".txt,text/plain">
   </label>
@@ -44,6 +49,37 @@
   <thead><tr><th>File</th><th>Languages</th><th>Preset</th><th>Status</th><th>Step</th><th>Result</th></tr></thead>
   <tbody id="jobs"></tbody>
 </table>
+<section>
+  <h2>Series</h2>
+  <form id="series-form">
+    <label>Series <select id="series"></select></label>
+    <label>New series <input id="series-name" placeholder="Series name"></label>
+    <button type="submit">Create series</button>
+  </form>
+  <div id="series-msg" class="msg"></div>
+  <p id="series-loading" class="empty" hidden>Loading series…</p>
+  <p id="series-empty" class="empty" hidden>No series yet. Enter a name above and create one.</p>
+  <div id="series-detail" hidden>
+    <h3>Glossary</h3>
+    <table id="glossary"><thead></thead><tbody></tbody></table>
+    <div id="glossary-msg" class="msg"></div>
+    <form id="import-form">
+      <label>Import a glossary file (.txt, lines “japanese = german”) <input type="file" id="import-file" accept=".txt,text/plain"></label>
+      <button type="submit">Import</button>
+    </form>
+    <div id="import-msg" class="msg"></div>
+    <h3>Character register</h3>
+    <table id="register"><thead></thead><tbody></tbody></table>
+    <div id="register-msg" class="msg"></div>
+    <h3>Suggestions</h3>
+    <p id="suggestions-empty" class="empty" hidden>No pending suggestions. They appear after a job with this series finishes.</p>
+    <table id="suggestions-table">
+      <thead><tr><th>Type</th><th>Japanese</th><th>German</th><th>Context</th><th></th></tr></thead>
+      <tbody id="suggestions"></tbody>
+    </table>
+    <div id="suggestions-msg" class="msg"></div>
+  </div>
+</section>
 <script>
 const $ = (id) => document.getElementById(id);
 
@@ -123,6 +159,7 @@ function uploadVideo(file, glossaryToken) {
     filename: file.name, source: $("source").value, target: $("target").value,
     preset: $("preset").value,
   });
+  if ($("job-series").value) query.set("series", $("job-series").value);
   if (glossaryToken) query.set("glossary", glossaryToken);
   const xhr = new XMLHttpRequest();
   xhr.open("POST", `/api/jobs?${query}`);
@@ -164,6 +201,166 @@ $("upload").addEventListener("submit", async (event) => {
   uploadVideo(file, token);
 });
 
+const KINDS = {
+  glossary: {
+    fields: ["ja", "de", "note"], heads: ["Japanese", "German", "Note"],
+    empty: "No glossary entries yet. Add one in the last row or import a glossary file.",
+  },
+  register: {
+    fields: ["name_ja", "name_de", "variants", "notes"],
+    heads: ["Japanese name", "German name", "Spelling variants", "Notes (for example du or Sie)"],
+    empty: "No characters yet. Add one in the last row or confirm a suggested name.",
+  },
+};
+
+async function api(method, url, body, raw) {
+  const init = { method };
+  if (body !== undefined) init.body = raw ? body : JSON.stringify(body);
+  const response = await fetch(url, init)
+    .catch(() => { throw new Error("Server not reachable. Check that it is running and try again."); });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "The request failed. Try again.");
+  return data;
+}
+
+function say(id, text, ok) {
+  $(id).textContent = text;
+  $(id).className = `msg ${text ? (ok ? "done" : "failed") : ""}`;
+}
+
+// Run a change, show its error next to the table it belongs to, then reload the series.
+async function act(msg, change) {
+  say(msg, "");
+  try {
+    await change();
+    await openSeries(false);
+  } catch (err) {
+    say(msg, err.message);
+  }
+}
+
+function button(text, onclick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.onclick = onclick;
+  return b;
+}
+
+function field(row, value, label) {
+  const input = document.createElement("input");
+  input.value = value;
+  input.setAttribute("aria-label", label);
+  cell(row, input);
+  return input;
+}
+
+function renderEntries(kind, entries, seriesId) {
+  const spec = KINDS[kind], msg = `${kind}-msg`;
+  const head = $(kind).tHead;
+  head.replaceChildren();
+  const headRow = head.insertRow();
+  for (const text of [...spec.heads, ""]) headRow.append(Object.assign(document.createElement("th"), { textContent: text }));
+  const body = $(kind).tBodies[0];
+  body.replaceChildren();
+  if (!entries.length) {
+    const td = body.insertRow().insertCell();
+    td.colSpan = spec.fields.length + 1;
+    td.className = "empty";
+    td.textContent = spec.empty;
+  }
+  for (const entry of [...entries, null]) {
+    const row = body.insertRow();
+    const inputs = spec.fields.map((name, i) => field(row, entry ? entry[name] : "", spec.heads[i]));
+    const values = () => Object.fromEntries(spec.fields.map((name, i) => [name, inputs[i].value]));
+    const actions = cell(row, null);
+    if (entry) {
+      actions.append(
+        button("Save", () => act(msg, () => api("PUT", `/api/${kind}/${entry.id}`, values()))), " ",
+        button("Delete", () => act(msg, () => api("DELETE", `/api/${kind}/${entry.id}`))));
+    } else {
+      actions.append(button("Add", () => act(msg, () => api("POST", `/api/series/${seriesId}/${kind}`, values()))));
+    }
+  }
+}
+
+function renderSuggestions(list) {
+  $("suggestions-empty").hidden = list.length > 0;
+  $("suggestions-table").hidden = list.length === 0;
+  const body = $("suggestions");
+  body.replaceChildren();
+  for (const item of list) {
+    const row = body.insertRow();
+    cell(row, item.kind === "name" ? "Name" : "Term");
+    cell(row, item.ja);
+    const de = field(row, item.de, "German");
+    cell(row, item.context);
+    cell(row, null).append(
+      button("Confirm", () => act("suggestions-msg", () => api("POST", `/api/suggestions/${item.id}/confirm`, { de: de.value }))), " ",
+      button("Reject", () => act("suggestions-msg", () => api("POST", `/api/suggestions/${item.id}/reject`))));
+  }
+}
+
+async function openSeries(fresh) {
+  const id = $("series").value;
+  if (fresh) $("series-detail").hidden = true;
+  if (!id) return;
+  $("series-loading").hidden = !fresh;
+  try {
+    const series = await api("GET", `/api/series/${id}`);
+    renderEntries("glossary", series.glossary, id);
+    renderEntries("register", series.register, id);
+    renderSuggestions(series.suggestions);
+    $("series-detail").hidden = false;
+  } catch (err) {
+    say("series-msg", `Could not load this series: ${err.message}`);
+  }
+  $("series-loading").hidden = true;
+}
+
+async function loadSeries(select) {
+  try {
+    const list = await api("GET", "/api/series");
+    const keep = $("job-series").value;
+    $("job-series").replaceChildren(new Option("No series", ""), ...list.map((s) => new Option(s.name, s.id)));
+    $("job-series").value = keep;
+    $("series").replaceChildren(...list.map((s) => new Option(s.name, s.id)));
+    if (select) $("series").value = select;
+    $("series-empty").hidden = list.length > 0;
+    say("series-msg", "");
+  } catch (err) {
+    say("series-msg", `Could not load the series list: ${err.message} Reload the page to try again.`);
+    return;
+  }
+  await openSeries(true);
+}
+
+$("series").addEventListener("change", () => openSeries(true));
+
+$("series-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  say("series-msg", "");
+  try {
+    const created = await api("POST", "/api/series", { name: $("series-name").value });
+    $("series-name").value = "";
+    await loadSeries(String(created.id));
+  } catch (err) {
+    say("series-msg", err.message);
+  }
+});
+
+$("import-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const file = $("import-file").files[0];
+  if (!file) { say("import-msg", "Choose a glossary file first."); return; }
+  act("import-msg", async () => {
+    const result = await api("POST", `/api/series/${$("series").value}/import`, file, true);
+    $("import-form").reset();
+    say("import-msg", `Imported ${result.added} new ${result.added === 1 ? "entry" : "entries"}.`, true);
+  });
+});
+
+loadSeries();
 loadConfig().then(() => {
   for (const id of ["source", "target", "preset"]) $(id).dataset.default = $(id).value;
   poll();
