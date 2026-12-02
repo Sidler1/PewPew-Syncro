@@ -54,6 +54,9 @@ class Config:
     # Series of the library at `library_path` whose glossary and character register the translation uses.
     series_id: int | None = None
     library_path: Path | None = None
+    # Manual skip ranges (start, end) in seconds; they replace detected ranges of the same kind, see skip.py.
+    skip_opening: tuple[float, float] | None = None
+    skip_ending: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         if self.preset not in PRESETS:

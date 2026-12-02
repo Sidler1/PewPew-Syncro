@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from pewpew_syncro.config import Config
+from pewpew_syncro.skip import SkipRange
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,8 @@ class PipelineContext:
     segments: list[Segment] = field(default_factory=list)
     translated_segments: list[Segment] = field(default_factory=list)
     translate_stats: TranslateStats = field(default_factory=TranslateStats)
+    # Opening and ending ranges kept out of recognition and translation, set by the pipeline.
+    skip_ranges: list[SkipRange] = field(default_factory=list)
     srt_path: Path | None = None
     output_video: Path | None = None
     # Intermediate files of optional steps (e.g. TTS, voice separation), by name.
