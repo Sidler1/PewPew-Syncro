@@ -18,6 +18,14 @@ from typing import Any
 
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
+from pewpew_syncro.benchmarks.vocal import (
+    ANNOTATION_NAME,
+    Annotated,
+    VocalScore,
+    parse_annotation,
+    score_reference,
+    score_segments,
+)
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options, print_progress
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
@@ -26,6 +34,7 @@ from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
 GLOSSARY_NAME = "glossary.txt"
+OWN_VIDEO_SUFFIXES = (".mp4", ".mkv", ".webm")
 GIB = 2**30
 DEFAULT_VRAM_LIMIT_GB = 8.0
 TRANSLATE_COLUMNS = {"batch": "batches", "half": "half_retries", "fb": "line_fallbacks", "req": "requests"}
@@ -70,6 +79,7 @@ class ClipInput:
     ja: list[Segment]
     de: list[Segment]
     glossary: Path | None = None
+    annotation: list[Annotated] = field(default_factory=list)
 
 
 @dataclass
@@ -82,6 +92,8 @@ class ClipResult:
     de_hyp: str
     timing: dict[str, Any] = field(default_factory=dict)
     translate: TranslateStats = field(default_factory=TranslateStats)
+    vocal_reference: VocalScore | None = None
+    vocal_asr: VocalScore | None = None
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -230,7 +242,7 @@ def benchmark_clip(
     """Run the stage 1 steps of the pipeline on one clip and compare with its references.
 
     With `translate_only` only the translate step runs, on the clip's ja.srt cues; CER and timing
-    then compare the reference with itself.
+    then compare the reference with itself, and the vocalization score of the ASR is left out.
     """
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
         clip_config = dataclasses.replace(
@@ -255,6 +267,8 @@ def benchmark_clip(
         de_hyp=_join(context.translated_segments),
         timing=timing_deviation(clip.ja, context.segments),
         translate=context.translate_stats,
+        vocal_reference=score_reference(clip.annotation) if clip.annotation else None,
+        vocal_asr=score_segments(clip.annotation, context.segments) if clip.annotation and not translate_only else None,
     )
 
 
@@ -318,14 +332,27 @@ def sum_translate(parts: list[TranslateStats]) -> TranslateStats:
     return TranslateStats(*(sum(getattr(p, f.name) for p in parts) for f in dataclasses.fields(TranslateStats)))
 
 
+def _vocal_section(reference: VocalScore | None, asr: VocalScore | None) -> dict[str, Any] | None:
+    """Vocalization recall and speech false-drop rate; `reference` is the classifier on the annotated text."""
+    if reference is None:
+        return None
+    return {"reference": reference.as_dict(), "asr": asr.as_dict() if asr else None}
+
+
 def _section(
-    steps: list[StepResult], cer_value: float, chrf_value: float, timing: dict, translate: TranslateStats
+    steps: list[StepResult],
+    cer_value: float,
+    chrf_value: float | None,
+    timing: dict,
+    translate: TranslateStats,
+    vocal: dict[str, Any] | None,
 ) -> dict[str, Any]:
     return {
         "cer": round(cer_value, 4),
-        "chrf": round(chrf_value, 2),
+        "chrf": None if chrf_value is None else round(chrf_value, 2),
         "timing": timing,
         "translate": dataclasses.asdict(translate),
+        "vocalization": vocal,
         "seconds": round(sum(step.seconds for step in steps), 3),
         "over_limit": any(step.over_limit for step in steps),
         "steps": {step.name: _step_dict(step) for step in steps},
@@ -333,17 +360,35 @@ def _section(
 
 
 def clip_section(result: ClipResult) -> dict[str, Any]:
-    return _section(result.steps, cer(result.ja_ref, result.ja_hyp), chrf(result.de_ref, result.de_hyp), result.timing, result.translate)
+    return _section(
+        result.steps,
+        cer(result.ja_ref, result.ja_hyp),
+        chrf(result.de_ref, result.de_hyp) if result.de_ref else None,
+        result.timing,
+        result.translate,
+        _vocal_section(result.vocal_reference, result.vocal_asr),
+    )
+
+
+def _sum_scores(scores: list[VocalScore]) -> VocalScore | None:
+    return sum(scores[1:], scores[0]) if scores else None
 
 
 def total_section(results: list[ClipResult]) -> dict[str, Any]:
-    """Totals over all clips; CER and chrF are computed over the concatenated texts."""
+    """Totals over all clips; CER and chrF are computed over the concatenated texts.
+
+    Clips without a German reference are left out of chrF; vocalization counts are summed over the
+    clips that have an annotation.
+    """
+    german = [r for r in results if r.de_ref]
+    asr = _sum_scores([r.vocal_asr for r in results if r.vocal_asr])
     return _section(
         aggregate_steps([r.steps for r in results]),
         cer("\n".join(r.ja_ref for r in results), "\n".join(r.ja_hyp for r in results)),
-        chrf("\n".join(r.de_ref for r in results), "\n".join(r.de_hyp for r in results)),
+        chrf("\n".join(r.de_ref for r in german), "\n".join(r.de_hyp for r in german)) if german else None,
         combine_timing([r.timing for r in results]),
         sum_translate([r.translate for r in results]),
+        _vocal_section(_sum_scores([r.vocal_reference for r in results if r.vocal_reference]), asr),
     )
 
 
@@ -407,6 +452,17 @@ def _pair(timing: dict, mean_key: str, max_key: str) -> str:
     return f"{timing[mean_key]:.2f}/{timing[max_key]:.2f}"
 
 
+def _rate(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.3f}"
+
+
+def _vocal_cells(scores: dict[str, Any]) -> list[str]:
+    return [
+        str(scores["vocalizations"]), _rate(scores["vocalization_recall"]),
+        str(scores["speech"]), _rate(scores["speech_false_drop_rate"]),
+    ]
+
+
 def format_report(report: dict[str, Any]) -> str:
     """The console output of a report: the preset, metrics per clip, then runtime and VRAM per step."""
     sections = {**report["clips"]}
@@ -415,7 +471,7 @@ def format_report(report: dict[str, Any]) -> str:
     flag = f"!! >{report['settings']['vram_limit_gb']:g}GB"
     metric_rows = [
         [
-            name, f"{s['cer']:.3f}", f"{s['chrf']:.1f}",
+            name, f"{s['cer']:.3f}", "n/a" if s["chrf"] is None else f"{s['chrf']:.1f}",
             _pair(s["timing"], "mean_start", "max_start"), _pair(s["timing"], "mean_end", "max_end"),
             str(s["timing"]["unmatched"]), f"{s['seconds']:.1f}",
             *(str(s["translate"][key]) for key in TRANSLATE_COLUMNS.values()),
@@ -434,7 +490,25 @@ def format_report(report: dict[str, Any]) -> str:
         metric_rows,
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
-    return f"preset: {report['settings']['preset']}\n\n{metrics}\n\n{steps}"
+    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\n{steps}"
+    vocal_rows = [
+        [name, source, *_vocal_cells(scores)]
+        for name, section in sections.items()
+        if section["vocalization"]
+        for source, scores in section["vocalization"].items()
+        if scores
+    ]
+    if vocal_rows:
+        header = ["clip", "source", "vocalizations", "recall", "speech", "false-drop"]
+        text += f"\n\n{format_table(header, vocal_rows)}"
+    return text
+
+
+def _clip_video(folder: Path, media_dir: Path) -> Path:
+    """The fetched cut of a clip, else the one video file kept in the clip's own folder."""
+    cut = media_dir / folder.name / "clip.mkv"
+    own = sorted(path for path in folder.iterdir() if path.suffix in OWN_VIDEO_SUFFIXES)
+    return cut if cut.is_file() or len(own) != 1 else own[0]
 
 
 def find_clips(
@@ -444,30 +518,34 @@ def find_clips(
     use_glossary: bool = False,
     translate_only: bool = False,
 ) -> tuple[list[ClipInput], dict[str, str]]:
-    """Clips with a fetched cut and non-empty references, and why the others are skipped.
+    """Clips with a video and a non-empty ja.srt, and why the others are skipped.
 
-    With `use_glossary` a clip's glossary.txt is attached when it exists. With `translate_only`
-    the cut is not needed.
+    A clip needs de.srt too, unless it has a `vocalizations.tsv` annotation (then chrF is n/a). With
+    `use_glossary` a clip's glossary.txt is attached when it exists. With `translate_only` the video
+    is not needed.
     """
     found, skipped = [], {}
     for metadata in sorted(clips_dir.glob("*/metadata.json")):
         name = metadata.parent.name
         if only and name not in only:
             continue
-        video = media_dir / name / "clip.mkv"
+        video = _clip_video(metadata.parent, media_dir)
         refs = {}
         for lang in ("ja", "de"):
             path = metadata.parent / f"{lang}.srt"
             refs[lang] = parse_srt(path.read_text(encoding="utf-8")) if path.is_file() else []
+        annotation_path = metadata.parent / ANNOTATION_NAME
+        annotation = parse_annotation(annotation_path.read_text(encoding="utf-8")) if annotation_path.is_file() else []
+        needed = ("ja",) if annotation else ("ja", "de")
         if not translate_only and not video.is_file():
             skipped[name] = f"not fetched ({video} missing); run pewpew-syncro-fetch-clips"
-        elif not refs["ja"] or not refs["de"]:
-            missing = [f"{lang}.srt" for lang in ("ja", "de") if not refs[lang]]
+        elif any(not refs[lang] for lang in needed):
+            missing = [f"{lang}.srt" for lang in needed if not refs[lang]]
             skipped[name] = f"{' and '.join(missing)} missing or empty"
         else:
             glossary = metadata.parent / GLOSSARY_NAME
             found.append(
-                ClipInput(name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None)
+                ClipInput(name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None, annotation)
             )
     return found, skipped
 
