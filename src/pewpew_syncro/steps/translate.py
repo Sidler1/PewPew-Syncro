@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from pewpew_syncro import glossary
-from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
 from pewpew_syncro.tools import _base_url, check_ollama
 
 BATCH_SIZE = 15
@@ -132,34 +132,54 @@ def _chat(base: str, model: str, prompt: str) -> str:
     return reply["message"]["content"]
 
 
-def _translate_batch(
-    base: str,
-    model: str,
-    source: str,
-    target: str,
-    context: list[str],
-    batch: list[str],
-    terms: Mapping[str, str],
-) -> list[str]:
-    """Translate `batch`; the preceding `context` lines go along but are dropped."""
-    texts = context + batch
-    prompt = build_prompt(texts, model, source, target, glossary.select(terms, texts))
-    parsed = parse_numbered(_chat(base, model, prompt), len(texts))
-    if parsed is not None:
-        return parsed[len(context):]
-    return [_translate_single(base, model, source, target, text, terms) for text in batch]
+class _Translator:
+    """Translates ranges of `sources`; a batch that does not parse is retried in halves, then per line."""
 
+    def __init__(
+        self,
+        base: str,
+        model: str,
+        source: str,
+        target: str,
+        sources: list[str],
+        terms: Mapping[str, str],
+        stats: TranslateStats,
+    ) -> None:
+        self.base, self.model, self.source, self.target = base, model, source, target
+        self.sources, self.terms, self.stats = sources, terms, stats
 
-def _translate_single(
-    base: str, model: str, source: str, target: str, text: str, terms: Mapping[str, str]
-) -> str:
-    prompt = build_prompt([text], model, source, target, glossary.select(terms, [text]))
-    reply = _chat(base, model, prompt)
-    parsed = parse_numbered(reply, 1)
-    result = parsed[0] if parsed else reply.strip()
-    if not result:
-        raise TranslationError(f"Model '{model}' returned an empty translation for: {text}")
-    return result
+    def _ask(self, texts: list[str]) -> str:
+        prompt = build_prompt(texts, self.model, self.source, self.target, glossary.select(self.terms, texts))
+        self.stats.requests += 1
+        return _chat(self.base, self.model, prompt)
+
+    def batch(self, start: int, end: int, halve: bool = True) -> list[str]:
+        """Translate `sources[start:end]`; the preceding context lines go along but are dropped."""
+        context = self.sources[max(0, start - CONTEXT_SEGMENTS) : start]
+        texts = context + self.sources[start:end]
+        reply = self._ask(texts)
+        parsed = parse_numbered(reply, len(texts))
+        if parsed is not None:
+            return parsed[len(context):]
+        size = end - start
+        found = sum(bool(_NUMBERED_LINE.match(line)) for line in reply.splitlines())
+        reason = f"expected {len(texts)} numbered lines, found {found}"
+        if halve and size > 1:
+            log.warning("Batch of %d lines did not parse (%s); retry stage: half-size", size, reason)
+            self.stats.half_retries += 1
+            middle = start + (size + 1) // 2
+            return self.batch(start, middle, halve=False) + self.batch(middle, end, halve=False)
+        log.warning("Batch of %d lines did not parse (%s); retry stage: line-by-line", size, reason)
+        self.stats.line_fallbacks += 1
+        return [self.single(text) for text in self.sources[start:end]]
+
+    def single(self, text: str) -> str:
+        reply = self._ask([text])
+        parsed = parse_numbered(reply, 1)
+        result = parsed[0] if parsed else reply.strip()
+        if not result:
+            raise TranslationError(f"Model '{self.model}' returned an empty translation for: {text}")
+        return result
 
 
 def unload_model(base: str, model: str) -> None:
@@ -178,23 +198,19 @@ class Translate:
         terms = glossary.load(config.glossary_path) if config.glossary_path else {}
         base = _base_url(config.ollama_host)
         sources = [segment.text for segment in context.segments]
+        stats = TranslateStats()
+        translator = _Translator(
+            base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats
+        )
         translated: list[str] = []
         try:
             for start in range(0, len(sources), BATCH_SIZE):
-                end = start + BATCH_SIZE
-                translated += _translate_batch(
-                    base,
-                    config.translation_model,
-                    config.source_lang,
-                    config.target_lang,
-                    sources[max(0, start - CONTEXT_SEGMENTS) : start],
-                    sources[start:end],
-                    terms,
-                )
+                stats.batches += 1
+                translated += translator.batch(start, min(start + BATCH_SIZE, len(sources)))
         finally:
             unload_model(base, config.translation_model)
         segments = [
             Segment(segment.start, segment.end, text)
             for segment, text in zip(context.segments, translated, strict=True)
         ]
-        return replace(context, translated_segments=segments)
+        return replace(context, translated_segments=segments, translate_stats=stats)

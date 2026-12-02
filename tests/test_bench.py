@@ -12,7 +12,7 @@ from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import GIB, ClipInput, Reading
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
-from pewpew_syncro.steps.base import Segment
+from pewpew_syncro.steps.base import Segment, TranslateStats
 
 JA = [Segment(0.0, 2.0, "こんにちは"), Segment(3.0, 5.0, "さようなら")]
 DE = [Segment(0.0, 2.0, "Hallo"), Segment(3.0, 5.0, "Tschüss")]
@@ -33,7 +33,7 @@ def fake_pipeline(config):
     steps = [
         FakeStep("extract_audio"),
         FakeStep("transcribe", segments=[Segment(0.5, 2.0, "こんにちは"), Segment(3.0, 5.5, "さようなら")]),
-        FakeStep("translate", translated_segments=DE),
+        FakeStep("translate", translated_segments=DE, translate_stats=TranslateStats(3, 1, 2, 9)),
         FakeStep("write_srt"),
     ]
     return Pipeline(steps)
@@ -104,6 +104,21 @@ def test_report_has_settings_backend_clips_and_total():
     assert total["steps"]["extract_audio"]["vram_bytes"] is None
     assert total["over_limit"] is True
     assert report["over_limit"] is True
+
+
+def test_translate_counts_are_per_clip_and_summed_in_total():
+    results = [run_clip({}, fake_clock(*range(6))) for _ in range(2)]
+    report = json.loads(json.dumps(bench.build_report(
+        None, Config(input_video=VIDEO), 8.0, results, {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )))
+    assert report["clips"]["clip-a"]["translate"] == {
+        "batches": 3, "half_retries": 1, "line_fallbacks": 2, "requests": 9,
+    }
+    assert report["total"]["translate"] == {"batches": 6, "half_retries": 2, "line_fallbacks": 4, "requests": 18}
+    header, *rows = bench.format_report(report).split("\n\n")[0].splitlines()
+    assert header.split()[-4:] == ["batch", "half", "fb", "req"]
+    assert all(row.split()[-4:] == ["3", "1", "2", "9"] for row in rows[:-1])
+    assert rows[-1].split()[-4:] == ["6", "2", "4", "18"]
 
 
 def test_report_records_whether_glossaries_were_used():
