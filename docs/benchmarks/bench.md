@@ -30,6 +30,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
 | `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
+| `--translate-only` | Skip audio and ASR: the `translate` step runs on the `ja.srt` cues of each clip, so no fetched media is needed. CER and timing then compare the reference with itself (0), and only chrF and the translate runtime mean something. Stored as `settings.translate_only`. Used for [translation-models.md](translation-models.md) |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit |
 
@@ -60,7 +61,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | Key | Content |
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
 | `clips` | One entry per clip that ran, see below |
 | `total` | The same entry over all clips (`null` when no clip ran) |
