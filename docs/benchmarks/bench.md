@@ -28,6 +28,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
+| `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
 | `--label NAME` | Name of the settings preset, stored in the JSON |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit |
@@ -57,7 +58,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | Key | Content |
 | --- | --- |
 | `timestamp`, `label` | UTC start time (ISO 8601) and the `--label` value (`null` when not given) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `ollama_host`, `device`, plus `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `ollama_host`, `device`, plus `glossary` (`true` when `--glossary` was given), `vram_limit_gb` and `vram_unit` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
 | `clips` | One entry per clip that ran, see below |
 | `total` | The same entry over all clips (`null` when no clip ran) |
@@ -66,6 +67,40 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `over_limit` | `true` when any step of any clip is above the limit |
 
 A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source` and `over_limit`. `vram_bytes` and `vram_gib` are `null` when nothing could be measured.
+
+## Glossary comparison
+
+`--glossary` adds each clip's `glossary.txt` to the translation prompt ([features/glossary.md](../features/glossary.md)). To see its effect, run twice with the same settings and compare `total.chrf` and the `chrf` of each clip:
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --label no-glossary
+uv run --extra rocm pewpew-syncro-bench --label glossary --glossary
+```
+
+The German side of the clip glossaries is copied from `de.srt`, the chrF reference. The glossary therefore hands the metric some of its answer: the gain shows that the terms are applied, not how much better the German is in general.
+
+### Measured: 2026-12-02
+
+| | |
+| --- | --- |
+| Models | Translation `translategemma:12b` (Ollama 0.40.19, `num_ctx` 4096, temperature 0) |
+| Backend | CPU only (20 cores, no GPU, no torch) |
+| Input | Translation only: the `ja.srt` cues of each clip were used as the ASR result, so ASR errors do not enter. No media was fetched or transcribed, and the run did not use the `pewpew-syncro-bench` command. It ran the `translate` step of the pipeline on the `ja.srt` cues, once without and once with the clip's `glossary.txt`, and scored it with the same `chrf` function against `de.srt`. |
+| Other settings | Identical in both runs (defaults, one run each) |
+
+| Clip | Cues | Glossary entries | chrF without | chrF with | Difference |
+| --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 27 | 4 | 48.46 | 48.76 | +0.30 |
+| mr-thank-you-1936 | 24 | 1 | 47.10 | 45.00 | -2.10 |
+| sisters-gion-1936 | 57 | 4 | 49.66 | 51.39 | +1.73 |
+| sisters-gion-quiet-1936 | 18 | 2 | 41.13 | 39.60 | -1.53 |
+| TOTAL | 126 | | 54.25 | 54.51 | +0.26 |
+
+How to read it:
+
+- **No clear gain.** Two clips gain, two lose, and the total moves by 0.26. With one run per setting and a model that rephrases freely, differences of a point or two are within what a changed prompt does by itself: with the glossary 7 to 33 lines per clip came out differently, although only a few terms apply.
+- **`TOTAL` is above every clip.** It is computed over the concatenated texts of all clips, and n-grams of one clip can match the reference of another (the two `sisters-gion` clips are from the same film). It is only comparable with another `TOTAL`.
+- The glossary German is copied from `de.srt`, so the metric already favours it; a larger gain would not have shown that the German is better in general.
 
 ## Reading the numbers
 

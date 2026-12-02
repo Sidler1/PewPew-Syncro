@@ -21,6 +21,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--asr-beams` | `1` | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | `2` | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | `translategemma:12b` | Ollama model tag |
+| `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -42,6 +43,16 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ollama pull qwen3:14b
 uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 ```
+
+## Glossary
+
+`--glossary FILE` pins term translations (one `japanese = german` pair per line):
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --glossary glossary.txt
+```
+
+Format, entry selection and prompt budget: [features/glossary.md](features/glossary.md).
 
 ## Outputs
 

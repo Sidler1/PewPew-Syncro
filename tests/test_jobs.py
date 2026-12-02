@@ -200,3 +200,38 @@ def test_close_joins_worker_and_does_not_start_queued_jobs(make_queue):
     assert jobs.get(running.id).status == JobStatus.DONE
     interrupted = jobs.get(queued.id)
     assert (interrupted.status, interrupted.error) == (JobStatus.FAILED, "interrupted")
+
+
+def test_uploaded_glossary_is_passed_to_the_config(make_queue):
+    seen = []
+
+    def factory(config):
+        seen.append((config.glossary_path, config.glossary_path.read_text(encoding="utf-8")))
+        return Pipeline([Finish()])
+
+    jobs = make_queue(factory)
+    token = jobs.stage_glossary(io.BytesIO("鬼 = Oni\n".encode()))
+    job = jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"), token)
+
+    assert jobs.wait(job.id, TIMEOUT).status == JobStatus.DONE
+    assert seen == [(jobs.base_dir / job.id / "glossary.txt", "鬼 = Oni\n")]
+    with pytest.raises(ValueError, match="Unknown glossary"):
+        jobs.submit("again.mp4", "ja", "de", None, token)
+
+
+def test_job_without_glossary_has_no_glossary_path(make_queue):
+    seen = []
+    jobs = make_queue(lambda config: seen.append(config.glossary_path) or Pipeline([Finish()]))
+    jobs.wait(jobs.submit("clip.mp4", "ja", "de").id, TIMEOUT)
+    assert seen == [None]
+
+
+def test_malformed_glossary_fails_the_job_before_any_step(make_queue):
+    built = []
+    jobs = make_queue(lambda config: built.append(config) or Pipeline([Finish()]))
+    token = jobs.stage_glossary(io.BytesIO(b"fine = ok\nno separator\n"))
+    failed = jobs.wait(jobs.submit("clip.mp4", "ja", "de", None, token).id, TIMEOUT)
+
+    assert failed.status == JobStatus.FAILED
+    assert "glossary.txt:2: expected" in failed.error
+    assert built == []

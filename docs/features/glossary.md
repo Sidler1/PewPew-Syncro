@@ -1,0 +1,38 @@
+# Glossary
+
+A glossary pins how terms are translated, for example names that the model would otherwise render differently from line to line. It only affects the translation step.
+
+## File format
+
+A UTF-8 text file (a BOM is accepted) with one `japanese = german` pair per line. The line is split at the first `=`, so the translation may contain `=`. Both sides are stripped. Blank lines and lines starting with `#` are ignored; when a term appears twice the last entry wins.
+
+```text
+# names
+桃太郎 = Momotaro
+鬼ヶ島 = Onigashima
+```
+
+A missing file, invalid UTF-8, a line without `=` or an empty side stops the run before the first step, with the file and line number in the message. The left side is matched against the source text, the right side is given to the model as is, so it must be in the target language you chose.
+
+## Command line
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --glossary glossary.txt
+```
+
+## Web interface
+
+Choose the glossary next to the video in the form (at most 1 MiB). It is stored as `glossary.txt` in the job directory next to the video and the results, and that job uses it. A malformed file fails the job before any step runs. See [web.md](../web.md) for the upload endpoints.
+
+## How entries reach the prompt
+
+The translation runs in batches of 15 lines, each with the 3 preceding lines as context. For every request (including the single-line retry when a batch answer cannot be parsed):
+
+1. Only entries whose Japanese term occurs in the batch or in its context lines are selected, longer terms first. A term inside a longer matching term is still listed.
+2. The selected entries are added to the prompt in front of the instruction as `Use these fixed translations for the terms:` followed by one `term = translation` line each.
+
+TranslateGemma reads at most 2048 input tokens, so the whole prompt is kept within a budget of 2048 characters (one character counted as one token, which is more than the real rate for Japanese and German). The fixed text and the subtitle lines come first; the entries get what is left. An entry that does not fit is skipped (logged at debug level) and a shorter later entry may still be added. A glossary never pushes the prompt over the limit, and when no entry is selected or fits the prompt is the same as without a glossary.
+
+## Benchmark
+
+Each [benchmark clip](../benchmarks/clips.md) has a `glossary.txt` with its names and recurring terms. `pewpew-syncro-bench` ignores them by default so runs stay comparable; `--glossary` turns them on for the whole run and stores `"glossary": true` in the JSON. See [bench.md](../benchmarks/bench.md#glossary-comparison).
