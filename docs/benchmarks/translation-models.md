@@ -2,7 +2,7 @@
 
 Which Ollama translation models fit an 8 GB GPU together with their KV cache, and how well they translate the [benchmark clips](clips.md). The numbers are relative like all [benchmark numbers](bench.md#reading-the-numbers): the `de.srt` reference is machine-made.
 
-**The current default does not fit.** Both [presets](../usage.md#presets) use `translategemma:12b`. Loaded, Ollama reports 7.51 GiB (8.06 GB) for it, and a KV cache comes on top, so it is above 8 GiB (see [Memory](#memory)). The other models below fit.
+**`translategemma:12b` does not fit.** It was the default of both [presets](../usage.md#presets) and is now [opt-in](../usage.md#larger-translation-model). Loaded, Ollama reports 7.51 GiB (8.06 GB) for it, and a KV cache comes on top, so it is above 8 GiB (see [Memory](#memory)). The other models below fit.
 
 ## Measured on CPU
 
