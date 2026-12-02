@@ -116,7 +116,7 @@ Speakers and voices are not part of the series library yet.
 uv run --extra rocm pewpew-syncro video.mkv --opening 0:05-1:35 --ending 22:10-23:40
 ```
 
-The pipeline holds the ranges with their source (`manual`, `chapter` or `auto`). A range of a better source replaces those of the others of the same kind, in the order manual, chapter, auto. Only `manual` exists so far; the pipeline has a hook (`Pipeline(detectors=...)`) for detectors of the other two. The ranges used are printed at the end (`Skipped opening: 5-95 s (manual)`) and are in `skip_ranges` of the job in the [web interface](web.md). A segment whose middle lies inside a range is dropped before translation.
+The pipeline holds the ranges with their source (`manual`, `chapter` or `auto`). A range of a better source replaces those of the others of the same kind, in the order manual, chapter, auto. `manual` comes from the options, `chapter` from the chapters of the video: titles such as `Opening`, `OP`, `OP1`, `Intro`, `Ending`, `ED`, `Outro`, `Credits` (also `オープニング`, `エンディング`) are read with `ffprobe` (next to the ffmpeg binary or on the PATH; without it, or without chapters, nothing is detected). Titles like `Prologue`, `Part A` or `Preview` are ignored. `auto` is not implemented yet; the pipeline has a hook (`Pipeline(detectors=...)`) for it. The ranges used are printed at the end (`Skipped opening: 5-95 s (manual)`) and are in `skip_ranges` of the job in the [web interface](web.md). A segment whose middle lies inside a range is dropped before translation.
 
 ## Outputs
 
