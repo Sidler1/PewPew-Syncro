@@ -15,6 +15,20 @@ The ctranslate2 ASR backend is NVIDIA-only; on ROCm, speech recognition always u
 
 Target: Ubuntu 24.04. Choose `<extra>` from the table in [section 2](#2-uv-and-the-python-packages).
 
+## Network access during setup
+
+These hosts must be reachable while you set up (allow them in a firewall, proxy or sandbox):
+
+| Needed for | Hosts | Step |
+| --- | --- | --- |
+| Python packages | `pypi.org`, `files.pythonhosted.org` | `uv sync` |
+| PyTorch wheels | `download.pytorch.org` (index), `download-r2.pytorch.org` (the wheel files) | `uv sync` |
+| ROCm wheels | `repo.amd.com` | `uv sync` |
+| Hugging Face weights | `huggingface.co`, `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co` (the weights are redirected to the last two) | `pewpew-syncro-fetch-models` |
+| Ollama models | `ollama.com`, `registry.ollama.ai`, `*.r2.cloudflarestorage.com` (the model blobs) | Ollama install, `ollama pull`, `pewpew-syncro-fetch-models` |
+
+After step 6 runs need no Hugging Face access: Whisper loads from the local cache. Ollama runs locally and needs no internet. If a firewall or sandbox blocks a host, the matching step fails, and `pewpew-syncro-fetch-models` names the model that failed.
+
 ## Verified on hardware
 
 Nothing has been run on real AMD hardware yet, and no benchmark result is documented.
@@ -87,4 +101,10 @@ uv run --extra <extra> pewpew-syncro --help
 
 The first command must print a HIP version, `True` and your GPU architecture (for example `gfx1201`). `ollama list` must show `qwen3.5:9b` and `translategemma:4b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
 
-The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.
+## 6. Download the models
+
+```bash
+uv run --extra <extra> pewpew-syncro-fetch-models
+```
+
+This downloads the Whisper models of both presets from Hugging Face (about 3 GB each; the ctranslate2 models are skipped because faster-whisper is not installed on ROCm) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).

@@ -1,0 +1,72 @@
+"""Download the models of all presets; pipeline runs load them offline.
+
+Silero VAD needs no download: its weights ship inside the silero-vad package.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import shutil
+import subprocess
+from collections.abc import Callable
+from functools import partial
+
+from pewpew_syncro.config import ASR_BACKENDS, PRESETS
+from pewpew_syncro.steps.asr import asr_models
+from pewpew_syncro.tools import _fail
+
+
+def ollama_models() -> list[str]:
+    """The translation model of every preset."""
+    return list(dict.fromkeys(str(preset["translation_model"]) for preset in PRESETS.values()))
+
+
+def available_backends() -> list[str]:
+    """The ASR backends whose package is installed; faster-whisper is missing on ROCm."""
+    return [b for b in ASR_BACKENDS if b != "ctranslate2" or importlib.util.find_spec("faster_whisper")]
+
+
+def _download(repo: str) -> None:
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(repo)
+
+
+def _pull(model: str) -> None:
+    if shutil.which("ollama") is None:
+        raise _fail("Ollama is not installed.", "install Ollama, then start it with `ollama serve`.")
+    subprocess.run(["ollama", "pull", model], check=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Download the Whisper models (every preset, every installed backend) and pull the Ollama models."
+    )
+    parser.parse_args(argv)
+
+    backends = available_backends()
+    if "ctranslate2" not in backends:
+        print("Skipping the ctranslate2 models: faster-whisper is not installed (NVIDIA `cuda` extra only).")
+    tasks: list[tuple[str, Callable[[], None]]] = [
+        (f"Whisper model {repo} ({backend})", partial(_download, repo)) for backend, repo in asr_models(backends)
+    ]
+    tasks += [(f"Ollama model {model}", partial(_pull, model)) for model in ollama_models()]
+
+    failed = []
+    for number, (label, run) in enumerate(tasks, start=1):
+        print(f"[{number}/{len(tasks)}] {label} ...", flush=True)
+        try:
+            run()
+        except Exception as err:  # keep going, so one failure does not hide the others
+            print(f"FAILED: {label}: {err}", flush=True)
+            failed.append(label)
+    if failed:
+        print(f"{len(failed)} of {len(tasks)} downloads failed.")
+        return 1
+    print(f"All {len(tasks)} models are ready.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

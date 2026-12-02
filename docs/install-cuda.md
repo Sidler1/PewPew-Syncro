@@ -14,6 +14,19 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 
 16 GB of VRAM is enough: Whisper and the translation model run one after another and are unloaded in between.
 
+## Network access during setup
+
+These hosts must be reachable while you set up (allow them in a firewall, proxy or sandbox):
+
+| Needed for | Hosts | Step |
+| --- | --- | --- |
+| Python packages | `pypi.org`, `files.pythonhosted.org` | `uv sync` |
+| PyTorch wheels | `download.pytorch.org` (index), `download-r2.pytorch.org` (the wheel files) | `uv sync` |
+| Hugging Face weights | `huggingface.co`, `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co` (the weights are redirected to the last two) | `pewpew-syncro-fetch-models` |
+| Ollama models | `ollama.com`, `registry.ollama.ai`, `*.r2.cloudflarestorage.com` (the model blobs) | Ollama install, `ollama pull`, `pewpew-syncro-fetch-models` |
+
+After step 6 runs need no Hugging Face access: Whisper loads from the local cache. Ollama runs locally and needs no internet. If a firewall or sandbox blocks a host, the matching step fails, and `pewpew-syncro-fetch-models` names the model that failed.
+
 ## 1. Driver
 
 Install the NVIDIA driver from your distribution or from nvidia.com. The CUDA toolkit is not needed, because the wheels bring their CUDA libraries. `nvidia-smi` should report `CUDA Version: 13.2` or newer. The exact minimum driver for the CUDA 13.2 wheels was not verified.
@@ -64,7 +77,13 @@ uv run --extra cuda pewpew-syncro --help
 
 The first command must print a CUDA version, `True` and your GPU name. `ollama list` must show `qwen3.5:9b` and `translategemma:4b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
 
-The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.
+## 6. Download the models
+
+```bash
+uv run --extra cuda pewpew-syncro-fetch-models
+```
+
+This downloads the Whisper models of both presets for both ASR backends (transformers and ctranslate2) from Hugging Face (about 3 GB each) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
 
 ## ASR backend (ctranslate2)
 
