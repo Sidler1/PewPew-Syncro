@@ -77,7 +77,7 @@ def test_transcribe_passes_batch_size_and_generate_kwargs(monkeypatch):
 
 def run_transcribe(monkeypatch, transcribe):
     monkeypatch.setattr(asr, "_read_audio", lambda path: "audio")
-    monkeypatch.setattr(asr, "_speech_spans", lambda audio: [(1.0, 4.0)])
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0)])
     monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
     monkeypatch.setattr(asr, "_load_asr", lambda config, device: object())
     monkeypatch.setattr(asr, "_transcribe", transcribe)
@@ -172,7 +172,7 @@ def test_speech_spans_keep_the_torch_thread_count(monkeypatch):
     threads = torch.get_num_threads()
     try:
         torch.set_num_threads(2)
-        assert asr._speech_spans(np.zeros(16_000, dtype="float32")) == [(0.5, 1.5)]
+        assert asr._speech_spans(np.zeros(16_000, dtype="float32"), Config(input_video=Path("a.mp4"))) == [(0.5, 1.5)]
         assert torch.get_num_threads() == 2
     finally:
         torch.set_num_threads(threads)
@@ -267,7 +267,7 @@ def test_transcribe_runs_the_ctranslate2_path_and_releases_the_model(monkeypatch
     seen = fake_faster_whisper(monkeypatch, [(0.0, 1.0, "x")])
     fake_torch_version(monkeypatch, hip=None)
     monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * asr.SAMPLE_RATE * 5)
-    monkeypatch.setattr(asr, "_speech_spans", lambda audio: [(1.0, 4.0)])
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0)])
     monkeypatch.setattr(asr, "select_device", lambda requested: "cuda")
     released = []
     monkeypatch.setattr(asr, "release_gpu_memory", lambda: released.append(True))
@@ -276,3 +276,31 @@ def test_transcribe_runs_the_ctranslate2_path_and_releases_the_model(monkeypatch
     assert result.segments == [Segment(1.0, 2.0, "x")]
     assert seen["compute_type"] == "float16"
     assert released == [True]
+
+
+def test_speech_spans_pass_the_vad_settings_of_the_config(monkeypatch):
+    seen = {}
+
+    def get_speech_timestamps(audio, model, **kwargs):
+        seen.update(kwargs)
+        return [{"start": 0.5, "end": 1.5}]
+
+    torch = types.SimpleNamespace(from_numpy=lambda a: a, get_num_threads=lambda: 1, set_num_threads=lambda n: None)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    fake_vad = types.SimpleNamespace(load_silero_vad=lambda: "vad", get_speech_timestamps=get_speech_timestamps)
+    monkeypatch.setitem(sys.modules, "silero_vad", fake_vad)
+    default = Config(input_video=Path("a.mp4"))
+    assert asr._speech_spans("audio", default) == [(0.5, 1.5)]
+    assert (seen["threshold"], seen["speech_pad_ms"]) == (0.5, 30)
+    asr._speech_spans("audio", Config(input_video=Path("a.mp4"), vad_threshold=0.3, vad_pad_ms=100))
+    assert (seen["threshold"], seen["speech_pad_ms"]) == (0.3, 100)
+
+
+def test_transcribe_records_vad_spans_and_marks_spans_without_text(monkeypatch):
+    spans = [(1.0, 4.0), (6.0, 9.0)]
+    step, context, _ = run_transcribe(monkeypatch, lambda *a: [Segment(1.5, 2.0, "x")])
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: spans)
+    result = step().run(context)
+    assert result.asr_stats.vad_spans == spans
+    assert result.asr_stats.empty_spans == [(6.0, 9.0)]
+    assert result.segments == [Segment(1.5, 2.0, "x")]

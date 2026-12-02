@@ -11,6 +11,7 @@ from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import ClipInput
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
+from pewpew_syncro.steps.base import AsrStats, Segment
 
 PRESETS_DOC = Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "presets.md"
 SYSTEM = {
@@ -194,3 +195,52 @@ def test_missing_audio_gives_unknown_factors_and_does_not_crash(tmp_path):
     assert report["total"]["realtime"] == {"transcribe": None, "translate": None, "total": None}
     assert "minutes per 24-min episode unknown" in block
     assert json.loads(json.dumps(report))["clips"]["none"]["realtime"]["total"] is None
+
+
+CUES = [Segment(0.0, 2.0, "a"), Segment(3.0, 5.0, "b"), Segment(6.0, 8.0, "c"), Segment(9.0, 11.0, "d")]
+
+
+def test_unmatched_cues_are_classified_by_where_the_text_got_lost():
+    # a: no span; b: only an empty span; c: a span with text, but no segment overlaps; d: matched
+    stats = AsrStats(vad_spans=[(2.9, 5.1), (5.9, 8.1), (9.0, 11.0)], empty_spans=[(2.9, 5.1)])
+    hyp = [Segment(8.5, 8.9, "x"), Segment(9.5, 10.5, "y")]
+    assert bench.classify_unmatched(CUES, hyp, stats) == {"no_vad_span": 1, "empty_span": 1, "text_unmatched": 1}
+
+
+def test_a_cue_with_an_empty_and_a_text_span_counts_as_text_unmatched():
+    stats = AsrStats(vad_spans=[(0.0, 1.0), (1.0, 2.0)], empty_spans=[(0.0, 1.0)])
+    assert bench.classify_unmatched(CUES[:1], [], stats) == {"no_vad_span": 0, "empty_span": 0, "text_unmatched": 1}
+
+
+def test_unmatched_cue_counts_are_in_the_block_and_the_json_per_clip_and_total():
+    def build(config):
+        pipeline = fake_pipeline(config)
+        stats = AsrStats(vad_spans=[(2.9, 5.1), (5.9, 8.1), (9.0, 11.0)], empty_spans=[(2.9, 5.1)])
+        pipeline.steps[1] = FakeStep("transcribe", segments=[Segment(9.5, 10.5, "y")], asr_stats=stats)
+        return pipeline
+
+    clip = ClipInput("a", Path("clip.mkv"), CUES, DE)
+    results = [
+        bench.benchmark_clip(clip, Config(input_video=clip.video), LIMIT, build_pipeline=build, meter=fake_meter({}))
+        for _ in range(2)
+    ]
+    report, block = render(results)
+    expected = {"no_vad_span": 1, "empty_span": 1, "text_unmatched": 1}
+    assert report["clips"]["a"]["unmatched_cues"] == expected
+    assert report["total"]["unmatched_cues"] == {key: 2 for key in expected}
+    assert "unmatched cues by cause" in block and "text, unmatched" in block
+    assert json.loads(json.dumps(report))["total"]["unmatched_cues"]["empty_span"] == 2
+
+
+def test_vad_options_reach_the_config_and_the_block(tmp_path, monkeypatch, capsys):
+    code, out = run_bench(tmp_path, monkeypatch, capsys, ["--vad-threshold", "0.3", "--vad-pad-ms", "100"])
+    block = the_block(out)
+    assert code == 0
+    assert "VAD: threshold 0.3, pad 100 ms" in block
+    settings = compact_json(block)["settings"]
+    assert (settings["vad_threshold"], settings["vad_pad_ms"]) == (0.3, 100)
+
+
+def test_vad_defaults_are_unchanged_and_shown_in_the_block(tmp_path, monkeypatch, capsys):
+    _, out = run_bench(tmp_path, monkeypatch, capsys, [])
+    assert "VAD: threshold 0.5, pad 30 ms" in the_block(out)

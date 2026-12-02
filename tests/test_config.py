@@ -117,3 +117,14 @@ def test_asr_backend_defaults_to_transformers_and_is_set_by_cli():
 def test_unknown_asr_backend_is_rejected():
     with pytest.raises(ValueError, match="Unknown ASR backend 'onnx'.*transformers"):
         Config(input_video=Path("clip.mp4"), asr_backend="onnx")
+
+
+def test_vad_settings_default_to_the_silero_defaults():
+    config = Config(input_video=Path("clip.mp4"))
+    assert (config.vad_threshold, config.vad_pad_ms) == (0.5, 30)
+
+
+@pytest.mark.parametrize("field, value", [("vad_threshold", 0), ("vad_threshold", 1), ("vad_pad_ms", -1)])
+def test_vad_settings_must_be_in_range(field, value):
+    with pytest.raises(ValueError, match=field):
+        Config(input_video=Path("clip.mp4"), **{field: value})
