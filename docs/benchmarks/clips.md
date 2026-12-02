@@ -1,6 +1,6 @@
 # Benchmark clips
 
-Five short, freely usable Japanese clips for benchmarking the pipeline (ASR, translation, subtitles). No media is stored in the repository: each clip is described in `benchmarks/clips/<name>/metadata.json` and fetched by a script.
+Five short, freely usable Japanese clips for benchmarking the pipeline (ASR, translation, subtitles), and one local clip. No media of the five is stored in the repository: each is described in `benchmarks/clips/<name>/metadata.json` and fetched by a script. The local clip, `dbz-goku-vs-vegeta`, is a copyrighted file kept in its folder for local testing only (`"local_only": true` in its metadata, so the fetch command skips it).
 
 ## Fetch
 
@@ -41,8 +41,9 @@ To run the pipeline on the fetched clips and score it against these references, 
 | `sisters-gion-1936` | Sisters of the Gion (1936) | 2:30 | Dense dialogue, restored sound |
 | `sisters-gion-quiet-1936` | Sisters of the Gion (1936), 31:00 to 33:30 | 2:30 | Quiet passage: low level, sparse low-voiced speech, long pauses (18 cues) |
 | `priest-of-darkness-fight-1936` | Priest of Darkness (1936), 1:18:00 to 1:20:30 | 2:30 | Fight scene: brawl in a dark house and alley, impact sounds under speech; vocalizations not yet confirmed (no references yet) |
+| `dbz-goku-vs-vegeta` | Dragon Ball Z fight, provided by the founder (local file, not redistributable) | 3:15 | Anime fight with music and effects, spoken lines, screams, a laugh and grunts; `ja.srt` and `vocalizations.tsv` are unchecked machine drafts ([format](vocalizations.md)) |
 
-All five clips are public domain films hosted on Wikimedia Commons (template PD-Japan-film; the proof quote is in each `metadata.json`). The licence reasoning is the project's reading of the Commons statement, not legal advice.
+The five fetched clips are public domain films hosted on Wikimedia Commons (template PD-Japan-film; the proof quote is in each `metadata.json`). The licence reasoning is the project's reading of the Commons statement, not legal advice.
 
 `sisters-gion-quiet-1936` is cut from the same source file as `sisters-gion-1936` (`source.cache_name` in its `metadata.json` makes both use one download) and does not overlap it. It was chosen by an audio probe of the whole film: 150 s windows with a low level (median -48 dB) and sparse speech.
 
@@ -56,13 +57,13 @@ All five clips are public domain films hosted on Wikimedia Commons (template PD-
 | Dense dialogue, restored sound | `sisters-gion-1936` |
 | Quiet passage | `sisters-gion-quiet-1936` |
 | Fight scene (impacts, calls under speech) | `priest-of-darkness-fight-1936` (vocalizations unconfirmed) |
-| Anime-style animation with speech, music and effects | **not covered**, see below |
+| Anime fight with speech, music, effects and vocalizations | `dbz-goku-vs-vegeta` (local, copyrighted; references unchecked) |
 
 ## Open points
 
 - **Fight clip.** `priest-of-darkness-fight-1936` was chosen because its whole range is the final brawl of the film (checked on frames every 5 s of the cut). It is a 1936 live-action film from a 496x360 YouTube-sourced encode, so the picture is dark and soft and the sound is noisy. The shouts, gasps, grunts and laughs of a modern fight scene are **not confirmed**: nobody has listened to it, and an audio tagger and SenseVoice found speech and impact sounds, laughter or a scream only at low confidence. A person must listen before the clip is used as the vocalization benchmark. It has no `ja.srt` or `de.srt` yet, so `pewpew-syncro-bench` skips it with a message until they exist. Rejected for this role: the Commons voice-actor video *Akibatoru* (CC BY 3.0, lots of calls and laughter, but a game contest, not a fight scene).
 - **Time ranges.** The first four clips were checked with `--probe` and three ASR models (they contain Japanese speech); the fight clip with `--probe`, frames, an audio tagger and SenseVoice. Nobody has listened to any of them yet.
-- **No anime clip.** No freely licensed anime with spoken Japanese, music and effects was found. The silent *Corporal Norakuro* (1934) was dropped because its sound track is digital silence. Rejected: *Momotaro: Sacred Sailors* (1945), because the Commons test (director dead more than 38 years) fails for its director (died 2010) and the archive.org public domain mark is the uploader's statement only; the modern CC BY 3.0 anime shorts on Commons (Tanuki Musume Ponko, Mimi-chan, Elegy) had their audio removed. Anime-style speech, stylised voices and loud effects are therefore not benchmarked; add a clip when a licensed one turns up.
+- **No freely licensed anime clip.** The local `dbz-goku-vs-vegeta` covers anime speech and vocalizations for local runs only. No freely licensed anime with spoken Japanese, music and effects was found. The silent *Corporal Norakuro* (1934) was dropped because its sound track is digital silence. Rejected: *Momotaro: Sacred Sailors* (1945), because the Commons test (director dead more than 38 years) fails for its director (died 2010) and the archive.org public domain mark is the uploader's statement only; the modern CC BY 3.0 anime shorts on Commons (Tanuki Musume Ponko, Mimi-chan, Elegy) had their audio removed. A licensed clip is still wanted for anything that is published.
 - **`ja.srt` is machine-reconciled, not human-checked.** No source has Japanese subtitles. Three ASR models (Whisper large-v3, ReazonSpeech zipformer, NeMo Parakeet-ja, run with sherpa-onnx) decoded each speech segment and the text was reconciled by comparing them. `references.ja` in each `metadata.json` records models, method, date, the cues the models disagreed on (`uncertain_cues`) and the passages left out (`not_transcribed`: music, singing, noise). A Japanese speaker should check the uncertain cues. Both files are released under CC0 next to `metadata.json`.
 - **`de.srt` is machine-translated, not human-checked.** An AI model (Claude Sonnet 5.5) translated `ja.srt` cue by cue: same index and timestamps, at most 2 lines of 42 characters. It follows `ja.srt` as written, so a corrected Japanese cue needs a new German cue. `references.de` in each `metadata.json` records method, checks and notes (for example the probable misrecognition in cue 5 of `sisters-gion-1936`). A German speaker should review it.
 - **Burned-in subtitles.** Some Commons files are modern encodes of restored prints. Check a frame of each cut for hard-coded subtitles before use.

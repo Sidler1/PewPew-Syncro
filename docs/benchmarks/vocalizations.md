@@ -9,7 +9,24 @@ How well the [vocalization rule](../usage.md) keeps shouts, gasps and laughs out
 
 ## Annotation
 
-A clip with a `vocalizations.tsv` next to its `metadata.json` is scored. The file is tab-separated with the header `start_s`, `end_s`, `kind` (`vocalization` or `speech`) and `text` (the spoken text; kana for a shout). The intended clip is `benchmarks/clips/dbz-goku-vs-vegeta` (a local, copyrighted clip for local testing only).
+A clip with a `vocalizations.tsv` next to its `metadata.json` is scored. The file is UTF-8 and tab-separated, one row per cue of the clip's `ja.srt`. The intended clip is `benchmarks/clips/dbz-goku-vs-vegeta` (a local, copyrighted clip for local testing only).
+
+| Column | Meaning |
+| --- | --- |
+| `cue` | Index of the matching cue in `ja.srt`; the row and the cue have the same start, end and text |
+| `start_s`, `end_s` | Clip-relative seconds (the whole file is the clip), the same span as the cue |
+| `kind` | `speech` (words: a sentence, a name, a lexical interjection such as えっ) or `vocalization` (an inarticulate shout, scream, grunt, gasp or laugh) |
+| `text` | The cue text; kana for a vocalization (a long run of あ stands for a sustained scream) |
+| `ambiguous` | `1` when the label is doubtful, else `0` |
+| `note` | Why, for an ambiguous row (empty otherwise); at most one sentence |
+
+The bench reads `start_s`, `end_s`, `kind` and `text`; the other columns are for people. Every cue has a label: an ambiguous row still says `speech` or `vocalization`, the best guess, and the note gives the reason. Ambiguous means one or more of: the ASR models disagree, only one model produced the text, the kind depends on how the sound was spoken (a single mora such as ん or えっ, はぁ as a sigh against "Huh?!"), or loud music or an effect could be the source. A span nobody could read is not given a made-up label; it is left out of the file and listed under `references.ja.not_transcribed` in `metadata.json`, so it is not scored.
+
+`references.annotation` in `metadata.json` records the labelling method, its limits, the date and `annotation_status` (`unchecked` until a person has listened to the clip and confirmed or corrected the labels).
+
+### Sources of the current annotation
+
+`benchmarks/clips/dbz-goku-vs-vegeta` (195 s, 24 cues: 8 vocalizations, 16 speech, 13 ambiguous). It was pre-annotated on 2026-12-02 from Whisper large-v3 and SenseVoice (both sherpa-onnx int8 exports from the k2-fsa/sherpa-onnx `asr-models` release, run on CPU) with Silero VAD for the spans; the exact models and the method are in `references.ja` of its `metadata.json`. Nobody has listened to it, so the labels and the screams in particular are unchecked: Whisper writes runs of あ for screams and also for loud noise, and it omits some shouts, so some are missing. `ja.srt` and the annotation are CC0; the clip itself is not.
 
 ## How it is scored
 
@@ -43,14 +60,14 @@ Environment of the measurements below: 2026-12-02, CPU only (20 cores, no GPU), 
 
 | What | Status |
 | --- | --- |
-| Rule on the annotated text (`reference`) | **pending**: `benchmarks/clips/dbz-goku-vs-vegeta/vocalizations.tsv` is not in the repository yet; run the first command above once it is |
-| Whisper run (`asr`) | **pending**, same reason, plus the model weights: the hosts `huggingface.co`, `us.aws.cdn.hf.co` and `cas-bridge.xethub.hf.co` answered from the sandbox, but no weights were downloaded and no Whisper run was made |
+| Rule on the annotated text (`reference`) | 6 of 8 vocalizations dropped (recall 0.75), 0 of 16 speech lines dropped (false-drop 0.0), measured on the unchecked annotation with the command above (no ASR). The two misses are the single-mora `ん` and `ん？` (the rule keeps a single mora and a question mark as speech), both ambiguous rows |
+| Whisper run (`asr`) | **pending**: the bench's own run needs the pipeline's model weights and a running Ollama, and was not made |
 | Does Whisper transcribe the shouts, or do its guards drop them? | **pending**: after the run, compare `vocalizations_without_text` (no text: Whisper or its guards dropped it) with `vocalizations_dropped` minus that (text that the rule classified) in the `asr` entry of the report |
 
 No number in this page is invented: the tests (`tests/test_bench_vocal.py`) check the scoring on synthetic segments and a synthetic annotation, not on this clip.
 
 ## Caveats
 
-- The annotation of the clip is pre-annotated with Whisper and **not checked** by a person yet. Numbers based on it show agreement with that draft, not the true rate. Say so when quoting them.
+- The annotation of the clip is pre-annotated with Whisper and SenseVoice and **not checked** by a person yet (`annotation_status: unchecked`). Numbers based on it show agreement with that draft, not the true rate. Say so when quoting them.
 - The clip is copyrighted and kept for local testing only; do not publish it or results that quote it at length.
 - The rule is conservative (short, kana-only text; a question mark stays speech), so a low recall on longer shouts or on shouts with kanji is expected. The speech false-drop rate is what must stay near 0.

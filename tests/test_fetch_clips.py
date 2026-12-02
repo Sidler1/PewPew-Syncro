@@ -8,7 +8,7 @@ import pytest
 from pewpew_syncro.benchmarks import fetch
 
 ROOT = Path(__file__).resolve().parent.parent
-METADATA = sorted((ROOT / "benchmarks" / "clips").glob("*/metadata.json"))
+METADATA = [path for path in sorted((ROOT / "benchmarks" / "clips").glob("*/metadata.json")) if not fetch.is_local_only(path)]
 PAYLOAD = b"clip data"
 
 
@@ -191,3 +191,12 @@ def test_main_succeeds_when_all_clips_are_fetched(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch, "CLIPS_DIR", tmp_path / "clips")
     assert fetch.main(["--dest", str(tmp_path / "media")]) == 0
     assert (tmp_path / "media" / "demo" / "clip.mkv").exists()
+
+
+def test_main_skips_a_local_only_clip(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "clips" / "own"
+    folder.mkdir(parents=True)
+    (folder / "metadata.json").write_text('{"name": "own", "local_only": true}', encoding="utf-8")
+    monkeypatch.setattr(fetch, "CLIPS_DIR", tmp_path / "clips")
+    assert fetch.main(["--dest", str(tmp_path / "media")]) == 0
+    assert "own" not in capsys.readouterr().out
