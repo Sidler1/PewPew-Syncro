@@ -37,7 +37,7 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ## Models
 
 - **ASR:** any Hugging Face Whisper checkpoint, for example `openai/whisper-large-v3-turbo` (about 1.6x faster, slightly worse) or `kotoba-tech/kotoba-whisper-v2.2`. It is downloaded on first use.
-- **Translation:** any Ollama tag you pulled, for example `gemma4:12b` or `qwen3:14b`. Run `ollama pull <tag>` first. `translategemma:12b` is the default; other models get a prompt that asks for numbered lines.
+- **Translation:** any Ollama tag you pulled, for example `gemma4:12b` or `qwen3:14b`. Run `ollama pull <tag>` first. `translategemma:12b` is the default; other models get a prompt that asks for numbered lines. When the model does not return the expected numbered lines for a batch, the batch is retried once as two halves, then line by line; each step logs a warning. The counts are in the [benchmark report](benchmarks/bench.md#translation-counts).
 
 ```bash
 ollama pull qwen3:14b
