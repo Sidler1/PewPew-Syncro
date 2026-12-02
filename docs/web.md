@@ -53,7 +53,8 @@ The **Series** section below the job table holds the series library, stored in `
 
 - **Glossary** and **Character register** are tables with one editable row per entry: change the fields and click **Save**, or **Delete**. The last row adds an entry. A glossary entry has the Japanese and German term and a note; a register entry has the Japanese and German name, spelling variants and notes such as du or Sie. The Japanese side must be unique within the series. How the entries reach the prompt: [features/glossary.md](features/glossary.md#series).
 - **Import** adds the entries of a glossary file (the format of [features/glossary.md](features/glossary.md)) to the glossary; entries the series already has are kept unchanged. The page shows how many were added. A malformed file is rejected with the line in the message.
-- **Suggestions** lists the names and terms found by finished jobs of the series, with the Japanese line they occurred in. Edit the German side if needed and **Confirm** (names go to the register, terms to the glossary) or **Reject** (removed and not suggested again). The list is empty until a job with the series has finished.
+- **Import characters** takes a character list (TSV, CSV or JSON, see [features/glossary.md](features/glossary.md#character-list-import)) and adds each character as a pending suggestion; nothing reaches the register before you confirm it under **Suggestions**. The file is read offline. The page shows how many were added; a bad row is reported with its position and nothing is added. An example file is [characters.example.tsv](features/characters.example.tsv).
+- **Suggestions** lists the names and terms found by finished jobs of the series, with the Japanese line they occurred in, and the names of an imported character list with their spelling variants and notes (the voice actor). Edit the German side if needed and **Confirm** (names go to the register, terms to the glossary) or **Reject** (removed and not suggested again). The list is empty until a job with the series has finished or a character list is imported.
 
 Failures are shown below the table they belong to. Series are never deleted from the page, and renaming is only possible through the API. Speakers and voices are not part of the series library yet.
 
@@ -77,6 +78,7 @@ Failures are shown below the table they belong to. Series are never deleted from
 | `POST /api/series/<id>/glossary`, `POST /api/series/<id>/register` | Add an entry: `{"ja", "de", "note"}` or `{"name_ja", "name_de", "variants", "notes"}` (the first two required); 201 with the entry id, 400 for a duplicate or empty field |
 | `PUT` and `DELETE /api/glossary/<entry>`, `/api/register/<entry>` | Change some fields of an entry; delete it. 404 for an unknown entry |
 | `POST /api/series/<id>/import` | Import a glossary file sent as the raw body (at most 1 MiB); returns `{"added": n}` |
+| `POST /api/series/<id>/characters[?filename=cast.json]` | Import a character list sent as the raw body (at most 1 MiB) as pending name suggestions; a `filename` ending in `.json` selects JSON, anything else is TSV or CSV. Returns `{"added": n}`; 400 names the bad row |
 | `GET /api/series/<id>/suggestions` | The pending suggestions |
 | `POST /api/suggestions/<id>/confirm`, `POST /api/suggestions/<id>/reject` | Confirm, with an optional edited `{"de": ...}`, or reject a suggestion |
 | `GET /api/config` | Supported languages and presets, and the default source, target and preset |

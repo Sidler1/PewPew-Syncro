@@ -73,13 +73,18 @@
       <button type="submit">Import</button>
     </form>
     <div id="import-msg" class="msg"></div>
+    <form id="characters-form">
+      <label>Import a character list (.tsv, .csv or .json with name_ja, name_de, variants, voice_actor) <input type="file" id="characters-file" accept=".tsv,.csv,.json,text/plain,text/csv,application/json"></label>
+      <button type="submit">Import characters</button>
+    </form>
+    <div id="characters-msg" class="msg"></div>
     <h3>Character register</h3>
     <table id="register"><thead></thead><tbody></tbody></table>
     <div id="register-msg" class="msg"></div>
     <h3>Suggestions</h3>
-    <p id="suggestions-empty" class="empty" hidden>No pending suggestions. They appear after a job with this series finishes.</p>
+    <p id="suggestions-empty" class="empty" hidden>No pending suggestions. They appear after a job with this series finishes or a character list is imported.</p>
     <table id="suggestions-table">
-      <thead><tr><th>Type</th><th>Japanese</th><th>German</th><th>Context</th><th></th></tr></thead>
+      <thead><tr><th>Type</th><th>Japanese</th><th>German</th><th>Spelling variants</th><th>Notes</th><th>Context</th><th></th></tr></thead>
       <tbody id="suggestions"></tbody>
     </table>
     <div id="suggestions-msg" class="msg"></div>
@@ -329,6 +334,8 @@ function renderSuggestions(list) {
     cell(row, item.kind === "name" ? "Name" : "Term");
     cell(row, item.ja);
     const de = field(row, item.de, "German");
+    cell(row, item.variants);
+    cell(row, item.notes);
     cell(row, item.context);
     cell(row, null).append(
       button("Confirm", () => act("suggestions-msg", () => api("POST", `/api/suggestions/${item.id}/confirm`, { de: de.value }))), " ",
@@ -392,6 +399,18 @@ $("import-form").addEventListener("submit", (event) => {
     const result = await api("POST", `/api/series/${$("series").value}/import`, file, true);
     $("import-form").reset();
     say("import-msg", `Imported ${result.added} new ${result.added === 1 ? "entry" : "entries"}.`, true);
+  });
+});
+
+$("characters-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const file = $("characters-file").files[0];
+  if (!file) { say("characters-msg", "Choose a character list first."); return; }
+  act("characters-msg", async () => {
+    const url = `/api/series/${$("series").value}/characters?filename=${encodeURIComponent(file.name)}`;
+    const result = await api("POST", url, file, true);
+    $("characters-form").reset();
+    say("characters-msg", `Added ${result.added} new ${result.added === 1 ? "suggestion" : "suggestions"}. Confirm or reject them below.`, true);
   });
 });
 
