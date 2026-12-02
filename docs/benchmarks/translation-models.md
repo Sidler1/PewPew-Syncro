@@ -70,7 +70,7 @@ Runtime is the sum of the `translate` step over the four clips, on the CPU; it o
 - **`fast`: `translategemma:4b`.** About 3 times faster than the 12b on CPU and 2.7 GiB in memory, at 2.6 chrF points below the 12b and 5.2 below `qwen3.5:9b`. If the quality loss matters more than the time, use `qwen3.5:9b` for both presets.
 - Not recommended: `qwen3:8b` (lowest chrF, only 8% faster than `qwen3.5:9b`) and `translategemma:12b` (does not fit).
 
-Caveats: one run per model on 126 cues; chrF differences of one or two points are within what a changed prompt does by itself (see the [glossary comparison](bench.md#glossary-comparison)); the references come from a machine translation, so a model that translates like the reference model is favoured; the output was scored but not read by a German speaker. The presets in `config.py` are not changed by this page.
+Caveats: one run per model on 126 cues; chrF differences of one or two points are within what a changed prompt does by itself (see the [glossary comparison](bench.md#glossary-comparison)); the references come from a machine translation, so a model that translates like the reference model is favoured; the output was scored but not read by a German speaker. The presets in `config.py` use the two recommended models above.
 
 ## GPU VRAM (pending)
 
