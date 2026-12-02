@@ -41,6 +41,10 @@ A job can carry a series of the series library. `pewpew-syncro video.mkv --serie
 - Register entries whose Japanese name occurs in the batch (or its context lines) are added in front of the glossary as `Character names, spelling and form of address:` with one `ja = de (spelling: ...; notes)` line each, so notes such as du or Sie reach the model. They count against the same 2048 character budget, before the glossary entries.
 - Without a series the prompt is unchanged.
 
+### Suggestions
+
+A job with a series ends with a `suggest` step. One Ollama call with the configured translation model gets the source and translated lines (`ja | de`, cut at 2500 characters) and answers a JSON list of `{kind: name|term, ja, de, context}`. New entries are stored as pending suggestions of the series; entries already in the glossary or register, already pending or rejected before are skipped. A reply that is not valid JSON, or any other failure, is logged as a warning and stores nothing; the job still succeeds.
+
 ## Benchmark
 
 Each [benchmark clip](../benchmarks/clips.md) has a `glossary.txt` with its names and recurring terms. `pewpew-syncro-bench` ignores them by default so runs stay comparable; `--glossary` turns them on for the whole run and stores `"glossary": true` in the JSON. See [bench.md](../benchmarks/bench.md#glossary-comparison).
