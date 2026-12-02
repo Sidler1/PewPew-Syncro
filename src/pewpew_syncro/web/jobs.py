@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO
@@ -56,6 +56,8 @@ class Job:
     srt_path: Path | None = None
     mkv_path: Path | None = None
     series_id: int | None = None
+    # Skipped opening and ending ranges with their source, filled when the job is done.
+    skip_ranges: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         """JSON-safe copy: the status is a plain string, paths are strings."""
@@ -260,5 +262,6 @@ class JobQueue:
                 step=None,
                 srt_path=context.srt_path,
                 mkv_path=context.output_video,
+                skip_ranges=[found.to_dict() for found in context.skip_ranges],
                 finished_at=time.time(),
             )

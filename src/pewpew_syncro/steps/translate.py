@@ -10,7 +10,7 @@ import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from pewpew_syncro import glossary
+from pewpew_syncro import glossary, skip
 from pewpew_syncro.library import Library
 from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
 from pewpew_syncro.tools import _base_url, check_ollama
@@ -215,7 +215,8 @@ class Translate:
             except KeyError as err:
                 raise TranslationError(err.args[0]) from None
         base = _base_url(config.ollama_host)
-        sources = [segment.text for segment in context.segments]
+        segments = skip.drop_segments(context.segments, context.skip_ranges)
+        sources = [segment.text for segment in segments]
         stats = TranslateStats()
         translator = _Translator(
             base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats, register
@@ -227,8 +228,7 @@ class Translate:
                 translated += translator.batch(start, min(start + BATCH_SIZE, len(sources)))
         finally:
             unload_model(base, config.translation_model)
-        segments = [
-            Segment(segment.start, segment.end, text)
-            for segment, text in zip(context.segments, translated, strict=True)
+        translated_segments = [
+            Segment(segment.start, segment.end, text) for segment, text in zip(segments, translated, strict=True)
         ]
-        return replace(context, translated_segments=segments, translate_stats=stats)
+        return replace(context, segments=segments, translated_segments=translated_segments, translate_stats=stats)
