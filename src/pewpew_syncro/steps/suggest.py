@@ -9,6 +9,7 @@ from pewpew_syncro.library import KINDS, Library
 from pewpew_syncro.steps.base import PipelineContext
 from pewpew_syncro.steps.translate import _chat
 from pewpew_syncro.tools import _base_url
+from pewpew_syncro.vocalization import SPEECH
 
 # Input characters of the call; it shares the context window with the answer.
 INPUT_LIMIT_CHARS = 2500
@@ -64,7 +65,7 @@ class Suggest:
         config = context.config
         try:
             prompt = build_prompt(
-                [segment.text for segment in context.segments],
+                [segment.text for segment in context.segments if segment.kind == SPEECH],
                 [segment.text for segment in context.translated_segments],
             )
             reply = _chat(_base_url(config.ollama_host), config.translation_model, prompt)
