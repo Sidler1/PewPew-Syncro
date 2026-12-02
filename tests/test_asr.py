@@ -137,7 +137,11 @@ def test_fp16_generate_returns_integer_ids_even_when_spans_are_skipped(monkeypat
     """Whisper pads skipped (no-speech) spans with a float tensor; the ids must stay integers."""
     torch = pytest.importorskip("torch")
     model, features = tiny_whisper()
-    fake_transformers = types.SimpleNamespace(pipeline=lambda *a, **k: types.SimpleNamespace(model=model))
+    fake_transformers = types.SimpleNamespace(
+        pipeline=lambda *a, **k: types.SimpleNamespace(model=model),
+        AutoModelForSpeechSeq2Seq=types.SimpleNamespace(from_pretrained=lambda *a, **k: model),
+        AutoProcessor=types.SimpleNamespace(from_pretrained=lambda *a, **k: types.SimpleNamespace(tokenizer=None, feature_extractor=None)),
+    )
     monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
     config = Config(input_video=Path("a.mp4"), source_lang="ja")
     asr._load_asr(config, "cuda")  # patched pipeline: no weights are loaded
