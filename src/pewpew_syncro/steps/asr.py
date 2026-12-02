@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import gc
 import logging
+from collections.abc import Iterable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
-from pewpew_syncro.config import Config
+from pewpew_syncro.config import ASR_BACKENDS, PRESETS, Config
 from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.tools import _fail
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +32,8 @@ HALLUCINATION_GUARDS = {
 _CT2_GUARD_NAMES = {"condition_on_prev_tokens": "condition_on_previous_text", "logprob_threshold": "log_prob_threshold"}
 # Other model ids are passed on unchanged (a faster-whisper size name or a CTranslate2 repository).
 _CT2_MODELS = {"openai/whisper-large-v3": "large-v3", "openai/whisper-large-v3-turbo": "large-v3-turbo"}
+# The Hugging Face repositories behind those faster-whisper names.
+_CT2_REPOS = {"large-v3": "Systran/faster-whisper-large-v3", "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo"}
 
 
 def to_segments(chunks: list[dict], offset: float, span_end: float) -> list[Segment]:
@@ -94,6 +99,38 @@ def resolve_backend(config: Config) -> str:
     return config.asr_backend
 
 
+def model_repo(backend: str, model: str) -> str:
+    """The Hugging Face repository that holds `model` for the backend."""
+    if backend != "ctranslate2":
+        return model
+    name = _CT2_MODELS.get(model, model)
+    return _CT2_REPOS.get(name, name)
+
+
+def asr_models(backends: Iterable[str] = ASR_BACKENDS) -> list[tuple[str, str]]:
+    """(backend, repository) of the ASR model of every preset; used to fetch and to check the models."""
+    found: list[tuple[str, str]] = []
+    for backend in backends:
+        for preset in PRESETS.values():
+            entry = (backend, model_repo(backend, str(preset["asr_model"])))
+            if entry not in found:
+                found.append(entry)
+    return found
+
+
+def check_asr_model(config: Config) -> None:
+    """Fail early when the Whisper model is not downloaded; runs load it offline."""
+    repo = model_repo(resolve_backend(config), config.asr_model)
+    if Path(repo).is_dir():
+        return
+    from huggingface_hub import snapshot_download
+
+    try:
+        snapshot_download(repo, local_files_only=True)
+    except FileNotFoundError as err:  # LocalEntryNotFoundError: not in the local cache
+        raise _fail(f"Whisper model '{repo}' is not downloaded.", "run `pewpew-syncro-fetch-models`.") from err
+
+
 def release_gpu_memory() -> None:
     """Free cached GPU memory (CUDA and ROCm builds); a no-op without torch."""
     gc.collect()
@@ -142,6 +179,7 @@ def _load_asr(config: Config, device: str) -> Any:
         model=config.asr_model,
         dtype=torch.float16 if device != "cpu" else torch.float32,
         device=device,
+        local_files_only=True,
     )
     asr.model.generate = _integer_ids(asr.model.generate)
     return asr
@@ -198,6 +236,7 @@ def _load_ct2(config: Config, device: str) -> Any:
         _CT2_MODELS.get(config.asr_model, config.asr_model),
         device=device,
         compute_type=ct2_compute_type(config, device),
+        local_files_only=True,
     )
 
 

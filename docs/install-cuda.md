@@ -64,7 +64,13 @@ uv run --extra cuda pewpew-syncro --help
 
 The first command must print a CUDA version, `True` and your GPU name. `ollama list` must show `qwen3.5:9b` and `translategemma:4b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
 
-The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.
+## 6. Download the models
+
+```bash
+uv run --extra cuda pewpew-syncro-fetch-models
+```
+
+This downloads the Whisper models of both presets for both ASR backends (transformers and ctranslate2) from Hugging Face (about 3 GB each) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
 
 ## ASR backend (ctranslate2)
 

@@ -41,6 +41,7 @@ cuda = [
 
 [project.scripts]
 pewpew-syncro = "pewpew_syncro.cli:main"
+pewpew-syncro-fetch-models = "pewpew_syncro.fetch:main"
 pewpew-syncro-web = "pewpew_syncro.web.server:main"
 pewpew-syncro-fetch-clips = "pewpew_syncro.benchmarks.fetch:main"
 pewpew-syncro-bench = "pewpew_syncro.benchmarks.bench:main"

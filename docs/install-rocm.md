@@ -87,4 +87,10 @@ uv run --extra <extra> pewpew-syncro --help
 
 The first command must print a HIP version, `True` and your GPU architecture (for example `gfx1201`). `ollama list` must show `qwen3.5:9b` and `translategemma:4b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
 
-The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.
+## 6. Download the models
+
+```bash
+uv run --extra <extra> pewpew-syncro-fetch-models
+```
+
+This downloads the Whisper models of both presets from Hugging Face (about 3 GB each; the ctranslate2 models are skipped because ROCm uses transformers) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).

@@ -60,7 +60,9 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 
 ## Models
 
-- **ASR:** any Hugging Face Whisper checkpoint, for example `openai/whisper-large-v3-turbo` (about 1.6x faster, slightly worse) or `kotoba-tech/kotoba-whisper-v2.2`. It is downloaded on first use.
+`pewpew-syncro-fetch-models` downloads the Whisper models of both presets for every installed ASR backend (the ctranslate2 ones only with the `cuda` extra) and runs `ollama pull` for both translation models. It prints one line per model, keeps going when one fails and exits with 1 then. Silero VAD ships inside the `silero-vad` package. Pipeline runs and the benchmark never download: they load Whisper from the local Hugging Face cache and fail before any work with the model name when it is missing.
+
+- **ASR:** any Hugging Face Whisper checkpoint, for example `openai/whisper-large-v3-turbo` (about 1.6x faster, slightly worse) or `kotoba-tech/kotoba-whisper-v2.2`. The presets' models come from `pewpew-syncro-fetch-models`; any other checkpoint must be downloaded once with `uv run --extra <extra> python -c "from huggingface_hub import snapshot_download; snapshot_download('<id>')"`, because runs do not download.
 - **Translation:** any Ollama tag you pulled, for example `gemma4:12b` or `qwen3:14b`. Run `ollama pull <tag>` first. `qwen3.5:9b` (`best`) and `translategemma:4b` (`fast`) are the defaults; models other than `translategemma` get a prompt that asks for numbered lines. When the model does not return the expected numbered lines for a batch, the batch is retried once as two halves, then line by line; each step logs a warning. The counts are in the [benchmark report](benchmarks/bench.md#translation-counts).
 
 ```bash
@@ -120,6 +122,7 @@ Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the
 | `Ollama is not installed` | Install Ollama (step 3 of the install guide), then run `ollama serve`. |
 | `Ollama is installed but not reachable at ...` | Start it with `ollama serve` or `systemctl start ollama`. If it listens elsewhere, set `OLLAMA_HOST`. |
 | `Could not list Ollama models` | Restart Ollama. |
+| `Whisper model '...' is not downloaded` | Run `pewpew-syncro-fetch-models`; it downloads the models of both presets. |
 | `Ollama model '...' is not available` | Run `ollama pull <model>` with the tag from the message. |
 | `Input video not found` | The path is wrong. |
 | `No GPU available, running speech recognition on the CPU` | torch has no GPU build or no GPU is visible. Run `uv sync --extra <extra>` and repeat the verification in the install guide. |

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from functools import partial
 
 from pewpew_syncro.config import Config
-from pewpew_syncro.steps.asr import Transcribe
+from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import PipelineContext, Step
 from pewpew_syncro.steps.ffmpeg import ExtractAudio, MuxSubtitles
 from pewpew_syncro.steps.subtitles import WriteSrt
@@ -53,5 +53,9 @@ def default_pipeline(config: Config) -> Pipeline:
     """Extract audio, transcribe, translate, write the .srt and mux it into an .mkv."""
     return Pipeline(
         [ExtractAudio(), Transcribe(), Translate(), WriteSrt(), MuxSubtitles()],
-        checks=[check_ffmpeg, partial(check_ollama, config.ollama_host, config.translation_model)],
+        checks=[
+            check_ffmpeg,
+            partial(check_asr_model, config),
+            partial(check_ollama, config.ollama_host, config.translation_model),
+        ],
     )
