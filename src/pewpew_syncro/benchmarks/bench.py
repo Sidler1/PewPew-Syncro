@@ -32,7 +32,8 @@ TRANSLATE_COLUMNS = {"batch": "batches", "half": "half_retries", "fb": "line_fal
 STAGE_ONE = ("extract_audio", "transcribe", "translate")
 TORCH_STEPS = frozenset({"transcribe"})
 OLLAMA_STEPS = frozenset({"translate"})
-TORCH_SOURCE = "torch.cuda.max_memory_allocated"
+TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)"
+VRAM_PARTS = ("allocated", "reserved", "device_used")
 OLLAMA_SOURCE = "ollama /api/ps size_vram (maximum seen while polling during the step)"
 POLL_INTERVAL_S = 0.5
 
@@ -42,10 +43,14 @@ MeterFactory = Callable[[str, Config], AbstractContextManager["Reading"]]
 
 @dataclass
 class Reading:
-    """Peak VRAM of one step in bytes; None when it could not be measured."""
+    """Peak VRAM of one step in bytes; None when it could not be measured.
+
+    `parts` holds the readings behind a torch peak (see VRAM_PARTS).
+    """
 
     source: str | None = None
     bytes: int | None = None
+    parts: dict[str, int | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -55,6 +60,7 @@ class StepResult:
     vram_bytes: int | None
     vram_source: str | None
     over_limit: bool
+    vram_parts: dict[str, int | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -92,18 +98,44 @@ def _cuda_torch() -> Any | None:
 
 
 @contextmanager
-def torch_peak() -> Iterator[Reading]:
-    """Peak allocated GPU memory of torch inside the block; None without a GPU."""
-    reading = Reading(TORCH_SOURCE)
+def torch_peak(interval: float = POLL_INTERVAL_S) -> Iterator[Reading]:
+    """Peak GPU memory of the block: the larger of torch's reserved peak and the device's used memory.
+
+    The device value (total minus free) also counts the allocator's cache and other processes, so it
+    is sampled while the block runs, like ollama_peak. Without a GPU every value stays None.
+    """
+    reading = Reading(TORCH_SOURCE, parts=dict.fromkeys(VRAM_PARTS))
     torch = _cuda_torch()
     if torch is None:
         yield reading
         return
     torch.cuda.reset_peak_memory_stats()
+    stop = threading.Event()
+
+    def sample() -> None:
+        try:
+            free, total = torch.cuda.mem_get_info()
+        except RuntimeError:
+            return
+        reading.parts["device_used"] = max(reading.parts["device_used"] or 0, total - free)
+
+    def poll() -> None:
+        while True:
+            sample()
+            if stop.wait(interval):
+                return
+
+    thread = threading.Thread(target=poll, daemon=True)
+    thread.start()
     try:
         yield reading
     finally:
-        reading.bytes = torch.cuda.max_memory_allocated()
+        stop.set()
+        thread.join()
+        sample()
+        reading.parts["allocated"] = torch.cuda.max_memory_allocated()
+        reading.parts["reserved"] = torch.cuda.max_memory_reserved()
+        reading.bytes = max(v for v in (reading.parts["reserved"], reading.parts["device_used"]) if v is not None)
 
 
 def ollama_vram(ps: dict, model: str) -> int | None:
@@ -174,7 +206,8 @@ class MeasuredStep:
             seconds = self.clock() - start
         self.results.append(
             StepResult(
-                self.name, seconds, reading.bytes, reading.source, exceeds(reading.bytes, self.limit_bytes)
+                self.name, seconds, reading.bytes, reading.source,
+                exceeds(reading.bytes, self.limit_bytes), reading.parts,
             )
         )
         return context
@@ -244,6 +277,7 @@ def _step_dict(result: StepResult) -> dict[str, Any]:
         "vram_bytes": result.vram_bytes,
         "vram_gib": None if result.vram_bytes is None else round(result.vram_bytes / GIB, 3),
         "vram_source": result.vram_source,
+        **{f"vram_{part}_bytes": result.vram_parts.get(part) for part in VRAM_PARTS},
         "over_limit": result.over_limit,
     }
 
@@ -258,12 +292,17 @@ def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
                 merged[step.name] = step
                 continue
             vram = [v for v in (old.vram_bytes, step.vram_bytes) if v is not None]
+            parts = {
+                part: max((v for v in (old.vram_parts.get(part), step.vram_parts.get(part)) if v is not None), default=None)
+                for part in VRAM_PARTS
+            }
             merged[step.name] = StepResult(
                 step.name,
                 old.seconds + step.seconds,
                 max(vram, default=None),
                 old.vram_source or step.vram_source,
                 old.over_limit or step.over_limit,
+                parts,
             )
     return list(merged.values())
 
