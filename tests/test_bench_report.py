@@ -11,6 +11,7 @@ from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import ClipInput
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
+from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.base import AsrStats, Segment
 
 PRESETS_DOC = Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "presets.md"
@@ -119,6 +120,40 @@ def test_expected_error_fails_the_clip_and_the_run_goes_on(tmp_path, monkeypatch
     assert code == 1
     assert "failed best/a: no model" in block
     assert set(compact_json(block)["clips"]) == {"b"}
+
+
+class OutOfMemoryError(RuntimeError):
+    """Stands in for torch.OutOfMemoryError, which the code recognises by name."""
+
+
+def test_gpu_out_of_memory_fails_the_clip_and_the_run_goes_on(tmp_path, monkeypatch, capsys):
+    def oom(*args):
+        raise OutOfMemoryError("HIP out of memory")
+
+    monkeypatch.setattr(asr, "_read_audio", lambda path: "audio")
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0)])
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: object())
+    monkeypatch.setattr(asr, "_transcribe", oom)
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+
+    def build(config):
+        pipeline = fake_pipeline(config)
+        if config.input_video.parent.name == "a":
+            pipeline.steps[0] = FakeStep("extract_audio", audio_path=Path("a.wav"))
+            pipeline.steps[1] = asr.Transcribe()
+        return pipeline
+
+    code, out = run_bench(tmp_path, monkeypatch, capsys, ["--preset", "fast", "best"], build=build)
+    block = the_block(out)
+    assert code == 1
+    assert "status: completed with failed clips" in block
+    for preset in ("fast", "best"):
+        assert f"failed {preset}/a: The GPU ran out of memory in the transcribe step" in block
+    assert "--asr-batch-size 1" in block
+    reports = [json.loads(line) for line in block.splitlines() if line.startswith('{"timestamp"')]
+    assert [set(r["clips"]) for r in reports] == [{"b"}, {"b"}]
+    assert all("transcribe step" in r["failed"]["a"] for r in reports)
 
 
 def test_block_is_printed_once_without_clips(tmp_path, monkeypatch, capsys):

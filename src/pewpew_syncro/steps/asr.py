@@ -12,7 +12,7 @@ from typing import Any
 from pewpew_syncro import skip, vocalization
 from pewpew_syncro.config import ASR_BACKENDS, PRESETS, Config
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment
-from pewpew_syncro.tools import _fail
+from pewpew_syncro.tools import GpuMemoryError, _fail
 
 log = logging.getLogger(__name__)
 
@@ -286,6 +286,23 @@ def _transcribe_ct2_batched(
     return to_segments(chunks, 0.0, 0.0)
 
 
+def _is_out_of_memory(err: Exception) -> bool:
+    """torch's OutOfMemoryError (CUDA and HIP; matched by name so torch need not be imported) or ctranslate2's."""
+    if any(cls.__name__ == "OutOfMemoryError" for cls in type(err).__mro__):
+        return True
+    return isinstance(err, RuntimeError) and "out of memory" in str(err).lower()
+
+
+def _memory_error(config: Config) -> GpuMemoryError:
+    hint = "run with --preset fast or --asr-batch-size 1" if config.preset != "fast" else "run with --asr-batch-size 1"
+    return _fail(
+        f"The GPU ran out of memory in the transcribe step (model {config.asr_model}, preset {config.preset}, "
+        f"batch size {config.asr_batch_size}).",
+        f"{hint}, or free GPU memory used by other programs.",
+        GpuMemoryError,
+    )
+
+
 class Transcribe:
     """Transcribe the extracted audio into timed segments."""
 
@@ -308,6 +325,10 @@ class Transcribe:
             else:
                 asr = _load_asr(config, device)
                 segments = _transcribe(asr, audio, spans, config)
+        except Exception as err:
+            if _is_out_of_memory(err):
+                raise _memory_error(config) from err
+            raise
         finally:
             del asr
             release_gpu_memory()

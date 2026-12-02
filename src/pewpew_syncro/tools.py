@@ -15,8 +15,12 @@ class ToolError(RuntimeError):
     """A required external tool is missing or unusable."""
 
 
-def _fail(problem: str, fix: str) -> ToolError:
-    return ToolError(f"{problem}\nFix: {fix}\nSee {DOCS_PAGE}.")
+class GpuMemoryError(ToolError):
+    """The GPU ran out of memory during a step."""
+
+
+def _fail(problem: str, fix: str, error: type[ToolError] = ToolError) -> ToolError:
+    return error(f"{problem}\nFix: {fix}\nSee {DOCS_PAGE}.")
 
 
 def check_ffmpeg() -> str:

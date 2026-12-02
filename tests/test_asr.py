@@ -1,6 +1,7 @@
 import contextlib
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from pewpew_syncro.config import Config
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.tools import GpuMemoryError
 
 
 def fake_torch(monkeypatch, available):
@@ -102,6 +104,44 @@ def test_transcribe_releases_model_on_failure(monkeypatch):
     with pytest.raises(RuntimeError):
         step().run(context)
     assert released == [True]
+
+
+class OutOfMemoryError(RuntimeError):
+    """Stands in for torch.OutOfMemoryError, which the code recognises by name."""
+
+
+def test_transcribe_turns_a_torch_out_of_memory_into_a_project_error(monkeypatch):
+    def oom(*args):
+        raise OutOfMemoryError("CUDA out of memory. Tried to allocate 2.00 GiB")
+
+    step, context, released = run_transcribe(monkeypatch, oom)
+    with pytest.raises(GpuMemoryError) as caught:
+        step().run(replace(context, config=Config(input_video=Path("a.mp4"), asr_batch_size=3)))
+    message = str(caught.value)
+    assert "transcribe step" in message and "openai/whisper-large-v3" in message
+    assert "preset best" in message and "batch size 3" in message
+    assert "--preset fast" in message and "--asr-batch-size 1" in message
+    assert isinstance(caught.value.__cause__, OutOfMemoryError)
+    assert released == [True]
+
+
+def test_transcribe_turns_a_ctranslate2_out_of_memory_into_a_project_error(monkeypatch):
+    def oom(*args):
+        raise RuntimeError("CUDA failed with error out of memory")
+
+    step, context, _ = run_transcribe(monkeypatch, oom)
+    with pytest.raises(GpuMemoryError):
+        step().run(context)
+
+
+def test_transcribe_keeps_other_errors(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("HIP error: invalid kernel image")
+
+    step, context, _ = run_transcribe(monkeypatch, broken)
+    with pytest.raises(RuntimeError, match="invalid kernel image") as caught:
+        step().run(context)
+    assert not isinstance(caught.value, GpuMemoryError)
 
 
 def test_transcribe_needs_audio():
