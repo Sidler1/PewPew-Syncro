@@ -24,6 +24,11 @@ It prints `Serving on http://127.0.0.1:8000/ (Ctrl+C to stop)`. Open that URL in
 
 There is no login. Use a non-local `--host` (for example `0.0.0.0`) only on a trusted network.
 
+The server refuses requests that could come from another web page with `403`:
+
+- The `Host` header must be `localhost`, `127.0.0.1` or `[::1]` with the server's port, or the `--host` address with its port (compared case-insensitively). A request without `Host` is refused. With `--host 0.0.0.0` or `::`, the machine's host name and any IP address are accepted as well, other names are not.
+- `POST`, `PUT` and `DELETE` with an `Origin` header must come from the same origin (`http`, an accepted host and the server's port). Requests without `Origin`, such as `curl`, pass; the page's own requests use relative URLs and stay same-origin.
+
 ## Use
 
 1. Choose a video file.
