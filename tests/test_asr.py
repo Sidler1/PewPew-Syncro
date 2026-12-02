@@ -246,6 +246,56 @@ def test_ct2_uses_the_guards_and_language_of_the_config(monkeypatch):
     assert kwargs["temperature"] == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 
 
+def fake_batched_pipeline(monkeypatch, found):
+    """faster_whisper with a batched pipeline that returns `found` (start, end, text) in video time."""
+    seen = fake_faster_whisper(monkeypatch, [(0.0, 1.0, "loop")])
+    seen["batched"] = []
+
+    class BatchedInferencePipeline:
+        def __init__(self, model):
+            seen["wrapped"] = model
+
+        def transcribe(self, audio, **kwargs):
+            seen["batched"].append((len(audio), kwargs))
+            return iter([types.SimpleNamespace(start=s, end=e, text=t) for s, e, t in found]), None
+
+    sys.modules["faster_whisper"].BatchedInferencePipeline = BatchedInferencePipeline
+    return seen
+
+
+def test_ct2_batches_the_vad_spans_when_the_batch_size_is_above_one(monkeypatch):
+    config = Config(input_video=Path("a.mp4"), source_lang="en", asr_num_beams=3, asr_batch_size=4)
+    seen = fake_batched_pipeline(monkeypatch, [(10.0, 12.5, " a "), (13.0, 14.0, "b"), (20.0, 22.5, "c")])
+    model = asr._load_ct2(config, "cpu")
+    segments = asr._transcribe_ct2(model, [0.0] * asr.SAMPLE_RATE * 30, [(10.0, 16.0), (20.0, 24.0)], config)
+    assert segments == [Segment(10.0, 12.5, "a"), Segment(13.0, 14.0, "b"), Segment(20.0, 22.5, "c")]
+    assert seen["calls"] == []
+    assert seen["wrapped"] is model
+    (length, kwargs), = seen["batched"]
+    assert length == 30 * asr.SAMPLE_RATE
+    assert kwargs["clip_timestamps"] == [{"start": 10.0, "end": 16.0}, {"start": 20.0, "end": 24.0}]
+    assert (kwargs["vad_filter"], kwargs["batch_size"], kwargs["without_timestamps"]) == (False, 4, False)
+    assert (kwargs["language"], kwargs["task"], kwargs["beam_size"]) == ("en", "transcribe", 3)
+    assert kwargs["compression_ratio_threshold"] == 1.35
+    assert kwargs["log_prob_threshold"] == -1.0
+    assert kwargs["no_speech_threshold"] == 0.6
+
+
+def test_ct2_without_spans_does_not_start_the_batched_pipeline(monkeypatch):
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4)
+    seen = fake_batched_pipeline(monkeypatch, [(0.0, 1.0, "x")])
+    assert asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE, [], config) == []
+    assert seen["batched"] == []
+
+
+def test_ct2_keeps_the_span_loop_for_batch_size_one(monkeypatch):
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=1)
+    seen = fake_batched_pipeline(monkeypatch, [(0.0, 1.0, "batched")])
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 30, [(10.0, 16.0)], config)
+    assert segments == [Segment(10.0, 11.0, "loop")]
+    assert seen["batched"] == []
+
+
 def test_both_backends_give_the_same_offsets(monkeypatch):
     """The same raw timestamps and spans give the same video times through either backend."""
     fake_torch(monkeypatch, available=False)

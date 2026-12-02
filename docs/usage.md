@@ -52,7 +52,24 @@ A setting given on the command line replaces the value of the preset; the others
 
 ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs a warning and falls back. The `ctranslate2` backend uses `float16` for `best`, `int8_float16` for `fast` and `int8` on the CPU. `openai/whisper-large-v3` and `openai/whisper-large-v3-turbo` map to the faster-whisper models `large-v3` and `large-v3-turbo`; any other `--asr-model` is passed on unchanged and must be a faster-whisper name or a CTranslate2 repository. The web interface always uses the default.
 
-**The default stays `transformers`.** The comparison of both backends on an NVIDIA GPU is still to be done. `ctranslate2` may become the CUDA default if its CER stays within 0.5 points of `transformers`; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
+#### Batch size on ctranslate2
+
+`--asr-batch-size` (`Config.asr_batch_size`) picks the decoding path of the `ctranslate2` backend. Silero VAD runs first in both paths, and the same guard values and settings (language, task, beams) are passed to faster-whisper.
+
+| `--asr-batch-size` | Path |
+| --- | --- |
+| 1 | One `transcribe` call per VAD span (the span loop) |
+| 2 or more (the presets use 2) | faster-whisper's `BatchedInferencePipeline` decodes the precomputed VAD spans in batches of that size, with its own `vad_filter` off |
+
+The batched path is faster but is not equivalent to the loop:
+
+- **Kept:** the VAD spans (they are passed as clip timestamps, so segment times stay on the video timeline), beams, language and task, per-segment timestamps and batched decoding.
+- **Dropped:** the hallucination guards (`no_speech_threshold`, `log_prob_threshold`, `compression_ratio_threshold`) are accepted by the pipeline but have no effect, and the temperature fallback is gone (only temperature 0 is used, with no retry). Spans the guards would drop in the loop can therefore produce text, which may change CER. The pipeline also does not use the loop's initial-timestamp limit or hallucination-silence filter, and decodes at most the first 30 s of a span (VAD spans are about that long at most).
+- **Fallback:** if the installed faster-whisper has no `BatchedInferencePipeline`, the loop runs with a warning.
+
+Use `--asr-batch-size 1` when the guards matter more than speed. The `transformers` backend passes the guards and the temperature fallback at every batch size.
+
+**The default stays `transformers`.** The comparison of both backends on an NVIDIA GPU, including the batched path, is still to be done: transcribe time, CER against the loop and peak VRAM are pending. `ctranslate2` may become the CUDA default if its CER stays within 0.5 points of `transformers`; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
 
 ### Voice activity detection
 

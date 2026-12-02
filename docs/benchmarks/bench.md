@@ -46,6 +46,8 @@ uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-
 uv run --extra rocm pewpew-syncro-bench --preset best --vad-threshold 0.35 --vad-pad-ms 200   # VAD sweep, example values
 ```
 
+To compare the ASR backends on an NVIDIA GPU, add `--asr-backend ctranslate2`. With `--asr-batch-size` 2 or more it runs the batched path over the VAD spans, with 1 the span loop; the batched path has no hallucination guards or temperature fallback ([usage.md](../usage.md#batch-size-on-ctranslate2)), so compare `total.cer`, `total.steps.transcribe.seconds`, `total.steps.transcribe.vram_gib` and `total.unmatched_cues` between the two. `settings.asr_backend` and `settings.asr_batch_size` in each file say which path ran. The commands are in [install-cuda.md](../install-cuda.md#asr-backend-ctranslate2); the results are pending.
+
 The measured quality and runtime of both presets are in [presets.md](presets.md).
 
 Every run writes its own file in `benchmarks/results/` (git-ignored; the name is the UTC start time, so files sort by date). Compare the files by the same keys, for example `total.cer`, `total.chrf`, `total.seconds` and `total.steps.<step>.vram_gib`. `settings` and `backend` in each file say what produced the numbers, so two files are only comparable when they ran on the same clips and the same machine.
