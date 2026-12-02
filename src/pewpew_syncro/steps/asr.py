@@ -40,15 +40,16 @@ _CT2_REPOS = {"large-v3": "Systran/faster-whisper-large-v3", "large-v3-turbo": "
 
 
 def to_segments(chunks: list[dict], offset: float, span_end: float) -> list[Segment]:
-    """Convert pipeline chunks of one span to segments in video time."""
+    """Convert pipeline chunks of one span to segments in video time, clamped to the span end."""
     segments = []
     for chunk in chunks:
         text = chunk["text"].strip()
         if not text:
             continue
         start, end = chunk["timestamp"]
-        end = span_end if end is None else offset + end
-        segments.append(Segment(offset + start, end, text, vocalization.classify(text)))
+        start = min(offset + start, span_end)
+        end = span_end if end is None else min(offset + end, span_end)
+        segments.append(Segment(start, max(end, start, offset), text, vocalization.classify(text)))
     return segments
 
 
@@ -286,8 +287,16 @@ def _transcribe_ct2_batched(
         clip_timestamps=[{"start": start, "end": end} for start, end in spans],  # seconds, not samples
         batch_size=config.asr_batch_size,
     )
-    chunks = [{"text": s.text, "timestamp": (s.start, s.end)} for s in found]
-    return to_segments(chunks, 0.0, 0.0)
+    chunks_per_span: list[list[dict]] = [[] for _ in spans]
+    for s in found:
+        # A segment belongs to the last span that starts at or before it.
+        index = max((i for i, (start, _end) in enumerate(spans) if start <= s.start), default=0)
+        chunks_per_span[index].append({"text": s.text, "timestamp": (s.start, s.end)})
+    return [
+        segment
+        for (_start, end), chunks in zip(spans, chunks_per_span)
+        for segment in to_segments(chunks, 0.0, end)
+    ]
 
 
 def _is_out_of_memory(err: Exception) -> bool:
