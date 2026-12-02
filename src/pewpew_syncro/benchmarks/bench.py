@@ -375,7 +375,7 @@ def build_report(
     translate_only: bool = False,
 ) -> dict[str, Any]:
     settings = dataclasses.asdict(config)
-    for per_clip in ("input_video", "output_dir", "glossary_path"):
+    for per_clip in ("input_video", "output_dir", "glossary_path", "series_id", "library_path"):
         del settings[per_clip]
     total = total_section(results) if results else None
     return {

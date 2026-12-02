@@ -18,6 +18,7 @@ from typing import BinaryIO
 from pewpew_syncro import glossary
 from pewpew_syncro.cli import EXPECTED_ERRORS
 from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
+from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
 
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 PipelineFactory = Callable[[Config], Pipeline]
 
 GLOSSARY_NAME = "glossary.txt"
+LIBRARY_NAME = "library.sqlite3"
 _STAGING_DIR = "glossaries"
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 
@@ -53,6 +55,7 @@ class Job:
     finished_at: float | None = None
     srt_path: Path | None = None
     mkv_path: Path | None = None
+    series_id: int | None = None
 
     def to_dict(self) -> dict:
         """JSON-safe copy: the status is a plain string, paths are strings."""
@@ -111,14 +114,20 @@ class JobQueue:
         data: BinaryIO | None = None,
         glossary_token: str | None = None,
         preset: str = DEFAULT_PRESET,
+        series_id: int | None = None,
     ) -> Job:
         """Queue a job. ``data`` is copied to the job's input file before the job is queued.
 
         ``glossary_token`` (from ``stage_glossary``) becomes ``glossary.txt`` in the job directory.
-        ``preset`` selects the model settings of the job.
+        ``preset`` selects the model settings of the job. ``series_id`` is a series of the library
+        (``base_dir/library.sqlite3``) whose glossary and character register the translation uses.
         """
         if preset not in PRESETS:
             raise ValueError(f"Unknown preset '{preset}'; choose one of: {', '.join(PRESETS)}.")
+        if series_id is not None and all(
+            series["id"] != series_id for series in Library(self.base_dir / LIBRARY_NAME).list_series()
+        ):
+            raise ValueError(f"Unknown series {series_id}.")
         name = Path(filename).name
         if not name:
             raise ValueError("The input filename is empty.")
@@ -133,6 +142,7 @@ class JobQueue:
             source_lang=source_lang,
             target_lang=target_lang,
             preset=preset,
+            series_id=series_id,
             created_at=time.time(),
         )
         job_dir = self._job_dir(job.id)
@@ -225,6 +235,8 @@ class JobQueue:
             asr_batch_size=None,
             translation_model=None,
         )
+        if job.series_id is not None:
+            config = replace(config, series_id=job.series_id, library_path=self.base_dir / LIBRARY_NAME)
         if (job_dir / GLOSSARY_NAME).is_file():
             config = replace(config, glossary_path=job_dir / GLOSSARY_NAME)
         self._update(job_id, status=JobStatus.RUNNING)

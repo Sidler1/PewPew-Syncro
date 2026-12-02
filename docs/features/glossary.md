@@ -33,6 +33,24 @@ The translation runs in batches of 15 lines, each with the 3 preceding lines as 
 
 TranslateGemma reads at most 2048 input tokens, so the whole prompt is kept within a budget of 2048 characters (one character counted as one token, which is more than the real rate for Japanese and German). The fixed text and the subtitle lines come first; the entries get what is left. An entry that does not fit is skipped (logged at debug level) and a shorter later entry may still be added. A glossary never pushes the prompt over the limit, and when no entry is selected or fits the prompt is the same as without a glossary.
 
+## Series
+
+A series keeps a glossary, a character register and pending suggestions for the episodes of one show. It lives in one SQLite file, the series library. A series has a glossary entry per Japanese term (`ja`, `de`, optional `note`) and a register entry per character (`name_ja`, `name_de`, optional `variants` and `notes`); each Japanese side is unique within the series. The series are managed in the web interface ([web.md](../web.md#series-library)).
+
+A job can carry a series. `pewpew-syncro video.mkv --series NAME [--library FILE]` looks the series up by name (default library `library.sqlite3` in the current directory); the web server uses `library.sqlite3` in its jobs directory. An unknown series, or a name used by several series, fails the run.
+
+- The series glossary is used like a glossary file, with the same per-batch selection. With both a file and a series the entries are merged, and the series wins on a conflict. The `note` is not sent to the model.
+- Register entries whose Japanese name occurs in the batch (or its context lines) are added in front of the glossary as `Character names, spelling and form of address:` with one `ja = de (spelling: ...; notes)` line each, so notes such as du or Sie reach the model. Only `name_ja` is matched, not the variants. They count against the same 2048 character budget, before the glossary entries.
+- Without a series the prompt is unchanged.
+
+Speakers and voices are not part of the series library yet: it holds no speaker, voice or per-line character assignment.
+
+### Suggestions
+
+A job with a series ends with a `suggest` step. One Ollama call with the configured translation model gets the source and translated lines (`ja | de`, cut at 2500 characters) and answers a JSON list of `{kind: name|term, ja, de, context}`. New entries are stored as pending suggestions of the series; entries already in the glossary or register, already pending or rejected before are skipped. A reply that is not valid JSON, or any other failure, is logged as a warning and stores nothing; the job still succeeds.
+
+Suggestions are only stored. In the web interface you confirm or reject each one: a confirmed `name` goes into the register and a confirmed `term` into the glossary, with the German side as suggested or edited; a rejected one is remembered and not suggested again for the series. Nothing reaches the translation before it is confirmed.
+
 ## Benchmark
 
 Each [benchmark clip](../benchmarks/clips.md) has a `glossary.txt` with its names and recurring terms. `pewpew-syncro-bench` ignores them by default so runs stay comparable; `--glossary` turns them on for the whole run and stores `"glossary": true` in the JSON. See [bench.md](../benchmarks/bench.md#glossary-comparison).

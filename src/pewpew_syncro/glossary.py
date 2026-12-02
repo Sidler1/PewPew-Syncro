@@ -37,3 +37,18 @@ def select(entries: Mapping[str, str], texts: Iterable[str]) -> list[tuple[str, 
     texts = list(texts)
     found = [(term, target) for term, target in entries.items() if any(term in text for text in texts)]
     return sorted(found, key=lambda entry: len(entry[0]), reverse=True)
+
+
+def select_register(entries: Iterable[Mapping[str, str]], texts: Iterable[str]) -> list[Mapping[str, str]]:
+    """Register entries whose `name_ja` occurs in one of `texts`, longer names first."""
+    texts = list(texts)
+    found = [entry for entry in entries if any(entry["name_ja"] in text for text in texts)]
+    return sorted(found, key=lambda entry: len(entry["name_ja"]), reverse=True)
+
+
+def format_register(entry: Mapping[str, str]) -> str:
+    """`ja = de (spelling: ...; notes)`, the parts in brackets only when set."""
+    extra = "; ".join(
+        part for part in (f"spelling: {entry['variants']}" if entry["variants"] else "", entry["notes"]) if part
+    )
+    return f"{entry['name_ja']} = {entry['name_de']}" + (f" ({extra})" if extra else "")

@@ -1,3 +1,4 @@
+import contextlib
 import subprocess
 import sys
 import types
@@ -107,22 +108,57 @@ def test_local_model_directory_needs_no_download(monkeypatch, tmp_path):
     assert hub == []
 
 
-def test_both_backends_load_offline(monkeypatch):
-    seen = {}
+def test_both_backends_load_offline_and_keep_it_out_of_generation(monkeypatch):
+    """local_files_only belongs to the load calls only; in generate or model kwargs Whisper rejects it."""
+    loads, calls = {}, {}
 
     class WhisperModel:
         def __init__(self, model, **kwargs):
-            seen["ctranslate2"] = kwargs
+            loads["ctranslate2"] = kwargs
+
+        def transcribe(self, audio, **kwargs):
+            calls["ctranslate2"] = kwargs
+            return [], None
+
+    def load(name):
+        def from_pretrained(model, **kwargs):
+            loads[name] = kwargs
+            return types.SimpleNamespace(tokenizer=None, feature_extractor=None, generate=None)
+
+        return types.SimpleNamespace(from_pretrained=from_pretrained)
+
+    class Pipeline:
+        model = types.SimpleNamespace(generate=None)
+
+        def __call__(self, inputs, **kwargs):
+            calls["run"] = kwargs
+            return [{"chunks": []}]
 
     def pipeline(*args, **kwargs):
-        seen["transformers"] = kwargs
-        return types.SimpleNamespace(model=types.SimpleNamespace(generate=None))
+        calls["pipeline"] = kwargs
+        return Pipeline()
 
+    transformers = types.SimpleNamespace(
+        pipeline=pipeline, AutoModelForSpeechSeq2Seq=load("model"), AutoProcessor=load("processor")
+    )
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
-    monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(pipeline=pipeline))
-    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(float16=1, float32=2, Tensor=int))
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        types.SimpleNamespace(float16=1, float32=2, Tensor=int, inference_mode=contextlib.nullcontext),
+    )
     config = Config(input_video=Path("a.mp4"))
-    asr._load_ct2(config, "cpu")
-    asr._load_asr(config, "cpu")
-    assert seen["ctranslate2"]["local_files_only"] is True
-    assert seen["transformers"]["local_files_only"] is True
+    spans = [(0.0, 1.0)]
+    audio = [0.0] * asr.SAMPLE_RATE
+
+    ct2 = asr._load_ct2(config, "cpu")
+    asr._transcribe_ct2(ct2, audio, spans, config)
+    asr._transcribe(asr._load_asr(config, "cpu"), audio, spans, config)
+
+    assert loads["ctranslate2"]["local_files_only"] is True
+    assert loads["model"]["local_files_only"] is True
+    assert loads["processor"]["local_files_only"] is True
+    for kwargs in (calls["ctranslate2"], calls["pipeline"], calls["run"], calls["run"]["generate_kwargs"]):
+        assert "local_files_only" not in kwargs
+    assert "model_kwargs" not in calls["pipeline"]
