@@ -14,6 +14,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+from pewpew_syncro import skip
 from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.steps.translate import LANGUAGE_NAMES
@@ -34,6 +35,17 @@ MAX_JSON_BYTES = 64 * 1024
 def sanitize_filename(name: str) -> str:
     """Keep word characters, dots, dashes and spaces; the result has no path parts."""
     return _UNSAFE_NAME.sub("_", Path(name.replace("\\", "/")).name).strip(" .")
+
+
+def _manual_range(query: dict[str, list[str]], name: str) -> tuple[float, float] | None:
+    """The `START-END` of the query parameter `name` in seconds; None when it is not given."""
+    text = query.get(name, [""])[0]
+    if not text:
+        return None
+    try:
+        return skip.parse_range(text)
+    except ValueError as err:
+        raise ValueError(f"Skipped {name}: {err}") from None
 
 
 class _Body:
@@ -267,6 +279,11 @@ class Handler(BaseHTTPRequestHandler):
         preset = query.get("preset", [DEFAULT_PRESET])[0]
         series = query.get("series", [""])[0]
         length = self.headers.get("Content-Length", "")
+        try:
+            ranges = {name: _manual_range(query, name) for name in ("opening", "ending")}
+        except ValueError as err:
+            self._error(HTTPStatus.BAD_REQUEST, str(err))
+            return
         if not filename:
             self._error(HTTPStatus.BAD_REQUEST, "Missing or invalid filename.")
         elif source not in LANGUAGE_NAMES or target not in LANGUAGE_NAMES:
@@ -285,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
                 job = self.server.jobs.submit(
                     filename, source, target, _Body(self.rfile, int(length)), glossary, preset,
                     int(series) if series else None,
+                    ranges["opening"], ranges["ending"],
                 )
             except ValueError as err:
                 self.close_connection = True

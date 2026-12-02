@@ -26,6 +26,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
+| `--opening`, `--ending` | none | Opening or ending to skip as `START-END`, seconds or mm:ss, see [Skipping opening and ending](#skipping-opening-and-ending) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -106,6 +107,37 @@ uv run --extra rocm pewpew-syncro video.mkv --series "My Show" --library web-job
 - **Suggestions:** the `suggest` step stores new names and terms as pending suggestions; confirm or reject them in the web interface. A failure of this step is only logged.
 
 Speakers and voices are not part of the series library yet.
+
+## Skipping opening and ending
+
+Songs would produce wrong subtitles, so the opening and ending are kept out of speech recognition and translation. Speech spans are cut at the ranges before recognition, and a segment whose middle lies inside a range is dropped before translation. Audio and video stay unchanged: the `.wav` and the `.mkv` are the full length and the subtitle times are the times of the episode.
+
+The ranges come from three sources; per kind (opening, ending) only the best source that found something is used, in the order **manual > chapter > auto**:
+
+| Source | Where it comes from |
+| --- | --- |
+| `manual` | `--opening START-END` and `--ending START-END` |
+| `chapter` | Chapter titles of the video |
+| `auto` | Music that recurs in other episodes of the series |
+
+**Manual.** `START-END` is two times in seconds or `mm:ss` (also `h:mm:ss`), the start before the end, for example `--opening 0:05-1:35` or `--ending 1330-1420`. Each option is optional and sets only its own kind.
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --opening 0:05-1:35 --ending 22:10-23:40
+```
+
+**Chapter.** The chapters are read with `ffprobe` (next to the ffmpeg binary or on the PATH). A chapter is an opening or ending when its whole title, case-insensitive and with an optional number (`OP1`, `Ending 2`), is one of:
+
+| Kind | Titles |
+| --- | --- |
+| opening | `OP`, `Opening`, `Intro`, `Introduction`, `Opening Theme`, `Opening Credits`, `オープニング` |
+| ending | `ED`, `Ending`, `Outro`, `Credits`, `End Credits`, `Ending Theme`, `Ending Credits`, `Closing`, `エンディング` |
+
+Other titles such as `Prologue`, `Part A` or `Preview` are ignored. Without `ffprobe` or without chapters nothing is detected and a warning is logged.
+
+**Auto.** It needs `--series` ([Series](#series)) and at least two episodes of the same series, because it looks for music that occurs in more than one of them. The first and last 4 minutes of each episode's audio get a compact fingerprint (numpy only, no extra package) that is stored in the series library. Music of 55 to 120 s that also occurs in the same part of one of the last 4 other episodes becomes the opening (start of the episode) or ending (end). The first episode of a series finds nothing; the fingerprints are stored for every episode, also when a manual or chapter range is used, and episodes shorter than 8 minutes are not analysed.
+
+The ranges used are printed at the end (`Skipped opening: 5-95 s (manual)`) and are in `skip_ranges` of the job in the [web interface](web.md#use). Further detectors can be passed to `Pipeline(detectors=...)`.
 
 ## Outputs
 
