@@ -1,3 +1,4 @@
+import http.client
 import json
 import re
 import threading
@@ -180,3 +181,65 @@ def test_bad_glossary_requests_are_rejected(web, monkeypatch):
     assert status == 400
     assert "glossary" in json.loads(body)["error"]
     assert jobs.list() == []
+
+
+def raw_request(base, method="GET", path="/api/config", send_host=True, **headers):
+    """Send a request with only the given headers; Host is the default one unless given or `send_host` is False."""
+    conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=TIMEOUT)
+    conn.putrequest(method, path, skip_host=not send_host or "Host" in headers)
+    for name, value in headers.items():
+        conn.putheader(name, value)
+    conn.putheader("Content-Length", "0")
+    conn.endheaders()
+    response = conn.getresponse()
+    status, body = response.status, response.read()
+    conn.close()
+    return status, body
+
+
+def test_foreign_host_is_refused_on_every_method(web):
+    base = web[0]
+    for method in ("GET", "POST", "PUT", "DELETE"):
+        assert raw_request(base, method, Host="evil.example:" + base.rsplit(":", 1)[1])[0] == 403
+    assert raw_request(base, "GET", Host="127.0.0.1:1")[0] == 403
+
+
+def test_missing_host_is_refused(web):
+    assert raw_request(web[0], send_host=False)[0] == 403
+
+
+def test_loopback_host_names_are_accepted_case_insensitively(web):
+    port = web[0].rsplit(":", 1)[1]
+    for host in (f"localhost:{port}", f"LOCALHOST:{port}", f"127.0.0.1:{port}"):
+        assert raw_request(web[0], Host=host)[0] == 200
+
+
+def test_cross_site_origin_is_refused_on_writes(web):
+    base = web[0]
+    port = base.rsplit(":", 1)[1]
+    for origin in ("http://evil.example", f"http://evil.example:{port}", "null", f"https://127.0.0.1:{port}"):
+        for method, path in (("POST", "/api/series"), ("PUT", "/api/series/1"), ("DELETE", "/api/glossary/1")):
+            assert raw_request(base, method, path, Origin=origin)[0] == 403
+    assert json.loads(request(base + "/api/series")[2]) == []
+
+
+def test_same_origin_and_origin_less_writes_pass(web):
+    base = web[0]
+    body = json.dumps({"name": "Show"}).encode()
+    status, _, _ = request(base + "/api/series", body)
+    assert status == 201  # no Origin header, like curl
+    req = urllib.request.Request(base + "/api/series", body, headers={"Origin": base}, method="POST")
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
+        assert response.status == 201
+    req = urllib.request.Request(base + "/api/config", headers={"Origin": "http://evil.example"})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
+        assert response.status == 200  # reading is not an Origin matter
+
+
+def test_wildcard_bind_accepts_ip_addresses_but_not_foreign_names(tmp_path):
+    jobs = JobQueue(tmp_path / "jobs", lambda config: Pipeline([FakeWrite()]))
+    with JobServer(("0.0.0.0", 0), jobs) as srv:
+        port = srv.server_address[1]
+        assert srv.accepts(f"192.168.1.20:{port}") and srv.accepts(f"localhost:{port}")
+        assert not srv.accepts(f"evil.example:{port}") and not srv.accepts("192.168.1.20:1")
+    jobs.close()
