@@ -13,16 +13,15 @@ Both presets use greedy decoding (1 beam) and batch size 2; they differ in the s
 
 ## Run on the GPU
 
-Prerequisites and the full option list are in [bench.md](bench.md). Run both presets on the same clips and the same machine, one after the other:
+Prerequisites and the full option list are in [bench.md](bench.md). Run both presets on the same clips and the same machine, one after the other, in one command:
 
 ```bash
 uv run --extra rocm pewpew-syncro-fetch-clips      # once; --extra rocm-gfx110x or --extra cuda on other cards
 ollama pull qwen3.5:9b && ollama pull translategemma:4b   # once
-uv run --extra rocm pewpew-syncro-bench --preset fast
-uv run --extra rocm pewpew-syncro-bench --preset best
+uv run --extra rocm pewpew-syncro-bench --preset fast best
 ```
 
-Each run writes `benchmarks/results/<UTC timestamp>.json`. Copy the values from `total` and from each clip into the tables below, together with the date, the GPU (`backend.gpu`), the CPU and RAM of the machine, and the torch version (`backend.torch`, `backend.torch_hip` or `backend.torch_cuda`).
+The run ends with one [report block](bench.md#report-block) on stdout. The founder copies it 1:1 (everything from `===== PEWPEW BENCH REPORT =====` to `===== END REPORT =====`, also after a crash) and hands it over. An agent checks the numbers against the block and fills the tables below, together with the date, GPU, torch/ROCm version, CPU, RAM and Ollama version, all taken from the block. The bench never writes this page.
 
 ## Results (GPU)
 
