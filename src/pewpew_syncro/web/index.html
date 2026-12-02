@@ -5,15 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PewPew-Syncro</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  :root {
+    color-scheme: dark;
+    --bg: #0b0e12; --text: #e6edf3; --card: #141a21; --line: #232c37;
+    --mute: #93a1b2; --red: #ff7a85; --green: #3fcf8e; --blue: #5aa9ff;
+  }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  a { color: var(--blue); }
+  input, select, button { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: .3rem; font: inherit; }
+  button:disabled { color: var(--mute); }
   form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
   label { display: flex; flex-direction: column; font-size: .9rem; gap: .3rem; }
-  progress { width: 100%; }
+  progress { width: 100%; accent-color: var(--blue); }
   table { border-collapse: collapse; width: 100%; margin-top: 1.5rem; }
-  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #b7c3d1; }
-  .queued { color: #34414f; } .running { color: #27456e; } .done { color: #1d5a40; }
-  .failed { color: #34414f; }
-  #message { color: #34414f; min-height: 1.2rem; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
+  .queued { color: var(--mute); }
+  .running { color: var(--blue); }
+  .done { color: var(--green); }
+  .failed { color: var(--red); }
+  #message { color: var(--red); min-height: 1.2rem; }
 </style>
 </head>
 <body>
