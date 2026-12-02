@@ -22,7 +22,7 @@ from pewpew_syncro.web.jobs import LIBRARY_NAME, JobQueue, JobStatus
 
 _JOB_PATH = re.compile(r"^/api/jobs/([0-9a-f]+)(?:/(srt|mkv))?$")
 _UNSAFE_NAME = re.compile(r"[^\w.\- ]")
-_SERIES_PATH = re.compile(r"^/api/series(?:/(\d+)(?:/(glossary|register|suggestions|import))?)?$")
+_SERIES_PATH = re.compile(r"^/api/series(?:/(\d+)(?:/(glossary|register|suggestions|import|characters))?)?$")
 _ENTRY_PATH = re.compile(r"^/api/(glossary|register)/(\d+)$")
 _SUGGESTION_PATH = re.compile(r"^/api/suggestions/(\d+)/(confirm|reject)$")
 # Fields of a library entry; the first two are required.
@@ -210,7 +210,9 @@ class Handler(BaseHTTPRequestHandler):
             elif part == "suggestions" and method == "GET":
                 return ok, library.get_series(series)["suggestions"]
             elif part == "import" and method == "POST":
-                return ok, {"added": self._import_glossary(series)}
+                return ok, {"added": self._import_file(series, "glossary.txt", library.import_glossary)}
+            elif part == "characters" and method == "POST":
+                return ok, {"added": self._import_file(series, self._characters_filename(), library.import_characters)}
             elif part in ("glossary", "register") and method == "POST":
                 add = library.add_glossary_entry if part == "glossary" else library.add_register_entry
                 return HTTPStatus.CREATED, {"id": add(series, **self._entry_body(part, required=True))}
@@ -240,17 +242,27 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError(need or f"Send some of: {', '.join(fields)}.")
         return body
 
-    def _import_glossary(self, series: int) -> int:
+    def _characters_filename(self) -> str:
+        """`characters.json` when the query says `filename=....json` (the format follows the suffix), else a TSV name."""
+        name = parse_qs(urlsplit(self.path).query).get("filename", [""])[0]
+        return "characters.json" if name.lower().endswith(".json") else "characters.tsv"
+
+    def _import_file(self, series: int, filename: str, importer) -> int:
+        """Run `importer(series, path)` on the request body saved as `filename`; returns how many were added."""
+        what = "glossary" if filename == "glossary.txt" else "character list"
         length = self.headers.get("Content-Length", "")
         if not length.isdigit() or int(length) == 0:
-            raise ValueError("Send the glossary file as the request body.")
+            raise ValueError(f"Send the {what} file as the request body.")
         if int(length) > MAX_GLOSSARY_BYTES:
             self.close_connection = True
-            raise ValueError(f"The glossary is larger than {MAX_GLOSSARY_BYTES // 1024} KiB; use a smaller file.")
+            raise ValueError(f"The {what} is larger than {MAX_GLOSSARY_BYTES // 1024} KiB; use a smaller file.")
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "glossary.txt"
+            path = Path(directory) / filename
             path.write_bytes(self.rfile.read(int(length)))
-            return self.server.library.import_glossary(series, path)
+            try:
+                return importer(series, path)
+            except ValueError as err:
+                raise ValueError(str(err).replace(str(path), filename)) from None
 
     def _post_glossary(self) -> None:
         length = self.headers.get("Content-Length", "")

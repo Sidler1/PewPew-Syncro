@@ -51,6 +51,31 @@ A job with a series ends with a `suggest` step. One Ollama call with the configu
 
 Suggestions are only stored. In the web interface you confirm or reject each one: a confirmed `name` goes into the register and a confirmed `term` into the glossary, with the German side as suggested or edited; a rejected one is remembered and not suggested again for the series. Nothing reaches the translation before it is confirmed.
 
+### Character list import
+
+A character list is a file you write yourself; the import reads that file only. It makes no network request, and there is no import from an online source.
+
+**Format:** UTF-8, as TSV or CSV with a header row (tab-separated when the header has a tab, else comma), or as a `.json` file with a list of objects with the same keys. A byte order mark is accepted, empty rows are skipped.
+
+| Column | Meaning |
+|---|---|
+| `name_ja` | Japanese name, required |
+| `name_de` | German or romanized spelling; may be empty and entered when confirming |
+| `variants` | Other spellings, separated by `\|` (in JSON also a list) |
+| `voice_actor` | Voice actor, kept as a note |
+
+[characters.example.tsv](characters.example.tsv) is a list for the `humanity-balloons-1937` [benchmark clip](../benchmarks/clips.md):
+
+```
+name_ja	name_de
+与七	Yoshichi
+市	Ichi
+```
+
+**Import:** `Library.import_characters(series_id, path)` adds each character as a pending `name` suggestion and returns how many were added; nothing reaches the register yet. A name that is already in the glossary or register, already pending or rejected before is skipped. An unknown column, an empty `name_ja` or a row with more fields than the header stops the import with `file:line` (JSON: `entry n`) and stores nothing. The command line (`--import-characters`, [usage.md](../usage.md#series)) and the web interface ([web.md](../web.md#series-library)) call it.
+
+**Confirm:** imported characters are suggestions like the ones of the `suggest` step. Confirming one in the web interface (the German side can be edited; it must not be empty) creates the register entry with the variants and the note `Voice actor: <name>`, and from then on the name is used in translation as described under [Series](#series). Rejecting one removes it and it is not imported again for the series.
+
 ## Benchmark
 
 Each [benchmark clip](../benchmarks/clips.md) has a `glossary.txt` with its names and recurring terms. `pewpew-syncro-bench` ignores them by default so runs stay comparable; `--glossary` turns them on for the whole run and stores `"glossary": true` in the JSON. See [bench.md](../benchmarks/bench.md#glossary-comparison).
