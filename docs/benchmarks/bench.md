@@ -42,6 +42,8 @@ uv run --extra rocm pewpew-syncro-bench --preset fast
 uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1
 ```
 
+The measured quality and runtime of both presets are in [presets.md](presets.md).
+
 Every run writes its own file in `benchmarks/results/` (git-ignored; the name is the UTC start time, so files sort by date). Compare the files by the same keys, for example `total.cer`, `total.chrf`, `total.seconds` and `total.steps.<step>.vram_gib`. `settings` and `backend` in each file say what produced the numbers, so two files are only comparable when they ran on the same clips and the same machine.
 
 ## Output

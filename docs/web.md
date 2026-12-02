@@ -57,7 +57,7 @@ Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles
 | --- | --- |
 | `GET /` | The page |
 | `POST /api/glossary` | Upload a glossary: the raw file is the request body. Returns `{"token": ...}` with status 201; 411 without a body, 413 above 1 MiB |
-| `POST /api/jobs?filename=...&source=ja&target=de[&preset=best|fast][&glossary=<token>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. Returns the job as JSON with status 201; 400 for a bad filename, language, preset or unknown token, 411 without a body |
+| `POST /api/jobs?filename=...&source=ja&target=de[&preset=fast][&glossary=<token>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. `preset` is `best` (default) or `fast`. Returns the job as JSON with status 201; 400 for a bad filename, language, preset or unknown token, 411 without a body |
 | `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON |
 | `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
 | `GET /api/config` | Supported languages and presets, and the default source, target and preset |
