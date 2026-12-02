@@ -253,12 +253,37 @@ def _load_ct2(config: Config, device: str) -> Any:
 
 
 def _transcribe_ct2(model: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+    if config.asr_batch_size > 1:
+        try:
+            from faster_whisper import BatchedInferencePipeline
+        except ImportError:
+            log.warning("This faster-whisper has no batched pipeline, transcribing span by span.")
+        else:
+            return _transcribe_ct2_batched(BatchedInferencePipeline(model), audio, spans, config)
     kwargs = ct2_kwargs(config)
     chunks_per_span = []
     for start, end in spans:
         found, _info = model.transcribe(audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], **kwargs)
         chunks_per_span.append([{"text": s.text, "timestamp": (s.start, s.end)} for s in found])
     return collect_segments(spans, chunks_per_span)
+
+
+def _transcribe_ct2_batched(
+    pipeline: Any, audio: Any, spans: list[tuple[float, float]], config: Config
+) -> list[Segment]:
+    """Decode the VAD spans in batches; the pipeline returns segments in video time."""
+    if not spans:
+        return []  # without clips the pipeline would run VAD itself
+    found, _info = pipeline.transcribe(
+        audio,
+        **ct2_kwargs(config),
+        without_timestamps=False,  # the pipeline's default would give one segment per span
+        vad_filter=False,
+        clip_timestamps=[{"start": start, "end": end} for start, end in spans],
+        batch_size=config.asr_batch_size,
+    )
+    chunks = [{"text": s.text, "timestamp": (s.start, s.end)} for s in found]
+    return to_segments(chunks, 0.0, 0.0)
 
 
 class Transcribe:
