@@ -110,13 +110,34 @@ Speakers and voices are not part of the series library yet.
 
 ## Skipping opening and ending
 
-`--opening START-END` and `--ending START-END` (seconds or `mm:ss`, for example `--opening 0:05-1:35`) keep that part of the episode out of speech recognition and translation, so songs do not produce subtitles. Audio and video are not cut: the `.wav` and the `.mkv` are the full length and the subtitle times stay the times of the episode.
+Songs would produce wrong subtitles, so the opening and ending are kept out of speech recognition and translation. Speech spans are cut at the ranges before recognition, and a segment whose middle lies inside a range is dropped before translation. Audio and video stay unchanged: the `.wav` and the `.mkv` are the full length and the subtitle times are the times of the episode.
+
+The ranges come from three sources; per kind (opening, ending) only the best source that found something is used, in the order **manual > chapter > auto**:
+
+| Source | Where it comes from |
+| --- | --- |
+| `manual` | `--opening START-END` and `--ending START-END` |
+| `chapter` | Chapter titles of the video |
+| `auto` | Music that recurs in other episodes of the series |
+
+**Manual.** `START-END` is two times in seconds or `mm:ss` (also `h:mm:ss`), the start before the end, for example `--opening 0:05-1:35` or `--ending 1330-1420`. Each option is optional and sets only its own kind.
 
 ```bash
 uv run --extra rocm pewpew-syncro video.mkv --opening 0:05-1:35 --ending 22:10-23:40
 ```
 
-The pipeline holds the ranges with their source (`manual`, `chapter` or `auto`). A range of a better source replaces those of the others of the same kind, in the order manual, chapter, auto. `manual` comes from the options, `chapter` from the chapters of the video: titles such as `Opening`, `OP`, `OP1`, `Intro`, `Ending`, `ED`, `Outro`, `Credits` (also `オープニング`, `エンディング`) are read with `ffprobe` (next to the ffmpeg binary or on the PATH; without it, or without chapters, nothing is detected). Titles like `Prologue`, `Part A` or `Preview` are ignored. `auto` needs a series (`--series`): the first and last 4 minutes of every episode's audio get a compact fingerprint (numpy only, no extra package) that is stored per series in the library. Music of 55 to 120 s that recurs in one of the last 4 other episodes of the series becomes the opening (head) or ending (tail). The first episode of a series finds nothing; fingerprints are stored for every episode, also when a manual or chapter range is used, and episodes shorter than 8 minutes are not analysed. Detectors are the hook `Pipeline(detectors=...)`. The ranges used are printed at the end (`Skipped opening: 5-95 s (manual)`) and are in `skip_ranges` of the job in the [web interface](web.md). A segment whose middle lies inside a range is dropped before translation.
+**Chapter.** The chapters are read with `ffprobe` (next to the ffmpeg binary or on the PATH). A chapter is an opening or ending when its whole title, case-insensitive and with an optional number (`OP1`, `Ending 2`), is one of:
+
+| Kind | Titles |
+| --- | --- |
+| opening | `OP`, `Opening`, `Intro`, `Introduction`, `Opening Theme`, `Opening Credits`, `オープニング` |
+| ending | `ED`, `Ending`, `Outro`, `Credits`, `End Credits`, `Ending Theme`, `Ending Credits`, `Closing`, `エンディング` |
+
+Other titles such as `Prologue`, `Part A` or `Preview` are ignored. Without `ffprobe` or without chapters nothing is detected and a warning is logged.
+
+**Auto.** It needs `--series` ([Series](#series)) and at least two episodes of the same series, because it looks for music that occurs in more than one of them. The first and last 4 minutes of each episode's audio get a compact fingerprint (numpy only, no extra package) that is stored in the series library. Music of 55 to 120 s that also occurs in the same part of one of the last 4 other episodes becomes the opening (start of the episode) or ending (end). The first episode of a series finds nothing; the fingerprints are stored for every episode, also when a manual or chapter range is used, and episodes shorter than 8 minutes are not analysed.
+
+The ranges used are printed at the end (`Skipped opening: 5-95 s (manual)`) and are in `skip_ranges` of the job in the [web interface](web.md#use). Further detectors can be passed to `Pipeline(detectors=...)`.
 
 ## Outputs
 
