@@ -238,6 +238,32 @@ def test_retries_without_think_when_model_has_no_thinking_mode(monkeypatch):
     assert seen == [True, False]
 
 
+def refuse_chat(monkeypatch, code, body):
+    def post(url, payload):
+        raise urllib.error.HTTPError(url, code, "Internal Server Error", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(translate, "_post_json", post)
+
+
+def test_memory_error_of_ollama_names_model_status_text_and_fix(monkeypatch):
+    refuse_chat(monkeypatch, 500, b'{"error":"model requires more system memory (9.1 GiB) than is available (5.0 GiB)"}')
+    with pytest.raises(translate.TranslationError) as raised:
+        translate._chat("http://x:1", "translategemma:12b", "p")
+    message = str(raised.value)
+    assert "'translategemma:12b'" in message and "HTTP 500" in message
+    assert "model requires more system memory (9.1 GiB) than is available (5.0 GiB)" in message
+    assert "--preset fast" in message and "free GPU memory" in message
+    assert isinstance(raised.value.__cause__, urllib.error.HTTPError)
+
+
+def test_other_http_error_keeps_its_text_without_a_memory_hint(monkeypatch):
+    refuse_chat(monkeypatch, 500, b"llama runner crashed")
+    with pytest.raises(translate.TranslationError) as raised:
+        translate._chat("http://x:1", "translategemma:12b", "p")
+    assert "(HTTP 500): llama runner crashed" in str(raised.value)
+    assert "--preset fast" not in str(raised.value)
+
+
 def prompts_with_glossary(monkeypatch, tmp_path, texts, glossary_text):
     path = tmp_path / "g.txt"
     path.write_text(glossary_text, encoding="utf-8")
