@@ -67,6 +67,18 @@ def ollama_version(host: str) -> str:
     return str(version)
 
 
+def ollama_loaded_size(base: str, model: str) -> tuple[int, int] | None:
+    """(size, size_vram) in bytes of the loaded `model` from /api/ps; None when unknown or on any error."""
+    try:
+        wanted = _normalize_model(model)
+        for entry in _get_json(f"{base}/api/ps").get("models", []):
+            if _normalize_model(entry.get("name") or entry.get("model") or "") == wanted:
+                return int(entry["size"]), int(entry["size_vram"])
+    except Exception:  # noqa: BLE001 - a diagnostic must never fail the job
+        return None
+    return None
+
+
 def check_ollama(host: str, model: str) -> str:
     """Check that the Ollama server is reachable and has the model; return its version."""
     base = _base_url(host)
