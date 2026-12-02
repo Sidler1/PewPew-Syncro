@@ -48,7 +48,7 @@ Every run writes its own file in `benchmarks/results/` (git-ignored; the name is
 
 The console shows two aligned tables, each with a `TOTAL` row:
 
-1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues and runtime in seconds.
+1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
 
 In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, runtime is summed per step, and VRAM is the maximum over the clips.
@@ -66,7 +66,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `failed` | Clip name to the error message |
 | `over_limit` | `true` when any step of any clip is above the limit |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source` and `over_limit`. `vram_bytes` and `vram_gib` are `null` when nothing could be measured.
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source` and `over_limit`. `vram_bytes` and `vram_gib` are `null` when nothing could be measured.
 
 ## Glossary comparison
 
@@ -115,6 +115,17 @@ Character n-gram F-score of the translation against `de.srt`: n-grams of order 1
 ### Timing deviation (seconds, lower is better)
 
 Each `ja.srt` cue is matched to the transcript segment that overlaps it most. The deviation is the absolute difference of start times and of end times. The tables show mean/max over the matched cues. A cue without any overlapping segment is `unmatched` and is not part of the means. A high `unmatched` count points to speech the ASR missed (or reference cues the ASR left out on purpose, such as noise). Segments that are split or merged differently from the reference cues raise the deviation without being wrong.
+
+### Translation counts
+
+| JSON key in `translate` | Column | Meaning |
+| --- | --- | --- |
+| `batches` | `batch` | Batches the step sent (retried halves are not counted) |
+| `half_retries` | `half` | Batches whose answer could not be parsed and that were retried once as two halves |
+| `line_fallbacks` | `fb` | Times a batch or a half was translated line by line, because it failed again after the half-size retry or had only one line |
+| `requests` | `req` | Chat requests to Ollama, all of the above included |
+
+`total.translate` is the sum over the clips. A high `fb` relative to `batch` means the model often does not keep the numbered-line format. The result is still translated, but with one request per line and without the context of the batch, so it is slower (`req` far above `batch`) and the German is usually worse. Try a smaller batch, another model or a clean glossary. A high `half` with a low `fb` means the halves usually repair it, at the cost of extra requests.
 
 ### Runtime
 
