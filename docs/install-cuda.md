@@ -14,6 +14,19 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 
 16 GB of VRAM is enough: Whisper and the translation model run one after another and are unloaded in between.
 
+## Network access during setup
+
+These hosts must be reachable while you set up (allow them in a firewall, proxy or sandbox):
+
+| Needed for | Hosts | Step |
+| --- | --- | --- |
+| Python packages | `pypi.org`, `files.pythonhosted.org` | `uv sync` |
+| PyTorch wheels | `download.pytorch.org` (index), `download-r2.pytorch.org` (the wheel files) | `uv sync` |
+| Hugging Face weights | `huggingface.co`, `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co` (the weights are redirected to the last two) | `pewpew-syncro-fetch-models` |
+| Ollama models | `ollama.com`, `registry.ollama.ai`, `*.r2.cloudflarestorage.com` (the model blobs) | Ollama install, `ollama pull`, `pewpew-syncro-fetch-models` |
+
+After step 6 runs need no Hugging Face access: Whisper loads from the local cache. Ollama runs locally and needs no internet. If a firewall or sandbox blocks a host, the matching step fails, and `pewpew-syncro-fetch-models` names the model that failed.
+
 ## 1. Driver
 
 Install the NVIDIA driver from your distribution or from nvidia.com. The CUDA toolkit is not needed, because the wheels bring their CUDA libraries. `nvidia-smi` should report `CUDA Version: 13.2` or newer. The exact minimum driver for the CUDA 13.2 wheels was not verified.
