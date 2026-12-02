@@ -14,7 +14,7 @@ from pewpew_syncro.steps.ffmpeg import ExtractAudio, MuxSubtitles
 from pewpew_syncro.steps.sections import detect_chapters, detect_recurring
 from pewpew_syncro.steps.subtitles import WriteSrt
 from pewpew_syncro.steps.suggest import Suggest
-from pewpew_syncro.steps.translate import Translate
+from pewpew_syncro.steps.translate import Translate, free_ollama_vram
 from pewpew_syncro.tools import check_ffmpeg, check_ollama
 
 Progress = Callable[[int, int, str], None]
@@ -93,5 +93,6 @@ def default_pipeline(config: Config) -> Pipeline:
             check_ffmpeg,
             partial(check_asr_model, config),
             partial(check_ollama, config.ollama_host, config.translation_model),
+            partial(free_ollama_vram, config.ollama_host, config.translation_model),
         ],
     )

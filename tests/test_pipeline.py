@@ -71,6 +71,12 @@ def test_default_pipeline_step_order():
     assert names == ["extract_audio", "transcribe", "translate", "write_srt", "mux_subtitles"]
 
 
+def test_default_pipeline_checks_ollama_before_it_frees_vram():
+    checks = default_pipeline(Config(input_video=Path("clip.mp4"))).checks
+    names = [getattr(check, "func", check).__name__ for check in checks]
+    assert names.index("check_ollama") < names.index("free_ollama_vram")
+
+
 def test_cli_prints_outputs(monkeypatch, tmp_path, capsys):
     video = tmp_path / "clip.mp4"
     video.touch()
