@@ -77,7 +77,7 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 
 ### Does `best` fit 8 GB?
 
-**Yes, as measured, with 2.7 GiB to spare.** The largest value of `best` is 4.95 GiB in the ASR step (Whisper large-v3, device-used, which includes the HIP context and other users of the card) and 5.22 GiB in the translation step (`qwen3.5:9b` in Ollama); both are below the 8 GiB limit (about 8.6 GB), and the report marks no step as over the limit. The steps do not add up: the pipeline frees the Whisper model (`release_gpu_memory`) before the translation and unloads the Ollama model after it. Limits of this evidence: the card has 15.9 GiB, so a real 8 GB card was not measured; only 1 beam and batch 2 were run (more beams grow the decoder cache); and the Ollama number depends on the context size it allocates.
+**Yes, as measured, with 2.8 GiB to spare** (8 - 5.22). The largest value of `best` is 4.95 GiB in the ASR step (Whisper large-v3, device-used, which includes the HIP context and other users of the card) and 5.22 GiB in the translation step (`qwen3.5:9b` in Ollama); both are below the 8 GiB limit (about 8.6 GB), and the report marks no step as over the limit. The steps do not add up: the pipeline frees the Whisper model (`release_gpu_memory`) before the translation and unloads the Ollama model after it. Limits of this evidence: the card has 15.9 GiB, so a real 8 GB card was not measured; only 1 beam and batch 2 were run (more beams grow the decoder cache); and the Ollama number depends on the context size it allocates.
 
 ### Pending
 
