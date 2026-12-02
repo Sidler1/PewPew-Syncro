@@ -24,7 +24,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 
 | Option | Meaning |
 | --- | --- |
-| `--preset {best,fast}` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Stored in the JSON as `settings.preset` |
+| `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
 | `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
@@ -39,7 +39,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 Run each preset on the same clips. The preset sets the models, beams and batch size; any model option you add replaces its value, and `settings` in the JSON holds the resolved values.
 
 ```bash
-uv run --extra rocm pewpew-syncro-bench --preset fast
+uv run --extra rocm pewpew-syncro-bench --preset fast best
 uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1
 ```
 
@@ -49,7 +49,20 @@ Every run writes its own file in `benchmarks/results/` (git-ignored; the name is
 
 ## Output
 
-The console shows the preset, then two aligned tables, each with a `TOTAL` row (a third one follows when a clip has a `vocalizations.tsv`):
+### Report block
+
+Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REPORT =====` and `===== END REPORT =====` (progress and errors go to stderr). Copy it 1:1 to share a run; it holds everything needed to read the numbers:
+
+- Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets.
+- GPU and VRAM, torch with its HIP/CUDA build, ROCm, the relevant environment variables.
+- CPU model, cores, RAM, OS and Ollama version. A value that could not be determined shows `unknown`.
+- The tables below (with several presets, a summary table first), the skipped and failed clips with their reasons, the paths of the result files and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
+
+The block is also printed after an unexpected error. It then holds the results so far, the preset, clip and step that failed, the traceback and, in the JSON, a `crash` entry; the exit code is 1. The bench never writes [presets.md](presets.md); an agent checks the numbers in the block and fills it.
+
+### Tables
+
+The block shows the preset, then two aligned tables, each with a `TOTAL` row (a third one follows when a clip has a `vocalizations.tsv`):
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
@@ -64,6 +77,8 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
 | `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `asr_backend`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
+| `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block) |
+| `crash` | Only after an unexpected error: `preset`, `clip`, `step`, `trace` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
 | `clips` | One entry per clip that ran, see below |
 | `total` | The same entry over all clips (`null` when no clip ran) |
