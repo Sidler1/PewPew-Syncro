@@ -172,14 +172,18 @@ def _speech_spans(audio: Any) -> list[tuple[float, float]]:
 
 def _load_asr(config: Config, device: str) -> Any:
     import torch
-    from transformers import pipeline
+    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
 
+    # The parts are loaded offline here: pipeline() would pass local_files_only on to generate().
+    dtype = torch.float16 if device != "cpu" else torch.float32
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(config.asr_model, dtype=dtype, local_files_only=True)
+    processor = AutoProcessor.from_pretrained(config.asr_model, local_files_only=True)
     asr = pipeline(
         "automatic-speech-recognition",
-        model=config.asr_model,
-        dtype=torch.float16 if device != "cpu" else torch.float32,
+        model=model,
+        tokenizer=processor.tokenizer,
+        feature_extractor=processor.feature_extractor,
         device=device,
-        local_files_only=True,
     )
     asr.model.generate = _integer_ids(asr.model.generate)
     return asr
