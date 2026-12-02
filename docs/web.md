@@ -28,8 +28,9 @@ There is no login. Use a non-local `--host` (for example `0.0.0.0`) only on a tr
 
 1. Choose a video file.
 2. Choose the source (spoken) and target (subtitle) language. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`.
-3. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [features/glossary.md](features/glossary.md). It is uploaded first (at most 1 MiB), then the video.
-4. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
+3. Choose the quality: `Best quality` (default) or `Fast`, the presets of the command line (see [Presets](usage.md#presets)). The job list shows the preset of each job.
+4. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [features/glossary.md](features/glossary.md). It is uploaded first (at most 1 MiB), then the video.
+5. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
 
 The job table below refreshes every 2 seconds, newest job first:
 
@@ -56,7 +57,7 @@ Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles
 | --- | --- |
 | `GET /` | The page |
 | `POST /api/glossary` | Upload a glossary: the raw file is the request body. Returns `{"token": ...}` with status 201; 411 without a body, 413 above 1 MiB |
-| `POST /api/jobs?filename=...&source=ja&target=de[&glossary=<token>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. Returns the job as JSON with status 201; 400 for a bad filename, language or unknown token, 411 without a body |
+| `POST /api/jobs?filename=...&source=ja&target=de[&preset=fast][&glossary=<token>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. `preset` is `best` (default) or `fast`. Returns the job as JSON with status 201; 400 for a bad filename, language, preset or unknown token, 411 without a body |
 | `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON |
 | `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
-| `GET /api/config` | Supported languages and the default source and target |
+| `GET /api/config` | Supported languages and presets, and the default source, target and preset |

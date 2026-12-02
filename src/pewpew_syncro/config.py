@@ -7,6 +7,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
+DEFAULT_PRESET = "best"
+# Greedy decoding and small batches keep VRAM use low; beams multiply the decoder cache.
+PRESETS: dict[str, dict[str, str | int]] = {
+    "best": {
+        "asr_model": "openai/whisper-large-v3",
+        "asr_num_beams": 1,
+        "asr_batch_size": 2,
+        "translation_model": "translategemma:12b",
+    },
+    "fast": {
+        "asr_model": "openai/whisper-large-v3-turbo",
+        "asr_num_beams": 1,
+        "asr_batch_size": 2,
+        "translation_model": "translategemma:12b",
+    },
+}
 
 
 def _default_ollama_host() -> str:
@@ -18,11 +34,12 @@ class Config:
     input_video: Path
     source_lang: str = "ja"
     target_lang: str = "de"
-    asr_model: str = "openai/whisper-large-v3"
-    # Greedy decoding and small batches keep VRAM use low; beams multiply the decoder cache.
-    asr_num_beams: int = 1
-    asr_batch_size: int = 2
-    translation_model: str = "translategemma:12b"
+    preset: str = DEFAULT_PRESET
+    # None takes the value of the preset; __post_init__ replaces it with the resolved one.
+    asr_model: str | None = None
+    asr_num_beams: int | None = None
+    asr_batch_size: int | None = None
+    translation_model: str | None = None
     ollama_host: str = field(default_factory=_default_ollama_host)
     # "cuda" also selects the ROCm build of PyTorch.
     device: str = "cuda"
@@ -31,6 +48,11 @@ class Config:
     glossary_path: Path | None = None
 
     def __post_init__(self) -> None:
+        if self.preset not in PRESETS:
+            raise ValueError(f"Unknown preset '{self.preset}'; choose one of: {', '.join(PRESETS)}.")
+        for name, value in PRESETS[self.preset].items():
+            if getattr(self, name) is None:
+                object.__setattr__(self, name, value)
         for name in ("asr_num_beams", "asr_batch_size"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1.")

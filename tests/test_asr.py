@@ -149,3 +149,26 @@ def test_fp16_generate_returns_integer_ids_even_when_spans_are_skipped(monkeypat
         ids = model.generate(features, **kwargs)
     assert ids.dtype == torch.long
     assert ids.shape[0] == 2
+
+
+def test_speech_spans_keep_the_torch_thread_count(monkeypatch):
+    """Loading Silero VAD sets torch to one thread; Whisper on the CPU must keep its threads."""
+    torch = pytest.importorskip("torch")
+    import numpy as np
+
+    def load_silero_vad():
+        torch.set_num_threads(1)
+        return "vad"
+
+    fake_vad = types.SimpleNamespace(
+        load_silero_vad=load_silero_vad,
+        get_speech_timestamps=lambda audio, model, **kwargs: [{"start": 0.5, "end": 1.5}],
+    )
+    monkeypatch.setitem(sys.modules, "silero_vad", fake_vad)
+    threads = torch.get_num_threads()
+    try:
+        torch.set_num_threads(2)
+        assert asr._speech_spans(np.zeros(16_000, dtype="float32")) == [(0.5, 1.5)]
+        assert torch.get_num_threads() == 2
+    finally:
+        torch.set_num_threads(threads)

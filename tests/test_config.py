@@ -57,3 +57,44 @@ def test_cli_defaults_and_overrides():
     assert config.translation_model == "qwen3:14b"
     assert config.output_dir == Path("out")
     assert (config.asr_num_beams, config.asr_batch_size) == (5, 3)
+
+
+# Values before presets existed; "best" must keep them.
+PREVIOUS_DEFAULTS = ("openai/whisper-large-v3", 1, 2, "translategemma:12b")
+
+
+def settings(config):
+    return (config.asr_model, config.asr_num_beams, config.asr_batch_size, config.translation_model)
+
+
+def test_best_preset_is_the_default_and_equals_the_previous_defaults():
+    config = Config(input_video=Path("clip.mp4"))
+    assert config.preset == "best"
+    assert settings(config) == PREVIOUS_DEFAULTS
+    assert settings(Config(input_video=Path("clip.mp4"), preset="best")) == PREVIOUS_DEFAULTS
+
+
+def test_fast_preset_uses_the_turbo_model():
+    config = Config(input_video=Path("clip.mp4"), preset="fast")
+    assert settings(config) == ("openai/whisper-large-v3-turbo", 1, 2, "translategemma:12b")
+
+
+def test_explicit_settings_override_the_preset():
+    config = Config(input_video=Path("clip.mp4"), preset="fast", asr_model="m", asr_num_beams=4, translation_model="t")
+    assert settings(config) == ("m", 4, 2, "t")
+
+
+def test_unknown_preset_is_rejected():
+    with pytest.raises(ValueError, match="Unknown preset 'turbo'.*best"):
+        Config(input_video=Path("clip.mp4"), preset="turbo")
+
+
+def test_cli_preset_with_overrides_winning():
+    parser = build_parser()
+    assert settings(config_from_args(parser.parse_args(["clip.mp4"]))) == PREVIOUS_DEFAULTS
+    fast = config_from_args(parser.parse_args(["clip.mp4", "--preset", "fast"]))
+    assert fast.asr_model == "openai/whisper-large-v3-turbo"
+    mixed = config_from_args(parser.parse_args(["clip.mp4", "--preset", "fast", "--asr-model", "m", "--asr-beams", "3"]))
+    assert (mixed.asr_model, mixed.asr_num_beams, mixed.asr_batch_size) == ("m", 3, 2)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["clip.mp4", "--preset", "turbo"])

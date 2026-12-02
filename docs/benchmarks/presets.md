@@ -1,0 +1,55 @@
+# Preset measurements
+
+Quality and runtime of the [presets](../usage.md#presets) `best` and `fast` on the [benchmark clips](clips.md), measured with [`pewpew-syncro-bench`](bench.md). Read the [numbers](bench.md#reading-the-numbers) as relative: the references are machine-made.
+
+**Status: pending.** No measured value exists yet. Nothing below is estimated; the cells stay empty until a run fills them.
+
+| Preset | ASR model | Translation model |
+| --- | --- | --- |
+| `best` | `openai/whisper-large-v3` | `translategemma:12b` |
+| `fast` | `openai/whisper-large-v3-turbo` | `translategemma:12b` |
+
+Both presets use greedy decoding (1 beam) and batch size 2, so the speech model is the only difference. The translation step differs between the presets only through the ASR text it receives.
+
+## Run on the GPU
+
+Prerequisites and the full option list are in [bench.md](bench.md). Run both presets on the same clips and the same machine, one after the other:
+
+```bash
+uv run --extra rocm pewpew-syncro-fetch-clips      # once; --extra rocm-gfx110x or --extra cuda on other cards
+ollama pull translategemma:12b                     # once
+uv run --extra rocm pewpew-syncro-bench --preset fast
+uv run --extra rocm pewpew-syncro-bench --preset best
+```
+
+Each run writes `benchmarks/results/<UTC timestamp>.json`. Copy the values from `total` and from each clip into the tables below, together with the date, the GPU (`backend.gpu`), the CPU and RAM of the machine, and the torch version (`backend.torch`, `backend.torch_hip` or `backend.torch_cuda`).
+
+## Results (GPU)
+
+Date, machine and backend: pending.
+
+| Preset | CER | chrF | ASR runtime (s) | Translation runtime (s) | Total runtime (s) | Peak VRAM ASR (GiB) | Peak VRAM translation (GiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `best` | pending | pending | pending | pending | pending | pending | pending |
+| `fast` | pending | pending | pending | pending | pending | pending | pending |
+
+Per clip (CER / chrF):
+
+| Clip | `best` | `fast` |
+| --- | --- | --- |
+| humanity-balloons-1937 | pending | pending |
+| mr-thank-you-1936 | pending | pending |
+| sisters-gion-1936 | pending | pending |
+| sisters-gion-quiet-1936 | pending | pending |
+| TOTAL | pending | pending |
+
+## Results (CPU)
+
+CPU runs were tried on an Intel Core i5-14600KF (20 threads, 62 GiB RAM, torch 2.15.0+cpu) and stopped before any clip finished: the speech recognition kept only a few of the 20 threads busy, so it was too slow. No CER, chrF or runtime was recorded, so the table stays pending. The GPU run above is the one to use.
+
+| Preset | CER | chrF | Total runtime (s) |
+| --- | --- | --- | --- |
+| `best` | pending | pending | pending |
+| `fast` | pending | pending | pending |
+
+The only CPU-side number that exists is the translation of the `ja.srt` cues (no ASR), see [Glossary comparison](bench.md#glossary-comparison). It does not depend on the preset.

@@ -17,14 +17,24 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `input_video` | required | Video file to process |
 | `--source-lang` | `ja` | Spoken language (Whisper language code) |
 | `--target-lang` | `de` | Subtitle language |
-| `--asr-model` | `openai/whisper-large-v3` | Hugging Face Whisper checkpoint |
-| `--asr-beams` | `1` | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
-| `--asr-batch-size` | `2` | Speech spans decoded at once; raise only with spare VRAM |
-| `--translation-model` | `translategemma:12b` | Ollama model tag |
+| `--preset` | `best` | `best` or `fast`, see [Presets](#presets); the four options below override it |
+| `--asr-model` | preset | Hugging Face Whisper checkpoint |
+| `--asr-beams` | preset | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
+| `--asr-batch-size` | preset | Speech spans decoded at once; raise only with spare VRAM |
+| `--translation-model` | preset | Ollama model tag |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
+
+### Presets
+
+| Preset | `--asr-model` | `--asr-beams` | `--asr-batch-size` | `--translation-model` |
+| --- | --- | --- | --- | --- |
+| `best` (default) | `openai/whisper-large-v3` | 1 | 2 | `translategemma:12b` |
+| `fast` | `openai/whisper-large-v3-turbo` | 1 | 2 | `translategemma:12b` |
+
+A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` only swaps the speech model (about 1.6x faster, slightly worse): the research gives no lighter translation model that is good enough, 4B models are weak on Japanese honorifics and word order (see [local-ai-stack.md](research/local-ai-stack.md)).
 
 ### VRAM on 16 GB cards
 

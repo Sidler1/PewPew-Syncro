@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from pewpew_syncro.config import Config
+from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.steps.translate import LANGUAGE_NAMES
 from pewpew_syncro.web.jobs import JobQueue, JobStatus
 
@@ -80,6 +80,8 @@ class Handler(BaseHTTPRequestHandler):
                     "languages": LANGUAGE_NAMES,
                     "source": defaults.source_lang,
                     "target": defaults.target_lang,
+                    "presets": list(PRESETS),
+                    "preset": DEFAULT_PRESET,
                 },
             )
         elif path == "/api/jobs":
@@ -145,6 +147,7 @@ class Handler(BaseHTTPRequestHandler):
         source = query.get("source", [""])[0]
         target = query.get("target", [""])[0]
         glossary = query.get("glossary", [None])[0]
+        preset = query.get("preset", [DEFAULT_PRESET])[0]
         length = self.headers.get("Content-Length", "")
         if not filename:
             self._error(HTTPStatus.BAD_REQUEST, "Missing or invalid filename.")
@@ -153,12 +156,14 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
                 f"Unsupported language; use one of: {', '.join(sorted(LANGUAGE_NAMES))}.",
             )
+        elif preset not in PRESETS:
+            self._error(HTTPStatus.BAD_REQUEST, f"Unknown preset; use one of: {', '.join(PRESETS)}.")
         elif not length.isdigit() or int(length) == 0:
             self._error(HTTPStatus.LENGTH_REQUIRED, "Send the video as the request body.")
         else:
             try:
                 job = self.server.jobs.submit(
-                    filename, source, target, _Body(self.rfile, int(length)), glossary
+                    filename, source, target, _Body(self.rfile, int(length)), glossary, preset
                 )
             except ValueError as err:
                 self.close_connection = True

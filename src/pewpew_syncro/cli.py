@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from pewpew_syncro import glossary
-from pewpew_syncro.config import Config
+from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.pipeline import default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
 from pewpew_syncro.steps.ffmpeg import FfmpegError
@@ -23,15 +23,20 @@ def add_model_options(parser: argparse.ArgumentParser) -> None:
     defaults = Config(input_video=Path())
     parser.add_argument("--source-lang", default=defaults.source_lang)
     parser.add_argument("--target-lang", default=defaults.target_lang)
-    parser.add_argument("--asr-model", default=defaults.asr_model)
-    parser.add_argument("--asr-beams", type=int, default=defaults.asr_num_beams, help="Whisper beams (1 = greedy)")
-    parser.add_argument("--asr-batch-size", type=int, default=defaults.asr_batch_size)
-    parser.add_argument("--translation-model", default=defaults.translation_model)
+    parser.add_argument(
+        "--preset", choices=sorted(PRESETS), default=DEFAULT_PRESET,
+        help="model settings; the options below override it (default: %(default)s)",
+    )
+    parser.add_argument("--asr-model", help="Whisper checkpoint (default: from the preset)")
+    parser.add_argument("--asr-beams", type=int, help="Whisper beams, 1 = greedy (default: from the preset)")
+    parser.add_argument("--asr-batch-size", type=int, help="speech spans decoded at once (default: from the preset)")
+    parser.add_argument("--translation-model", help="Ollama model tag (default: from the preset)")
 
 
 def model_options(args: argparse.Namespace) -> dict[str, object]:
     """The Config fields set by add_model_options."""
     return {
+        "preset": args.preset,
         "source_lang": args.source_lang,
         "target_lang": args.target_lang,
         "asr_model": args.asr_model,
