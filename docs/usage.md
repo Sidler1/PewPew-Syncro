@@ -54,7 +54,7 @@ ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs 
 
 #### Batch size on ctranslate2
 
-`--asr-batch-size` (`Config.asr_batch_size`) picks the decoding path of the `ctranslate2` backend. Silero VAD runs first in both paths, and the same guard values and settings (language, task, beams) are passed to faster-whisper.
+`--asr-batch-size` (`Config.asr_batch_size`) picks the decoding path of the `ctranslate2` backend. Silero VAD runs first in both paths, and the same guard values and settings (language, task, beams) are passed to faster-whisper, except `compression_ratio_threshold`: the two backends compute the ratio differently (`transformers` over token ids, faster-whisper over UTF-8 text), so `transformers` uses 1.35 and `ctranslate2` uses 2.4, faster-whisper's default. The effect of 2.4 on CER and runtime on an NVIDIA GPU is pending; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
 
 | `--asr-batch-size` | Path |
 | --- | --- |

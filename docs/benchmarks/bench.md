@@ -153,7 +153,7 @@ Each unmatched cue (no transcript segment overlaps it, see above) is assigned to
 | JSON key in `unmatched_cues` | Column | Meaning |
 | --- | --- | --- |
 | `no_vad_span` | `no VAD span` | No VAD span overlaps the cue: the VAD found no speech there. Try a lower `--vad-threshold` or a larger `--vad-pad-ms`. |
-| `empty_span` | `span, empty text` | VAD spans overlap the cue, but every one of them produced no text: Whisper or its guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) dropped it. |
+| `empty_span` | `span, empty text` | VAD spans overlap the cue, but every one of them produced no text: Whisper or its guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`, the last one 1.35 on `transformers` and 2.4 on `ctranslate2`) dropped it. |
 | `text_unmatched` | `text, unmatched` | An overlapping span produced text, but no segment overlaps the cue: the text lies outside the cue's time range, for example split or shifted. |
 
 The counts are per clip and in `TOTAL`. With `--translate-only` no VAD runs and the reference is compared with itself, so all three are 0. A VAD sweep (`--vad-threshold`, `--vad-pad-ms`) shows in these counts whether the lost lines moved from the first column to text.
