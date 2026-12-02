@@ -1,4 +1,5 @@
 import contextlib
+import logging
 import sys
 import types
 from dataclasses import replace
@@ -320,6 +321,47 @@ def test_ct2_batches_the_vad_spans_when_the_batch_size_is_above_one(monkeypatch)
     assert kwargs["compression_ratio_threshold"] == 2.4
     assert kwargs["log_prob_threshold"] == -1.0
     assert kwargs["no_speech_threshold"] == 0.6
+
+
+def test_real_batched_pipeline_slices_the_spans_and_reports_video_seconds(monkeypatch):
+    """Runs faster-whisper's own clip handling, so a change of the clip_timestamps unit fails here."""
+    np = pytest.importorskip("numpy")
+    faster_transcribe = pytest.importorskip("faster_whisper.transcribe")
+    monkeypatch.setattr(faster_transcribe, "Tokenizer", lambda *args, **kwargs: None)
+    monkeypatch.setattr(faster_transcribe, "get_suppressed_tokens", lambda tokenizer, tokens: tokens)
+    sliced = []
+
+    class Extractor:
+        sampling_rate = asr.SAMPLE_RATE
+        chunk_length = 30
+
+        def __call__(self, chunk):
+            sliced.append(chunk)
+            return np.zeros((1, len(chunk) + 1), dtype="float32")
+
+    model = types.SimpleNamespace(
+        feature_extractor=Extractor(),
+        logger=logging.getLogger("fake"),
+        model=types.SimpleNamespace(is_multilingual=True),
+        hf_tokenizer=None,
+    )
+
+    class Pipeline(faster_transcribe.BatchedInferencePipeline):
+        def forward(self, features, tokenizer, chunks_metadata, options):
+            return [
+                [dict(text="t", start=m["offset"] + 1.0, end=m["offset"] + 2.0, tokens=[], avg_logprob=0.0,
+                      no_speech_prob=0.0, compression_ratio=0.0, seek=0)]
+                for m in chunks_metadata
+            ]
+
+    audio = np.arange(30 * asr.SAMPLE_RATE, dtype="float32")
+    spans = [(10.0, 16.0), (20.0, 24.0)]
+    segments = asr._transcribe_ct2_batched(Pipeline(model), audio, spans, Config(input_video=Path("a.mp4"), asr_batch_size=2))
+    rate = asr.SAMPLE_RATE
+    assert [len(chunk) for chunk in sliced] == [6 * rate, 4 * rate]
+    assert np.array_equal(sliced[0], audio[10 * rate : 16 * rate])
+    assert np.array_equal(sliced[1], audio[20 * rate : 24 * rate])
+    assert segments == [Segment(11.0, 12.0, "t"), Segment(21.0, 22.0, "t")]
 
 
 def test_ct2_without_spans_does_not_start_the_batched_pipeline(monkeypatch):
