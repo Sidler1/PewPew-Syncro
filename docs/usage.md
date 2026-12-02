@@ -8,7 +8,7 @@ uv run --extra rocm pewpew-syncro video.mkv     # RDNA3: --extra rocm-gfx110x, N
 
 Always pass the extra (`rocm`, `rocm-gfx110x` or `cuda`; see the [GPU table](install-rocm.md#2-uv-and-the-python-packages)): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra <extra>`. The examples below use `rocm`; replace it with your extra.
 
-The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`, `translate`, `write_srt`, `mux_subtitles`. Before the first step it checks ffmpeg and Ollama.
+The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`, `translate`, `write_srt`, `mux_subtitles`. With `--series` a sixth step, `suggest`, follows. Before the first step it checks ffmpeg and Ollama.
 
 ## Options
 
@@ -92,6 +92,20 @@ uv run --extra rocm pewpew-syncro video.mkv --glossary glossary.txt
 ```
 
 Format, entry selection and prompt budget: [features/glossary.md](features/glossary.md).
+
+## Series
+
+A series keeps a glossary, a character register and name and term suggestions across episodes. `--series NAME` uses the series with that name from the library file given by `--library` (default `library.sqlite3` in the current directory):
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --series "My Show" --library web-jobs/library.sqlite3
+```
+
+- **Storage:** one SQLite file. The web server keeps it at `<jobs-dir>/library.sqlite3` (`web-jobs/library.sqlite3` by default). The command line never creates it or a series: create and edit series in the [web interface](web.md#series-library), then point `--library` at that file. A missing file, an unknown name or a name used by several series stops the run before any step.
+- **Translation:** the series glossary is merged with `--glossary` (the series wins) and the register notes are added to the prompt, see [features/glossary.md](features/glossary.md#series).
+- **Suggestions:** the `suggest` step stores new names and terms as pending suggestions; confirm or reject them in the web interface. A failure of this step is only logged.
+
+Speakers and voices are not part of the series library yet.
 
 ## Outputs
 
