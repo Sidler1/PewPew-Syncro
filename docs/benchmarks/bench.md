@@ -24,29 +24,29 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 
 | Option | Meaning |
 | --- | --- |
+| `--preset {best,fast}` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Stored in the JSON as `settings.preset` |
 | `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
 | `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
-| `--label NAME` | Name of the settings preset, stored in the JSON |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit |
 
 ## Compare runs
 
-Run each preset on the same clips and give it a `--label`. The label is only stored; it does not change any setting.
+Run each preset on the same clips. The preset sets the models, beams and batch size; any model option you add replaces its value, and `settings` in the JSON holds the resolved values.
 
 ```bash
-uv run --extra rocm pewpew-syncro-bench --label fast --asr-beams 1
-uv run --extra rocm pewpew-syncro-bench --label best-quality --asr-beams 5 --asr-batch-size 1
+uv run --extra rocm pewpew-syncro-bench --preset fast
+uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1
 ```
 
 Every run writes its own file in `benchmarks/results/` (git-ignored; the name is the UTC start time, so files sort by date). Compare the files by the same keys, for example `total.cer`, `total.chrf`, `total.seconds` and `total.steps.<step>.vram_gib`. `settings` and `backend` in each file say what produced the numbers, so two files are only comparable when they ran on the same clips and the same machine.
 
 ## Output
 
-The console shows two aligned tables, each with a `TOTAL` row:
+The console shows the preset, then two aligned tables, each with a `TOTAL` row:
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`).
@@ -57,7 +57,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 
 | Key | Content |
 | --- | --- |
-| `timestamp`, `label` | UTC start time (ISO 8601) and the `--label` value (`null` when not given) |
+| `timestamp` | UTC start time (ISO 8601) |
 | `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `vram_limit_gb` and `vram_unit` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
 | `clips` | One entry per clip that ran, see below |
@@ -73,8 +73,8 @@ A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_sta
 `--glossary` adds each clip's `glossary.txt` to the translation prompt ([features/glossary.md](../features/glossary.md)). To see its effect, run twice with the same settings and compare `total.chrf` and the `chrf` of each clip:
 
 ```bash
-uv run --extra rocm pewpew-syncro-bench --label no-glossary
-uv run --extra rocm pewpew-syncro-bench --label glossary --glossary
+uv run --extra rocm pewpew-syncro-bench --no-glossary
+uv run --extra rocm pewpew-syncro-bench --glossary
 ```
 
 The German side of the clip glossaries is copied from `de.srt`, the chrF reference. The glossary therefore hands the metric some of its answer: the gain shows that the terms are applied, not how much better the German is in general.

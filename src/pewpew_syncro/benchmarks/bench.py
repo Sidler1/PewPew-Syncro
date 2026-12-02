@@ -318,7 +318,6 @@ def backend_info(config: Config) -> dict[str, Any]:
 
 
 def build_report(
-    label: str | None,
     config: Config,
     limit_gb: float,
     results: list[ClipResult],
@@ -334,7 +333,6 @@ def build_report(
     total = total_section(results) if results else None
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
-        "label": label,
         "settings": {**settings, "glossary": glossary, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
         "backend": backend,
         "clips": {result.name: clip_section(result) for result in results},
@@ -363,7 +361,7 @@ def _pair(timing: dict, mean_key: str, max_key: str) -> str:
 
 
 def format_report(report: dict[str, Any]) -> str:
-    """The console tables of a report: metrics per clip, then runtime and VRAM per step."""
+    """The console output of a report: the preset, metrics per clip, then runtime and VRAM per step."""
     sections = {**report["clips"]}
     if report["total"]:
         sections["TOTAL"] = report["total"]
@@ -389,7 +387,7 @@ def format_report(report: dict[str, Any]) -> str:
         metric_rows,
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
-    return f"{metrics}\n\n{steps}"
+    return f"preset: {report['settings']['preset']}\n\n{metrics}\n\n{steps}"
 
 
 def find_clips(
@@ -435,7 +433,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--glossary", action=argparse.BooleanOptionalAction, default=False,
         help="use each clip's glossary.txt in the translation prompt (default: off)",
     )
-    parser.add_argument("--label", help="name of the settings preset, stored in the JSON")
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit")
     return parser
@@ -472,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error in {clip.name}: {err}", file=sys.stderr)
 
     now = datetime.now(timezone.utc)
-    report = build_report(args.label, config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now, args.glossary)
+    report = build_report(config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now, args.glossary)
     output = args.output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
