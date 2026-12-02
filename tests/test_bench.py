@@ -254,6 +254,78 @@ def test_ollama_peak_is_none_when_the_model_is_never_seen(monkeypatch):
     assert reading.bytes is None
 
 
+def ollama_ps_polls(monkeypatch, entry):
+    polled = threading.Event()
+
+    def fake_get_json(url):
+        polled.set()
+        return {"models": [{"name": "m:1", **entry}]}
+
+    monkeypatch.setattr(bench, "_get_json", fake_get_json)
+    return polled
+
+
+def test_ollama_peak_records_size_vram_and_cpu_share(monkeypatch):
+    polled = ollama_ps_polls(monkeypatch, {"size": 8 * GIB, "size_vram": 6 * GIB})
+    with bench.ollama_peak("http://ollama", "m:1", interval=0.001) as reading:
+        polled.wait()
+    assert reading.bytes == 6 * GIB
+    assert reading.parts == {"size": 8 * GIB, "size_vram": 6 * GIB, "cpu": 2 * GIB}
+
+
+def test_ollama_peak_without_offload_has_no_cpu_share(monkeypatch):
+    polled = ollama_ps_polls(monkeypatch, {"size": 5 * GIB, "size_vram": 5 * GIB})
+    with bench.ollama_peak("http://ollama", "m:1", interval=0.001) as reading:
+        polled.wait()
+    assert reading.bytes == 5 * GIB
+    assert reading.parts["cpu"] == 0
+
+
+def offload_meter(size_gib, vram_gib):
+    @contextmanager
+    def meter(step_name, config):
+        if step_name != "translate":
+            yield Reading("fake")
+            return
+        size, vram = size_gib * GIB, vram_gib * GIB
+        yield Reading("ollama", vram, {"size": size, "size_vram": vram, "cpu": size - vram})
+
+    return meter
+
+
+def offload_report(size_gib, vram_gib):
+    clip = ClipInput("clip-a", VIDEO, JA, DE)
+    result = bench.benchmark_clip(
+        clip, Config(input_video=VIDEO), LIMIT, build_pipeline=fake_pipeline,
+        meter=offload_meter(size_gib, vram_gib), clock=fake_clock(*range(6)),
+    )
+    return bench.build_report(
+        Config(input_video=VIDEO), 8.0, [result], {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+
+
+def test_offload_is_flagged_in_the_block_and_the_json_with_the_cpu_share():
+    report = offload_report(10, 6)
+    for section in (report["clips"]["clip-a"], report["total"]):
+        step = section["steps"]["translate"]
+        assert (step["offload"], step["cpu_bytes"], step["cpu_gib"]) == (True, 4 * GIB, 4.0)
+        assert (step["ollama_size_bytes"], step["ollama_size_vram_bytes"]) == (10 * GIB, 6 * GIB)
+        assert step["vram_gib"] == 6.0 and step["over_limit"] is False
+        assert section["offload"] is True and section["over_limit"] is False
+    assert report["offload"] is True
+    translate = [line for line in bench.format_report(report).splitlines() if " translate " in line]
+    assert len(translate) == 2 and all(line.endswith("!! offload 4.00GiB on CPU") for line in translate)
+
+
+def test_without_offload_the_report_numbers_are_unchanged():
+    report = offload_report(6, 6)
+    step = report["total"]["steps"]["translate"]
+    assert (step["vram_bytes"], step["vram_gib"], step["over_limit"]) == (6 * GIB, 6.0, False)
+    assert (step["offload"], step["cpu_bytes"], step["cpu_gib"]) == (False, 0, 0.0)
+    assert report["offload"] is False and report["total"]["offload"] is False
+    assert "!!" not in bench.format_report(report)
+
+
 def fake_torch(allocated, reserved, device_used, total=16 * GIB):
     cuda = SimpleNamespace(
         reset_peak_memory_stats=lambda: None,

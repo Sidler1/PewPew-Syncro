@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from test_bench import DE, JA, LIMIT, FakeStep, fake_clock, fake_meter, fake_pipeline, write_clip
+from test_bench import DE, JA, LIMIT, FakeStep, fake_clock, fake_meter, fake_pipeline, offload_meter, write_clip
 
 from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import ClipInput
@@ -38,13 +38,13 @@ def crashing_on(clip_name):
     return build
 
 
-def run_bench(tmp_path, monkeypatch, capsys, args, build=fake_pipeline):
+def run_bench(tmp_path, monkeypatch, capsys, args, build=fake_pipeline, meter=None):
     clips, media = tmp_path / "clips", tmp_path / "media"
     for name in ("a", "b"):
         write_clip(clips, media, name)
     monkeypatch.setattr(bench, "CLIPS_DIR", clips)
     monkeypatch.setattr(bench, "default_pipeline", build)
-    monkeypatch.setattr(bench, "vram_meter", fake_meter({}))
+    monkeypatch.setattr(bench, "vram_meter", meter or fake_meter({}))
     monkeypatch.setattr(bench, "collect_system_info", lambda host=None: SYSTEM)
     code = bench.main([*args, "--media", str(media), "--output", str(tmp_path / "out.json")])
     return code, capsys.readouterr().out
@@ -91,6 +91,16 @@ def test_normal_run_prints_one_block_with_all_fields_and_the_presets_doc_columns
     assert all(set(r["clips"]) == {"a", "b"} and r["settings"]["asr_num_beams"] == 2 for r in reports)
     assert (tmp_path / "out-fast.json").is_file() and (tmp_path / "out-best.json").is_file()
     assert PRESETS_DOC.read_bytes() == doc_before
+
+
+@pytest.mark.parametrize(("extra", "code"), [([], 0), (["--fail-over-limit"], 1)])
+def test_offload_is_warned_in_the_block_and_fails_only_with_fail_over_limit(tmp_path, monkeypatch, capsys, extra, code):
+    meter = offload_meter(10, 6)
+    exit_code, out = run_bench(tmp_path, monkeypatch, capsys, ["--preset", "fast", *extra], meter=meter)
+    block = the_block(out)
+    assert exit_code == code
+    assert "!! offload 4.00GiB on CPU" in block and "partly on the CPU" in block
+    assert compact_json(block)["offload"] is True
 
 
 def test_unexpected_error_still_prints_one_block_with_partial_results(tmp_path, monkeypatch, capsys):
