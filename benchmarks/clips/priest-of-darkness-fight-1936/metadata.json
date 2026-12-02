@@ -1,0 +1,41 @@
+{
+  "name": "priest-of-darkness-fight-1936",
+  "title": "Priest of Darkness (Kochiyama Soshun, 1936), final fight",
+  "source_page_url": "https://commons.wikimedia.org/wiki/File:Priest_of_Darkness_(1936).webm",
+  "original_source": "YouTube video gwH6Tun3cSM, as stated on the Commons page (uploaded to Commons in 2016 by Racconish)",
+  "licence": {
+    "name": "Public domain (Commons template PD-Japan-film)",
+    "url": "https://commons.wikimedia.org/wiki/Template:PD-Japan-film",
+    "proof": {
+      "page": "https://commons.wikimedia.org/wiki/File:Priest_of_Darkness_(1936).webm",
+      "quote": "This pre-1953 Japanese film or image thereof, directed by a person who died more than 38 years ago, is now in the public domain.",
+      "accessed": "2026-12-02"
+    },
+    "reasoning": "Director Sadao Yamanaka died in 1938. The 1936 film left Japanese copyright before 1996, so US copyright was not restored (this is the project's reading of the Commons statement, not legal advice). The Commons page names the author as Sadao Yamanaka and gives no other licence. The file is a 496x360 encode of a YouTube upload, so the picture is soft and dark; check for burned-in subtitles."
+  },
+  "source": {
+    "download_url": "https://upload.wikimedia.org/wikipedia/commons/8/86/Priest_of_Darkness_%281936%29.webm",
+    "size_bytes": 211895188,
+    "sha1": "4240f795dd7be6b494a6230305cb708f8d966f10",
+    "sha1_origin": "Wikimedia Commons API, imageinfo, read 2026-12-02; equals the SHA-1 of the downloaded file",
+    "sha256": "35a342992dc9e76a8032c6f87536618eabefbfa9091f0a1f0cd626fc263016e9",
+    "sha256_status": "computed on 2026-12-02 from the downloaded file, whose SHA-1 and size match the Commons values"
+  },
+  "time_range": {
+    "start": "01:18:00",
+    "end": "01:20:30",
+    "status": "fight checked by frames every 5 s (struggle in a dark house, close exchange, fight in an alley, fight against a wooden lattice) and by an audio tagger and SenseVoice (speech in 64 of 75 two-second windows, impact sounds, no music); the fight spans about 01:17:40 to 01:20:40, the closing music starts at about 01:20:40; not listened to by a human, so the vocalizations are not confirmed"
+  },
+  "covers": {
+    "anime_style_with_music_effects": false,
+    "several_speakers": "expected: the main character and several attackers",
+    "fast_dialogue": false,
+    "quiet": false,
+    "fight_scene": true,
+    "vocalizations": "NOT CONFIRMED. Shouts, grunts and calls during the fight are expected but nobody has listened to the clip. Automated tagging found speech and impact sounds (thumps, slams, slaps); laughter or a scream appeared only at low confidence (CED audio tagger, at most 0.16), and SenseVoice reported no laughter or crying. A human must check whether the clip has gasps, grunts and laughs.",
+    "other": "Live action, 1936 optical sound from a YouTube-sourced encode. A sword-and-fists brawl in a dark house and alley, with thrown objects and clatter under speech. Dark picture, narrow-band noisy sound."
+  },
+  "references": {
+    "status": "none yet: there is no ja.srt or de.srt, so pewpew-syncro-bench skips this clip until they exist"
+  }
+}
