@@ -47,6 +47,7 @@ TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (me
 VRAM_PARTS = ("allocated", "reserved", "device_used")
 OLLAMA_SOURCE = "ollama /api/ps size_vram (maximum seen while polling during the step)"
 POLL_INTERVAL_S = 0.5
+EPISODE_S = 24 * 60
 BLOCK_START = "===== PEWPEW BENCH REPORT ====="
 BLOCK_END = "===== END REPORT ====="
 
@@ -98,6 +99,7 @@ class ClipResult:
     translate: TranslateStats = field(default_factory=TranslateStats)
     vocal_reference: VocalScore | None = None
     vocal_asr: VocalScore | None = None
+    audio_seconds: float | None = None
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -229,6 +231,18 @@ class MeasuredStep:
         return context
 
 
+def _audio_seconds(path: Path | None) -> float | None:
+    """Duration of the extracted WAV, None when there is none or it cannot be read."""
+    if path is None:
+        return None
+    try:
+        import soundfile
+
+        return float(soundfile.info(str(path)).duration)
+    except Exception:  # an unreadable file must not stop the run
+        return None
+
+
 def _join(segments: list[Segment]) -> str:
     return "\n".join(segment.text for segment in segments)
 
@@ -262,6 +276,7 @@ def benchmark_clip(
         ]
         context = PipelineContext(clip_config, segments=list(clip.ja) if translate_only else [])
         context = Pipeline(measured, [] if translate_only else pipeline.checks).run(context, progress)
+        audio_seconds = _audio_seconds(context.audio_path)
     return ClipResult(
         name=clip.name,
         steps=steps,
@@ -273,6 +288,7 @@ def benchmark_clip(
         translate=context.translate_stats,
         vocal_reference=score_reference(clip.annotation) if clip.annotation else None,
         vocal_asr=score_segments(clip.annotation, context.segments) if clip.annotation and not translate_only else None,
+        audio_seconds=audio_seconds,
     )
 
 
@@ -343,6 +359,13 @@ def _vocal_section(reference: VocalScore | None, asr: VocalScore | None) -> dict
     return {"reference": reference.as_dict(), "asr": asr.as_dict() if asr else None}
 
 
+def _factor(audio_seconds: float | None, seconds: float | None) -> float | None:
+    """Realtime factor: seconds of audio per second of processing; None when either is unknown or zero."""
+    if audio_seconds is None or not seconds or seconds <= 0:
+        return None
+    return round(audio_seconds / seconds, 3)
+
+
 def _section(
     steps: list[StepResult],
     cer_value: float,
@@ -350,14 +373,23 @@ def _section(
     timing: dict,
     translate: TranslateStats,
     vocal: dict[str, Any] | None,
+    audio_seconds: float | None,
 ) -> dict[str, Any]:
+    seconds = {step.name: step.seconds for step in steps}
+    total = sum(seconds.values())
     return {
         "cer": round(cer_value, 4),
         "chrf": None if chrf_value is None else round(chrf_value, 2),
         "timing": timing,
         "translate": dataclasses.asdict(translate),
         "vocalization": vocal,
-        "seconds": round(sum(step.seconds for step in steps), 3),
+        "seconds": round(total, 3),
+        "audio_seconds": None if audio_seconds is None else round(audio_seconds, 3),
+        "realtime": {
+            "transcribe": _factor(audio_seconds, seconds.get("transcribe")),
+            "translate": _factor(audio_seconds, seconds.get("translate")),
+            "total": _factor(audio_seconds, total),
+        },
         "over_limit": any(step.over_limit for step in steps),
         "steps": {step.name: _step_dict(step) for step in steps},
     }
@@ -371,6 +403,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.timing,
         result.translate,
         _vocal_section(result.vocal_reference, result.vocal_asr),
+        result.audio_seconds,
     )
 
 
@@ -382,7 +415,8 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
     """Totals over all clips; CER and chrF are computed over the concatenated texts.
 
     Clips without a German reference are left out of chrF; vocalization counts are summed over the
-    clips that have an annotation.
+    clips that have an annotation. The audio seconds are summed only when every clip has them, so the
+    realtime factors are total audio over total step seconds.
     """
     german = [r for r in results if r.de_ref]
     asr = _sum_scores([r.vocal_asr for r in results if r.vocal_asr])
@@ -393,6 +427,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         combine_timing([r.timing for r in results]),
         sum_translate([r.translate for r in results]),
         _vocal_section(_sum_scores([r.vocal_reference for r in results if r.vocal_reference]), asr),
+        None if any(r.audio_seconds is None for r in results) else sum(r.audio_seconds for r in results),
     )
 
 
@@ -463,6 +498,27 @@ def _rate(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.3f}"
 
 
+def _seconds_cell(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:.1f}"
+
+
+def _speed_table(sections: dict[str, dict[str, Any]]) -> str:
+    rows = [
+        [
+            name, _seconds_cell(s["audio_seconds"]),
+            *(_seconds_cell(s["realtime"][key]) for key in ("transcribe", "translate", "total")),
+        ]
+        for name, s in sections.items()
+    ]
+    return format_table(["clip", "audio_s", "rt_transcribe", "rt_translate", "rt_total"], rows)
+
+
+def _episode_minutes(total: dict[str, Any] | None) -> float | None:
+    """Minutes to process a 24-minute episode at the measured total realtime factor."""
+    factor = total["realtime"]["total"] if total else None
+    return EPISODE_S / factor / 60 if factor else None
+
+
 def _vocal_cells(scores: dict[str, Any]) -> list[str]:
     return [
         str(scores["vocalizations"]), _rate(scores["vocalization_recall"]),
@@ -497,7 +553,8 @@ def format_report(report: dict[str, Any]) -> str:
         metric_rows,
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
-    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\n{steps}"
+    speed = _speed_table(sections)
+    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()
@@ -553,6 +610,15 @@ def _clip_cell(section: dict[str, Any] | None) -> str:
     return f"{section['cer']:.3f} / {'n/a' if section['chrf'] is None else format(section['chrf'], '.1f')}"
 
 
+def _episode_line(report: dict[str, Any]) -> str:
+    """Derived line: minutes per 24-minute episode, from the measured total realtime factor."""
+    minutes = _episode_minutes(report["total"])
+    factor = report["total"]["realtime"]["total"]
+    value = "unknown" if minutes is None else f"{minutes:.1f}"
+    basis = "unknown" if factor is None else f"{factor:.1f}"
+    return f"{report['settings']['preset']}: minutes per 24-min episode {value} (derived: 24 min / measured total realtime factor {basis})"
+
+
 def _summary_tables(reports: list[dict[str, Any]]) -> str:
     """Models and results tables with the columns of docs/benchmarks/presets.md."""
     models = [
@@ -585,6 +651,7 @@ def _summary_tables(reports: list[dict[str, Any]]) -> str:
             [name, *(_clip_cell(r["clips"].get(name)) for r in done)] for name in names
         ] + [["TOTAL", *(_clip_cell(r["total"]) for r in done)]]
         parts.append("CER / chrF per clip\n" + format_table(["Clip", *(r["settings"]["preset"] for r in done)], clip_rows))
+        parts.append("\n".join(_episode_line(r) for r in done))
     return "\n\n".join(parts)
 
 
@@ -609,7 +676,7 @@ def render_report(
         f"date: {info('date')}",
         f"presets: {', '.join(r['settings']['preset'] for r in reports) or 'unknown'}",
         f"GPU: {info('gpu')}, VRAM {info('vram_total')}",
-        f"torch: {info('torch')} (HIP {info('torch_hip')}, CUDA {info('torch_cuda')}), ROCm {info('rocm')}",
+        f"torch: {info('torch')} (HIP {info('torch_hip')}, CUDA {info('torch_cuda')}), system ROCm {info('rocm')} (/opt/rocm, not the torch HIP)",
         f"env: {info('env')}",
         f"CPU: {info('cpu_model')}, cores {info('cpu_cores')}, RAM {info('ram_total')}",
         f"OS: {info('os')}",

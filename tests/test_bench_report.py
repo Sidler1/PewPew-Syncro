@@ -1,11 +1,15 @@
 import json
 import re
+import wave
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from test_bench import FakeStep, fake_meter, fake_pipeline, write_clip
+from test_bench import DE, JA, LIMIT, FakeStep, fake_clock, fake_meter, fake_pipeline, write_clip
 
 from pewpew_syncro.benchmarks import bench
+from pewpew_syncro.benchmarks.bench import ClipInput
+from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
 
 PRESETS_DOC = Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "presets.md"
@@ -135,3 +139,58 @@ def test_missing_probe_values_show_unknown(tmp_path, monkeypatch, capsys):
     assert "GPU: unknown, VRAM unknown" in block
     assert "Ollama: unknown" in block
 
+
+
+def write_wav(path, seconds, rate=1000):
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(b"\0\0" * rate * seconds)
+    return path
+
+
+def measure(audio, ticks):
+    """Benchmark one fake clip; `audio` is a WAV path the fake extract_audio step reports, or None."""
+
+    def build(config):
+        pipeline = fake_pipeline(config)
+        pipeline.steps[0] = FakeStep("extract_audio", audio_path=audio)
+        return pipeline
+
+    clip = ClipInput(Path(audio).stem if audio else "none", Path("clip.mkv"), JA, DE)
+    return bench.benchmark_clip(
+        clip, Config(input_video=clip.video), LIMIT, build_pipeline=build, meter=fake_meter({}), clock=fake_clock(*ticks),
+    )
+
+
+def render(results):
+    report = bench.build_report(
+        Config(input_video=Path("clip.mkv"), preset="fast"), 8.0, results, {}, {}, {},
+        datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    return report, bench.render_report(SYSTEM, [report])
+
+
+def test_audio_seconds_and_realtime_factors_per_clip_and_total_and_the_episode_line(tmp_path):
+    pytest.importorskip("soundfile")
+    # a: 10 s of audio, steps 1 + 2 + 4 s; b: 20 s of audio, steps 2 + 4 + 2 s
+    a = measure(write_wav(tmp_path / "a.wav", 10), (0, 1, 1, 3, 3, 7))
+    b = measure(write_wav(tmp_path / "b.wav", 20), (0, 2, 2, 6, 6, 8))
+    report, block = render([a, b])
+    rt = {name: (s["audio_seconds"], s["realtime"]) for name, s in {**report["clips"], "TOTAL": report["total"]}.items()}
+    assert rt["a"] == (10.0, {"transcribe": 5.0, "translate": 2.5, "total": 1.429})
+    assert rt["b"] == (20.0, {"transcribe": 5.0, "translate": 10.0, "total": 2.5})
+    assert rt["TOTAL"] == (30.0, {"transcribe": 5.0, "translate": 5.0, "total": 2.0})
+    assert "TOTAL" in block and "rt_total" in block
+    assert "fast: minutes per 24-min episode 12.0 (derived: 24 min / measured total realtime factor 2.0)" in block
+    assert "system ROCm 6.4.1" in block and "HIP 6.4.1" in block
+
+
+def test_missing_audio_gives_unknown_factors_and_does_not_crash(tmp_path):
+    result = measure(None, (0, 1, 1, 3, 3, 7))
+    report, block = render([result])
+    assert report["total"]["audio_seconds"] is None
+    assert report["total"]["realtime"] == {"transcribe": None, "translate": None, "total": None}
+    assert "minutes per 24-min episode unknown" in block
+    assert json.loads(json.dumps(report))["clips"]["none"]["realtime"]["total"] is None
