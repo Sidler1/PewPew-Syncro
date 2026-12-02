@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pewpew_syncro import glossary
 from pewpew_syncro.config import ASR_BACKENDS, DEFAULT_PRESET, PRESETS, Config
+from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
 from pewpew_syncro.steps.ffmpeg import FfmpegError
@@ -15,6 +16,8 @@ from pewpew_syncro.steps.translate import TranslationError
 from pewpew_syncro.tools import ToolError
 
 # Errors with a message meant for the user; anything else shows a traceback.
+DEFAULT_LIBRARY = Path("library.sqlite3")
+
 EXPECTED_ERRORS = (ToolError, FfmpegError, TranslationError, ValueError, OSError)
 
 
@@ -60,14 +63,32 @@ def build_parser() -> argparse.ArgumentParser:
     add_model_options(parser)
     parser.add_argument("--output-dir", type=Path, default=Config(input_video=Path()).output_dir)
     parser.add_argument("--glossary", type=Path, help="file of fixed term translations, one 'ja = de' per line")
+    parser.add_argument("--series", help="series of the library whose glossary and character register to use")
+    parser.add_argument(
+        "--library", type=Path, default=DEFAULT_LIBRARY, help="series library file (default: %(default)s)"
+    )
     return parser
 
 
+def series_id(library_path: Path, name: str) -> int:
+    """The id of the series called `name`."""
+    if not library_path.is_file():
+        raise FileNotFoundError(f"Series library not found: {library_path}")
+    ids = [series["id"] for series in Library(library_path).list_series() if series["name"] == name]
+    if len(ids) != 1:
+        raise ValueError(f"{'Unknown series' if not ids else 'Several series named'} '{name}' in {library_path}.")
+    return ids[0]
+
+
 def config_from_args(args: argparse.Namespace) -> Config:
+    series = {}
+    if args.series:
+        series = {"series_id": series_id(args.library, args.series), "library_path": args.library}
     return Config(
         input_video=args.input_video,
         output_dir=args.output_dir,
         glossary_path=args.glossary,
+        **series,
         **model_options(args),
     )
 

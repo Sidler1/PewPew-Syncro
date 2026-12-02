@@ -24,6 +24,8 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--translation-model` | preset | Ollama model tag |
 | `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
+| `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
+| `--library` | `library.sqlite3` | Series library file |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
