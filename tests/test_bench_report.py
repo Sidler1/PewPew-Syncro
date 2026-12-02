@@ -277,6 +277,23 @@ def test_unmatched_cue_counts_are_in_the_block_and_the_json_per_clip_and_total()
     assert json.loads(json.dumps(report))["total"]["unmatched_cues"]["empty_span"] == 2
 
 
+def test_asr_filter_counts_are_in_the_block_and_the_json_per_clip_and_total():
+    def build(config):
+        pipeline = fake_pipeline(config)
+        pipeline.steps[1] = FakeStep("transcribe", segments=[Segment(9.5, 10.5, "y")], asr_stats=AsrStats(dropped_segments=3, shortened_segments=1))
+        return pipeline
+
+    clip = ClipInput("a", Path("clip.mkv"), CUES, DE)
+    results = [
+        bench.benchmark_clip(clip, Config(input_video=clip.video), LIMIT, build_pipeline=build, meter=fake_meter({}))
+        for _ in range(2)
+    ]
+    report, block = render(results)
+    assert report["clips"]["a"]["asr_filter"] == {"dropped": 3, "shortened": 1}
+    assert report["total"]["asr_filter"] == {"dropped": 6, "shortened": 2}
+    assert "ASR filter" in block and "dropped  shortened" in block
+
+
 def test_vad_options_reach_the_config_and_the_block(tmp_path, monkeypatch, capsys):
     code, out = run_bench(tmp_path, monkeypatch, capsys, ["--vad-threshold", "0.3", "--vad-pad-ms", "100"])
     block = the_block(out)
