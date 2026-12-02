@@ -6,6 +6,7 @@ import textwrap
 from dataclasses import replace
 
 from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.vocalization import SPEECH
 
 MAX_LINE_CHARS = 42
 MAX_LINES = 2
@@ -41,11 +42,11 @@ def split_long(segment: Segment) -> list[Segment]:
 
 
 def build_cues(segments: list[Segment]) -> list[Segment]:
-    """Drop empty texts, split long ones, enforce minimum duration and no overlap."""
+    """Drop empty texts and vocalizations, split long ones, enforce minimum duration and no overlap."""
     cues = []
     for segment in sorted(segments, key=lambda s: s.start):
         text = " ".join(segment.text.split())
-        if text:
+        if text and segment.kind == SPEECH:
             cues.extend(split_long(replace(segment, text=text)))
 
     result, previous_end = [], 0.0
