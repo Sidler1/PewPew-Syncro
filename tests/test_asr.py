@@ -37,6 +37,24 @@ def test_to_segments_applies_span_offset_and_drops_empty_text():
     ]
 
 
+def test_to_segments_clamps_to_the_span_and_keeps_end_after_start():
+    chunks = [
+        {"timestamp": (1.0, 9.0), "text": "end past the span"},
+        {"timestamp": (7.0, 8.0), "text": "start past the span"},
+    ]
+    assert asr.to_segments(chunks, offset=10.0, span_end=16.0) == [
+        Segment(11.0, 16.0, "end past the span"),
+        Segment(16.0, 16.0, "start past the span"),
+    ]
+
+
+def test_batched_segments_are_clamped_to_their_own_span(monkeypatch):
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4)
+    fake_batched_pipeline(monkeypatch, [(11.0, 18.0, "a"), (21.0, 30.0, "b"), (26.0, 27.0, "c")])
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 30, [(10.0, 16.0), (20.0, 24.0)], config)
+    assert segments == [Segment(11.0, 16.0, "a"), Segment(21.0, 24.0, "b"), Segment(24.0, 24.0, "c")]
+
+
 def test_select_device_falls_back_to_cpu(monkeypatch, caplog):
     fake_torch(monkeypatch, available=False)
     assert asr.select_device("cuda") == "cpu"
