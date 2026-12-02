@@ -17,11 +17,22 @@ class Segment:
 
 
 @dataclass
+class TranslateStats:
+    """Counts of the translate step; `requests` are chat requests."""
+
+    batches: int = 0
+    half_retries: int = 0
+    line_fallbacks: int = 0
+    requests: int = 0
+
+
+@dataclass
 class PipelineContext:
     config: Config
     audio_path: Path | None = None
     segments: list[Segment] = field(default_factory=list)
     translated_segments: list[Segment] = field(default_factory=list)
+    translate_stats: TranslateStats = field(default_factory=TranslateStats)
     srt_path: Path | None = None
     output_video: Path | None = None
     # Intermediate files of optional steps (e.g. TTS, voice separation), by name.

@@ -1,4 +1,5 @@
 import io
+import logging
 import urllib.error
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pytest
 
 from pewpew_syncro.config import Config
 from pewpew_syncro.steps import translate
-from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.steps.base import PipelineContext, Segment, TranslateStats
 
 
 def test_translategemma_prompt_uses_fixed_template_and_numbered_lines():
@@ -119,6 +120,56 @@ def test_falls_back_to_single_segments_on_mismatch(monkeypatch):
     FakeOllama(monkeypatch, reply)
     result = run_step([Segment(0, 1, "a"), Segment(1, 2, "b")])
     assert [s.text for s in result.translated_segments] == ["de:a", "de:b"]
+
+
+def chat_prompts(fake):
+    return [payload["messages"][0]["content"] for url, payload in fake.calls if url.endswith("/api/chat")]
+
+
+def line_count(prompt):
+    return len(prompt.split("\n\n\n", 1)[1].splitlines())
+
+
+def test_parsing_batches_keep_their_prompt_and_log_nothing(monkeypatch, caplog):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    texts = [f"t{i}" for i in range(20)]
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        result = run_step([Segment(i, i + 1, text) for i, text in enumerate(texts)])
+    assert chat_prompts(fake)[0] == translate.build_prompt(texts[:15], "translategemma:12b", "ja", "de")
+    assert result.translate_stats == TranslateStats(batches=2, requests=2)
+    assert caplog.records == []
+
+
+def test_unparsable_batch_is_retried_in_halves_with_their_own_context(monkeypatch, caplog):
+    def reply(prompt):
+        return "garbage" if line_count(prompt) > 10 else numbered_translation(prompt)
+
+    fake = FakeOllama(monkeypatch, reply)
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
+    prompts = chat_prompts(fake)
+    assert [line_count(p) for p in prompts] == [15, 8, 10, 8]
+    assert "1. t5\n2. t6\n3. t7\n4. t8" in prompts[2]
+    assert [s.text for s in result.translated_segments] == [f"de:t{i}" for i in range(20)]
+    assert result.translate_stats == TranslateStats(batches=2, half_retries=1, requests=4)
+    assert len(caplog.records) == 1
+    message = caplog.records[0].getMessage()
+    assert "15 lines" in message and "half-size" in message and "expected 15 numbered lines, found 0" in message
+
+
+def test_halves_that_fail_too_go_line_by_line(monkeypatch, caplog):
+    def reply(prompt):
+        return numbered_translation(prompt) if line_count(prompt) == 1 else "1. only one line"
+
+    fake = FakeOllama(monkeypatch, reply)
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(4)])
+    assert [line_count(p) for p in chat_prompts(fake)] == [4, 2, 1, 1, 4, 1, 1]
+    assert [s.text for s in result.translated_segments] == [f"de:t{i}" for i in range(4)]
+    assert result.translate_stats == TranslateStats(batches=1, half_retries=1, line_fallbacks=2, requests=7)
+    stages = ["half-size" in r.getMessage() for r in caplog.records]
+    assert stages == [True, False, False]
+    assert [r.levelno for r in caplog.records] == [logging.WARNING] * 3
 
 
 def test_unloads_model_when_translation_fails(monkeypatch):
