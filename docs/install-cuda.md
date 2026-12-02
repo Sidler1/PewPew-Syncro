@@ -8,6 +8,7 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 | PyTorch + CUDA libraries | torch 2.15.0, `cu132` wheels | `uv sync --extra cuda` |
 | Python | 3.12 | uv downloads it |
 | ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
+| faster-whisper, ctranslate2, cuBLAS, cuDNN | faster-whisper 1.2.1, ctranslate2 4.9.1, `nvidia-cublas-cu12` 12.x, `nvidia-cudnn-cu12` 9.x | `uv sync --extra cuda` |
 | Ollama | 0.40.19 or newer | system |
 | Translation models | `qwen3.5:9b` (6.6 GB, preset `best`), `translategemma:4b` (3.3 GB, preset `fast`) | `ollama pull` |
 
@@ -64,3 +65,20 @@ uv run --extra cuda pewpew-syncro --help
 The first command must print a CUDA version, `True` and your GPU name. `ollama list` must show `qwen3.5:9b` and `translategemma:4b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
 
 The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.
+
+## ASR backend (ctranslate2)
+
+The `cuda` extra also installs faster-whisper, ctranslate2 and the CUDA 12 cuBLAS and cuDNN 9 libraries, so nothing else is needed. Enable the backend per run with `--asr-backend ctranslate2`; the values and compute types are in [usage.md](usage.md#asr-backend):
+
+```bash
+uv run --extra cuda pewpew-syncro video.mkv --asr-backend ctranslate2
+```
+
+**The default stays `transformers`**, because the comparison on an NVIDIA GPU is still to be done. To run it, fetch the clips and pull the translation model once (see [bench.md](benchmarks/bench.md)), then run the benchmark with each backend:
+
+```bash
+uv run --extra cuda pewpew-syncro-bench --asr-backend transformers --output benchmarks/results/asr-transformers.json
+uv run --extra cuda pewpew-syncro-bench --asr-backend ctranslate2 --output benchmarks/results/asr-ctranslate2.json
+```
+
+Compare `total.cer`, `total.steps.transcribe.seconds` and `total.steps.transcribe.vram_gib` of the two files (add `--preset fast` to both for the `fast` preset). `ctranslate2` may become the CUDA default if its CER stays within 0.5 points (0.005 in `total.cer`) of `transformers`.
