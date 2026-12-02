@@ -1,4 +1,4 @@
-"""Series library: glossary, character register and pending suggestions per series, in one SQLite file."""
+"""Series library: glossary, character register, pending suggestions and audio fingerprints per series, in one SQLite file."""
 
 from __future__ import annotations
 
@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS suggestions (
 CREATE TABLE IF NOT EXISTS rejected (
     series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
     kind TEXT NOT NULL, ja TEXT NOT NULL, PRIMARY KEY (series_id, kind, ja)
+);
+CREATE TABLE IF NOT EXISTS fingerprints (
+    id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    episode TEXT NOT NULL, region TEXT NOT NULL, data BLOB NOT NULL, UNIQUE (series_id, episode, region)
 );
 """
 
@@ -220,6 +224,28 @@ class Library:
         if not rows:
             raise KeyError(f"Unknown suggestion {suggestion_id}.")
         return rows[0]
+
+    # Audio fingerprints, see fingerprint.py
+
+    def save_fingerprint(self, series_id: int, episode: str, region: str, data: bytes) -> None:
+        """Store the fingerprint of a region of an episode; an earlier one of the same episode is replaced."""
+        with self._db() as db:
+            self._require_series(db, series_id)
+            db.execute(
+                "INSERT OR REPLACE INTO fingerprints (series_id, episode, region, data) VALUES (?, ?, ?, ?)",
+                (series_id, episode, region, data),
+            )
+
+    def fingerprints(self, series_id: int, region: str, exclude_episode: str, limit: int) -> list[bytes]:
+        """The newest fingerprints of a region of the series, not those of `exclude_episode`."""
+        with self._db() as db:
+            self._require_series(db, series_id)
+            rows = db.execute(
+                "SELECT data FROM fingerprints WHERE series_id = ? AND region = ? AND episode != ?"
+                " ORDER BY id DESC LIMIT ?",
+                (series_id, region, exclude_episode, limit),
+            )
+            return [bytes(row["data"]) for row in rows]
 
     # Translation
 
