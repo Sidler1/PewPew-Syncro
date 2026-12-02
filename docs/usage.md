@@ -27,6 +27,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
 | `--opening`, `--ending` | none | Opening or ending to skip as `START-END`, seconds or mm:ss, see [Skipping opening and ending](#skipping-opening-and-ending) |
+| `--import-characters` | none | Character list file to add to `--series` as suggestions instead of processing a video, see [Series](#series) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -105,6 +106,8 @@ uv run --extra rocm pewpew-syncro video.mkv --series "My Show" --library web-job
 - **Storage:** one SQLite file. The web server keeps it at `<jobs-dir>/library.sqlite3` (`web-jobs/library.sqlite3` by default). The command line never creates it or a series: create and edit series in the [web interface](web.md#series-library), then point `--library` at that file. A missing file, an unknown name or a name used by several series stops the run before any step.
 - **Translation:** the series glossary is merged with `--glossary` (the series wins) and the register notes are added to the prompt, see [features/glossary.md](features/glossary.md#series).
 - **Suggestions:** the `suggest` step stores new names and terms as pending suggestions; confirm or reject them in the web interface. A failure of this step is only logged.
+
+To add the characters of a list file (TSV, CSV or JSON, format in [features/glossary.md](features/glossary.md#character-list-import)) as pending suggestions, run `pewpew-syncro --import-characters cast.tsv --series "My Show" --library web-jobs/library.sqlite3`. No video is processed; confirm or reject the suggestions in the web interface.
 
 Speakers and voices are not part of the series library yet.
 
