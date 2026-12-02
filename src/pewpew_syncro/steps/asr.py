@@ -85,9 +85,12 @@ def _speech_spans(audio: Any) -> list[tuple[float, float]]:
     import torch
     from silero_vad import get_speech_timestamps, load_silero_vad
 
+    threads = torch.get_num_threads()
+    model = load_silero_vad()
+    torch.set_num_threads(threads)  # loading the VAD sets torch to one thread, which slows Whisper on the CPU
     spans = get_speech_timestamps(
         torch.from_numpy(audio),
-        load_silero_vad(),
+        model,
         sampling_rate=SAMPLE_RATE,
         return_seconds=True,
         max_speech_duration_s=MAX_SPAN_SECONDS,
