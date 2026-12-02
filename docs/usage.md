@@ -46,19 +46,13 @@ uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 
 ## Glossary
 
-A glossary pins how terms are translated, for example names. It is a UTF-8 text file with one `japanese = german` pair per line. The line is split at the first `=`; blank lines and lines starting with `#` are ignored, and the last entry wins when a term appears twice.
-
-```text
-# names
-桃太郎 = Momotaro
-鬼ヶ島 = Onigashima
-```
+`--glossary FILE` pins term translations (one `japanese = german` pair per line):
 
 ```bash
 uv run --extra rocm pewpew-syncro video.mkv --glossary glossary.txt
 ```
 
-For each translation request only the entries whose Japanese term occurs in the batch or in its context lines (longer terms first) are added to the prompt. TranslateGemma reads at most 2048 input tokens, so entries that would not fit next to the subtitle lines are left out (logged at debug level). A missing file, a line without `=` or an empty side stops the run before any step starts, with the file and line number in the message.
+Format, entry selection and prompt budget: [features/glossary.md](features/glossary.md).
 
 ## Outputs
 

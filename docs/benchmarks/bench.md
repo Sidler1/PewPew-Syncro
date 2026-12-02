@@ -28,7 +28,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
-| `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable) |
+| `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
 | `--label NAME` | Name of the settings preset, stored in the JSON |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit |
@@ -67,6 +67,17 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `over_limit` | `true` when any step of any clip is above the limit |
 
 A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `seconds` (sum of the steps), `over_limit` and `steps`. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source` and `over_limit`. `vram_bytes` and `vram_gib` are `null` when nothing could be measured.
+
+## Glossary comparison
+
+`--glossary` adds each clip's `glossary.txt` to the translation prompt ([features/glossary.md](../features/glossary.md)). To see its effect, run twice with the same settings and compare `total.chrf` and the `chrf` of each clip:
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --label no-glossary
+uv run --extra rocm pewpew-syncro-bench --label glossary --glossary
+```
+
+The German side of the clip glossaries is copied from `de.srt`, the chrF reference. The glossary therefore hands the metric some of its answer: the gain shows that the terms are applied, not how much better the German is in general.
 
 ## Reading the numbers
 

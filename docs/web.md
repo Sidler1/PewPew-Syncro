@@ -28,7 +28,7 @@ There is no login. Use a non-local `--host` (for example `0.0.0.0`) only on a tr
 
 1. Choose a video file.
 2. Choose the source (spoken) and target (subtitle) language. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`.
-3. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [Glossary](usage.md#glossary). It is uploaded first (at most 1 MiB), then the video.
+3. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [features/glossary.md](features/glossary.md). It is uploaded first (at most 1 MiB), then the video.
 4. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
 
 The job table below refreshes every 2 seconds, newest job first:
