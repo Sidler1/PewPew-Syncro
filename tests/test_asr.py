@@ -455,3 +455,41 @@ def test_transcribe_records_vad_spans_and_marks_spans_without_text(monkeypatch):
     assert result.asr_stats.vad_spans == spans
     assert result.asr_stats.empty_spans == [(6.0, 9.0)]
     assert result.segments == [Segment(1.5, 2.0, "x")]
+
+
+def test_filter_collapses_a_phrase_repeated_three_times_and_counts_it():
+    segments = [Segment(0.0, 5.0, "待って待って待って待って、行くぞ"), Segment(6.0, 8.0, "そうだね、そうだね")]
+    kept, dropped, shortened = asr.filter_hallucinations(segments)
+    assert [s.text for s in kept] == ["待って、行くぞ", "そうだね、そうだね"]
+    assert (dropped, shortened) == (0, 1)
+
+
+def test_filter_drops_the_same_text_right_after_the_previous_segment_only():
+    segments = [
+        Segment(0.0, 2.0, "行くぞ！"),
+        Segment(3.0, 4.0, "行くぞ"),  # same text, 1 s later: dropped
+        Segment(10.0, 11.0, "行くぞ"),  # same text, 6 s later: kept
+    ]
+    kept, dropped, shortened = asr.filter_hallucinations(segments)
+    assert kept == [segments[0], segments[2]]
+    assert (dropped, shortened) == (1, 0)
+
+
+def test_filter_drops_known_outro_hallucinations():
+    segments = [Segment(0.0, 2.0, "ありがとう"), Segment(20.0, 22.0, "ご視聴ありがとうございました。"), Segment(30.0, 31.0, "チャンネル登録")]
+    kept, dropped, _ = asr.filter_hallucinations(segments)
+    assert kept == [segments[0]]
+    assert dropped == 2
+
+
+def test_filter_leaves_vocalizations_alone():
+    shouts = [Segment(0.0, 1.0, "ははは", "vocalization"), Segment(1.5, 2.5, "くっ", "vocalization"), Segment(3.0, 4.0, "くっ", "vocalization")]
+    assert asr.filter_hallucinations(shouts) == (shouts, 0, 0)
+
+
+def test_transcribe_filters_segments_and_records_the_counts(monkeypatch):
+    found = [Segment(1.0, 2.0, "行くぞ行くぞ行くぞ"), Segment(2.5, 3.0, "行くぞ"), Segment(3.5, 4.0, "チャンネル登録")]
+    step, context, _ = run_transcribe(monkeypatch, lambda *a: found)
+    result = step().run(context)
+    assert result.segments == [Segment(1.0, 2.0, "行くぞ")]
+    assert (result.asr_stats.dropped_segments, result.asr_stats.shortened_segments) == (2, 1)

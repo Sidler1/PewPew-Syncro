@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import gc
 import logging
+import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -51,6 +53,50 @@ def to_segments(chunks: list[dict], offset: float, span_end: float) -> list[Segm
         end = span_end if end is None else min(offset + end, span_end)
         segments.append(Segment(start, max(end, start, offset), text, vocalization.classify(text)))
     return segments
+
+
+def _normalise(text: str) -> str:
+    """NFKC without whitespace and punctuation, for comparing texts."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(char for char in text if not char.isspace() and unicodedata.category(char)[0] != "P")
+
+
+# Known Whisper outro hallucinations on Japanese audio, in normalised form.
+_OUTRO_HALLUCINATIONS = {
+    _normalise(text)
+    for text in (
+        "ご視聴ありがとうございました",
+        "ご視聴ありがとうございます",
+        "ご清聴ありがとうございました",
+        "最後までご視聴いただきありがとうございました",
+        "チャンネル登録",
+        "チャンネル登録お願いします",
+    )
+}
+DUPLICATE_GAP_SECONDS = 2.5  # same text this close after the previous segment is a repeat
+_REPEATED_PHRASE = re.compile(r"(.+?)\1{2,}", re.DOTALL)
+
+
+def filter_hallucinations(segments: list[Segment]) -> tuple[list[Segment], int, int]:
+    """Collapse phrases repeated 3+ times, drop outro hallucinations and repeats of the previous segment.
+
+    Returns the kept segments and the counts of dropped and shortened segments. Vocalizations stay as they are.
+    """
+    kept: list[Segment] = []
+    dropped = shortened = 0
+    for segment in segments:
+        if segment.kind != vocalization.VOCALIZATION:
+            text = _REPEATED_PHRASE.sub(r"\1", segment.text)
+            key = _normalise(text)
+            repeat = bool(kept) and key == _normalise(kept[-1].text) and segment.start - kept[-1].end <= DUPLICATE_GAP_SECONDS
+            if key in _OUTRO_HALLUCINATIONS or repeat:
+                dropped += 1
+                continue
+            if text != segment.text:
+                shortened += 1
+                segment = replace(segment, text=text)
+        kept.append(segment)
+    return kept, dropped, shortened
 
 
 def select_device(requested: str) -> str:
@@ -345,5 +391,6 @@ class Transcribe:
         finally:
             del asr
             release_gpu_memory()
-        stats = AsrStats(spans, empty_spans(spans, segments))
+        segments, dropped, shortened = filter_hallucinations(segments)
+        stats = AsrStats(spans, empty_spans(spans, segments), dropped, shortened)
         return replace(context, segments=segments, asr_stats=stats)

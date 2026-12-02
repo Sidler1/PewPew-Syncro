@@ -44,6 +44,7 @@ DEFAULT_VRAM_LIMIT_GB = 8.0
 TRANSLATE_COLUMNS = {"batch": "batches", "half": "half_retries", "fb": "line_fallbacks", "req": "requests"}
 STAGE_ONE = ("extract_audio", "transcribe", "translate")
 UNMATCHED_CLASSES = {"no VAD span": "no_vad_span", "span, empty text": "empty_span", "text, unmatched": "text_unmatched"}
+FILTER_COUNTS = ("dropped", "shortened")  # segments the post-ASR hallucination filter removed or collapsed
 TORCH_STEPS = frozenset({"transcribe"})
 OLLAMA_STEPS = frozenset({"translate"})
 TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)"
@@ -114,6 +115,7 @@ class ClipResult:
     vocal_asr: VocalScore | None = None
     audio_seconds: float | None = None
     unmatched_cues: dict[str, int] = field(default_factory=lambda: dict.fromkeys(UNMATCHED_CLASSES.values(), 0))
+    asr_filter: dict[str, int] = field(default_factory=lambda: dict.fromkeys(FILTER_COUNTS, 0))
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -375,6 +377,10 @@ def benchmark_clip(
         vocal_asr=score_segments(clip.annotation, context.segments) if clip.annotation and not translate_only else None,
         audio_seconds=audio_seconds,
         unmatched_cues=classify_unmatched(clip.ja, context.segments, context.asr_stats),
+        asr_filter={
+            "dropped": context.asr_stats.dropped_segments,
+            "shortened": context.asr_stats.shortened_segments,
+        },
     )
 
 
@@ -466,6 +472,7 @@ def _section(
     vocal: dict[str, Any] | None,
     audio_seconds: float | None,
     unmatched_cues: dict[str, int],
+    asr_filter: dict[str, int],
 ) -> dict[str, Any]:
     seconds = {step.name: step.seconds for step in steps}
     total = sum(seconds.values())
@@ -474,6 +481,7 @@ def _section(
         "chrf": None if chrf_value is None else round(chrf_value, 2),
         "timing": timing,
         "unmatched_cues": unmatched_cues,
+        "asr_filter": asr_filter,
         "translate": dataclasses.asdict(translate),
         "vocalization": vocal,
         "seconds": round(total, 3),
@@ -499,6 +507,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         _vocal_section(result.vocal_reference, result.vocal_asr),
         result.audio_seconds,
         result.unmatched_cues,
+        result.asr_filter,
     )
 
 
@@ -524,6 +533,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         _vocal_section(_sum_scores([r.vocal_reference for r in results if r.vocal_reference]), asr),
         None if any(r.audio_seconds is None for r in results) else sum(r.audio_seconds for r in results),
         {key: sum(r.unmatched_cues[key] for r in results) for key in UNMATCHED_CLASSES.values()},
+        {key: sum(r.asr_filter[key] for r in results) for key in FILTER_COUNTS},
     )
 
 
@@ -615,6 +625,11 @@ def _unmatched_table(sections: dict[str, dict[str, Any]]) -> str:
     return format_table(["clip", *UNMATCHED_CLASSES], rows)
 
 
+def _filter_table(sections: dict[str, dict[str, Any]]) -> str:
+    rows = [[name, *(str(s["asr_filter"][key]) for key in FILTER_COUNTS)] for name, s in sections.items()]
+    return format_table(["clip", *FILTER_COUNTS], rows)
+
+
 def _episode_minutes(total: dict[str, Any] | None) -> float | None:
     """Minutes to process a 24-minute episode at the measured total realtime factor."""
     factor = total["realtime"]["total"] if total else None
@@ -657,7 +672,7 @@ def format_report(report: dict[str, Any]) -> str:
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections)
-    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
+    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()

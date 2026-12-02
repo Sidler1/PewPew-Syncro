@@ -82,6 +82,16 @@ Silero VAD cuts the audio into speech spans before Whisper runs. Two `Config` fi
 
 The defaults are Silero's own, so the pipeline behaves as before unless you change them. The main command has no option for them; the [benchmark](benchmarks/bench.md) sets them with `--vad-threshold` and `--vad-pad-ms` to compare values. A value outside the range is rejected when the `Config` is built.
 
+### Hallucination filter
+
+After recognition, on both backends, the transcribe step cleans the segments before translation:
+
+- A phrase repeated three or more times in a row inside a segment is collapsed to one copy.
+- A segment with the same text as the previous kept segment, starting within 2.5 s of its end, is dropped.
+- A segment that only holds a known Whisper outro hallucination (`ご視聴ありがとうございました`, `チャンネル登録` and a few similar) is dropped.
+
+Texts are compared without whitespace and punctuation. [Vocalizations](#vocalizations) are never changed or dropped. The counts of dropped and shortened segments are in `AsrStats`; the [benchmark](benchmarks/bench.md) report prints them per clip.
+
 ### VRAM on 16 GB cards
 
 The defaults (greedy, batch size 2) are chosen to fit a 16 GB card: the fp16 Whisper model takes about 3 GB and the decoder cache grows with beams times batch size. Increase them one at a time and watch the VRAM use; if recognition runs out of memory, go back to `--asr-beams 1` and lower `--asr-batch-size`. Whisper is released before the translation model is loaded, so the two never share the card.

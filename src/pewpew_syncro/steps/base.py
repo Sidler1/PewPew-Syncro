@@ -35,11 +35,14 @@ class AsrStats:
     """Spans of the transcribe step in seconds on the source timeline.
 
     `vad_spans` are the speech spans given to Whisper (after the skip ranges were cut out);
-    `empty_spans` are those of them that produced no text.
+    `empty_spans` are those of them that produced no text. `dropped_segments` and `shortened_segments`
+    count what the hallucination filter removed or collapsed.
     """
 
     vad_spans: list[tuple[float, float]] = field(default_factory=list)
     empty_spans: list[tuple[float, float]] = field(default_factory=list)
+    dropped_segments: int = 0
+    shortened_segments: int = 0
 
 
 @dataclass
