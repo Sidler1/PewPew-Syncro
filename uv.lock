@@ -688,6 +688,7 @@ cuda = [
 ]
 rocm = [
     { name = "rocm-sdk-core" },
+    { name = "rocm-sdk-device-gfx1200" },
     { name = "rocm-sdk-device-gfx1201" },
     { name = "rocm-sdk-libraries" },
     { name = "torch", version = "2.15.0+rocm7.14", source = { registry = "https://download.pytorch.org/whl/rocm7.14" } },
@@ -722,6 +723,7 @@ requires-dist = [
     { name = "rocm-sdk-device-gfx1100", marker = "extra == 'rocm-gfx110x'", specifier = "==7.14.*", index = "https://download.pytorch.org/whl/rocm7.14", conflict = { package = "pewpew-syncro", extra = "rocm-gfx110x" } },
     { name = "rocm-sdk-device-gfx1101", marker = "extra == 'rocm-gfx110x'", specifier = "==7.14.*", index = "https://download.pytorch.org/whl/rocm7.14", conflict = { package = "pewpew-syncro", extra = "rocm-gfx110x" } },
     { name = "rocm-sdk-device-gfx1102", marker = "extra == 'rocm-gfx110x'", specifier = "==7.14.*", index = "https://download.pytorch.org/whl/rocm7.14", conflict = { package = "pewpew-syncro", extra = "rocm-gfx110x" } },
+    { name = "rocm-sdk-device-gfx1200", marker = "extra == 'rocm'", specifier = "==7.14.*", index = "https://download.pytorch.org/whl/rocm7.14", conflict = { package = "pewpew-syncro", extra = "rocm" } },
     { name = "rocm-sdk-device-gfx1201", marker = "extra == 'rocm'", specifier = "==7.14.*", index = "https://download.pytorch.org/whl/rocm7.14", conflict = { package = "pewpew-syncro", extra = "rocm" } },
     { name = "rocm-sdk-libraries", marker = "extra == 'rocm'", specifier = "==7.14.*", index = "https://download.pytorch.org/whl/rocm7.14", conflict = { package = "pewpew-syncro", extra = "rocm" } },
     { name = "rocm-sdk-libraries", marker = "extra == 'rocm-gfx110x'", specifier = "==7.14.*", index = "https://download.pytorch.org/whl/rocm7.14", conflict = { package = "pewpew-syncro", extra = "rocm-gfx110x" } },
@@ -1017,6 +1019,18 @@ dependencies = [
 wheels = [
     { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_device_gfx1102-7.14.1-py3-none-linux_x86_64.whl" },
     { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_device_gfx1102-7.14.1-py3-none-win_amd64.whl" },
+]
+
+[[package]]
+name = "rocm-sdk-device-gfx1200"
+version = "7.14.1"
+source = { registry = "https://download.pytorch.org/whl/rocm7.14" }
+dependencies = [
+    { name = "rocm-sdk-libraries" },
+]
+wheels = [
+    { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_device_gfx1200-7.14.1-py3-none-linux_x86_64.whl" },
+    { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_device_gfx1200-7.14.1-py3-none-win_amd64.whl" },
 ]
 
 [[package]]

@@ -31,10 +31,11 @@ After step 6 runs need no Hugging Face access: Whisper loads from the local cach
 
 ## Verified on hardware
 
-Nothing has been run on real AMD hardware yet, and no benchmark result is documented.
+- RDNA4 gfx1201 (`rocm`, RX 9070): runs both presets; the checked results are in [presets.md](benchmarks/presets.md).
+- RDNA4 gfx1200 (`rocm`, RX 9060 / 9060 XT): the lock resolves. It has not been run on real hardware. It uses its own native device wheel, so `HSA_OVERRIDE_GFX_VERSION` is not needed.
+- RDNA3 gfx1100, gfx1101, gfx1102 (`rocm-gfx110x`): the lock resolves. It has not been run on real hardware.
 
-- RDNA4 (`rocm`, gfx1201): listed as supported upstream and the lock resolves. The wheels were not installed on a GPU and the pipeline was not run.
-- RDNA3 (`rocm-gfx110x`): the lock resolves. It has not been run on real hardware.
+The 8 GB run of both presets (RX 9060 XT) is pending, see [presets.md](benchmarks/presets.md#pending); the command is `uv run --extra rocm pewpew-syncro-bench --preset fast best`.
 
 ## 1. Kernel driver
 
@@ -50,12 +51,12 @@ Pick the extra for your GPU. Use it in every `uv sync` and `uv run` below.
 
 | GPU family | Chips | Extra |
 | --- | --- | --- |
-| RDNA4 | gfx1201 (RX 9070 / 9070 XT) | `rocm` |
+| RDNA4 | gfx1200 (RX 9060 / 9060 XT), gfx1201 (RX 9070 / 9070 XT) | `rocm` |
 | RDNA3 | gfx1100, gfx1101, gfx1102 (RX 7600 to RX 7900 series) | `rocm-gfx110x` |
 
 The `rocm`, `rocm-gfx110x` and `cuda` extras exclude each other. Each ROCm extra installs only the device wheels of its chips.
 
-**Other AMD GPUs are not supported**, including other RDNA4 chips such as gfx1200. To request support, open an issue on the project repository with the GPU name and its gfx target (`rocminfo | grep gfx`).
+**Other AMD GPUs are not supported.** To request support, open an issue on the project repository with the GPU name and its gfx target (`rocminfo | grep gfx`).
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh

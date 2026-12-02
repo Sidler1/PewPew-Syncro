@@ -21,7 +21,7 @@ The repository contains none of these packages or models. `uv sync` installs the
 | `triton-rocm` 3.9.0 | rocm, rocm-gfx110x | MIT | wheel metadata | Compatible |
 | `rocm-sdk-core` 7.14.* | rocm, rocm-gfx110x | Mixed; the wheel metadata has no license field. The license files inside are MIT, NCSA and Apache-2.0 with LLVM exception | wheel from repo.amd.com | Those three are compatible. **Unclear** for the rest of the wheel, which was not audited file by file |
 | `rocm-sdk-libraries` 7.14.* | rocm, rocm-gfx110x | **Unclear**: no license field and no license file in the wheel | wheel from repo.amd.com | **Unclear**. The ROCm sources are published by AMD under licenses such as MIT, but the binary wheel does not say so |
-| `rocm-sdk-device-gfx1201`, `-gfx1100`, `-gfx1101`, `-gfx1102` 7.14.* | rocm, rocm-gfx110x | **Unclear**: no license field and no license file in the `gfx1201` wheel; the others were not opened | wheel from repo.amd.com | **Unclear** |
+| `rocm-sdk-device-gfx1200`, `-gfx1201`, `-gfx1100`, `-gfx1101`, `-gfx1102` 7.14.* | rocm, rocm-gfx110x | **Unclear**: no license field and no license file in the `gfx1201` wheel; the others were not opened | wheel from repo.amd.com | **Unclear** |
 | `faster-whisper` 1.2.1 | cuda | MIT | PyPI, GitHub `LICENSE` | Compatible |
 | `ctranslate2` 4.9.1 | cuda | MIT | PyPI, GitHub `LICENSE` | Compatible. The libraries bundled in its wheel were not audited |
 | `nvidia-cublas-cu12` 12.* | cuda | **NVIDIA proprietary** (`LicenseRef-NVIDIA-Proprietary`, the CUDA End User License Agreement in the wheel) | PyPI, wheel `License.txt` | **Not GPL-compatible.** It is not free software and cannot be relicensed under the GPL |
