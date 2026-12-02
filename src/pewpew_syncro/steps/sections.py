@@ -1,4 +1,4 @@
-"""Detect the opening and ending of an episode from its chapter titles."""
+"""Detect the opening and ending of an episode: from its chapter titles, or as music recurring in the series."""
 
 from __future__ import annotations
 
@@ -6,9 +6,12 @@ import json
 import logging
 import re
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
+from pewpew_syncro import fingerprint
+from pewpew_syncro.library import Library
 from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps.base import PipelineContext
 from pewpew_syncro.tools import check_ffmpeg
@@ -84,4 +87,21 @@ def detect_chapters(context: PipelineContext) -> list[SkipRange]:
         return chapter_ranges(read_chapters(ffprobe, context.config.input_video))
     except (OSError, RuntimeError, ValueError) as err:
         log.warning("Chapter detection skipped: %s", err)
+        return []
+
+
+def detect_recurring(context: PipelineContext) -> list[SkipRange]:
+    """Skip detector for the pipeline: opening and ending as music that recurs in the series' other episodes.
+
+    Needs a series and the extracted audio. It always stores the episode's fingerprints for the later
+    episodes; the pipeline prefers manual and chapter ranges over the ones found here.
+    """
+    config = context.config
+    if config.series_id is None or context.audio_path is None:
+        return []
+    try:
+        library = Library(config.library_path)
+        return fingerprint.detect_file(context.audio_path, library, config.series_id, config.input_video.name)
+    except (OSError, RuntimeError, ValueError, KeyError, sqlite3.Error) as err:
+        log.warning("Recurring music detection skipped: %s", err)
         return []

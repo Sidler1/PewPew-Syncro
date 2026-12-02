@@ -11,7 +11,7 @@ from pewpew_syncro.config import Config
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import PipelineContext, Step
 from pewpew_syncro.steps.ffmpeg import ExtractAudio, MuxSubtitles
-from pewpew_syncro.steps.sections import detect_chapters
+from pewpew_syncro.steps.sections import detect_chapters, detect_recurring
 from pewpew_syncro.steps.subtitles import WriteSrt
 from pewpew_syncro.steps.suggest import Suggest
 from pewpew_syncro.steps.translate import Translate
@@ -88,7 +88,7 @@ def default_pipeline(config: Config) -> Pipeline:
         steps.append(Suggest())
     return Pipeline(
         steps,
-        detectors=[detect_chapters],
+        detectors=[detect_chapters, detect_recurring],
         checks=[
             check_ffmpeg,
             partial(check_asr_model, config),
