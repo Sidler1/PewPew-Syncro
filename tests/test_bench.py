@@ -30,6 +30,18 @@ class FakeStep:
         return replace(context, **self.changes)
 
 
+class SeenSegments(FakeStep):
+    """A step that records the segments it received."""
+
+    def __init__(self, name, seen, **changes):
+        super().__init__(name, **changes)
+        self.seen = seen
+
+    def run(self, context):
+        self.seen.append(context.segments)
+        return super().run(context)
+
+
 def fake_pipeline(config):
     steps = [
         FakeStep("extract_audio"),
@@ -70,6 +82,24 @@ def test_benchmark_clip_measures_stage_one_steps_only():
     assert result.steps[2].vram_bytes == 9 * GIB
 
 
+def test_translate_only_runs_just_translate_on_the_reference_cues():
+    steps = []
+
+    def pipeline(config):
+        built = fake_pipeline(config)
+        built.steps[2] = SeenSegments("translate", steps, translated_segments=DE)
+        return built
+
+    clip = ClipInput("clip-a", VIDEO, JA, DE)
+    result = bench.benchmark_clip(
+        clip, Config(input_video=VIDEO), LIMIT,
+        build_pipeline=pipeline, meter=fake_meter({}), clock=fake_clock(0, 1), translate_only=True,
+    )
+    assert [s.name for s in result.steps] == ["translate"]
+    assert steps == [JA]
+    assert bench.clip_section(result)["chrf"] == 100.0
+
+
 def test_benchmark_clip_scores_against_references():
     result = run_clip({}, fake_clock(*range(6)))
     section = bench.clip_section(result)
@@ -94,7 +124,7 @@ def test_report_has_settings_backend_clips_and_total():
     assert report["settings"]["asr_model"] == "openai/whisper-large-v3-turbo"
     assert report["timestamp"] == "2026-12-01T12:00:00+00:00"
     assert report["settings"]["asr_num_beams"] == 3
-    assert report["settings"]["translation_model"] == "translategemma:12b"
+    assert report["settings"]["translation_model"] == "translategemma:4b"
     assert "input_video" not in report["settings"]
     assert report["backend"] == {"torch": "2.15.0"}
     assert set(report["clips"]) == {"clip-a"}
@@ -293,6 +323,15 @@ def test_find_clips_skips_unfetched_and_clips_without_references(tmp_path):
     assert "fetched" in skipped["not-fetched"]
     assert "ja.srt" in skipped["empty-ja"]
     assert "de.srt" in skipped["no-de"]
+
+
+def test_find_clips_translate_only_needs_no_media(tmp_path):
+    clips, media = tmp_path / "clips", tmp_path / "media"
+    write_clip(clips, media, "not-fetched", fetched=False)
+    assert bench.find_clips(clips, media)[0] == []
+    found, skipped = bench.find_clips(clips, media, translate_only=True)
+    assert [clip.name for clip in found] == ["not-fetched"]
+    assert skipped == {}
 
 
 def test_find_clips_honours_the_subset(tmp_path):

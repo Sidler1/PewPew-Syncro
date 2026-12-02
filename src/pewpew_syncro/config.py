@@ -9,18 +9,19 @@ from pathlib import Path
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 DEFAULT_PRESET = "best"
 # Greedy decoding and small batches keep VRAM use low; beams multiply the decoder cache.
+# Both translation models fit 8 GB with their KV cache; translategemma:12b does not and is opt-in.
 PRESETS: dict[str, dict[str, str | int]] = {
     "best": {
         "asr_model": "openai/whisper-large-v3",
         "asr_num_beams": 1,
         "asr_batch_size": 2,
-        "translation_model": "translategemma:12b",
+        "translation_model": "qwen3.5:9b",
     },
     "fast": {
         "asr_model": "openai/whisper-large-v3-turbo",
         "asr_num_beams": 1,
         "asr_batch_size": 2,
-        "translation_model": "translategemma:12b",
+        "translation_model": "translategemma:4b",
     },
 }
 
