@@ -27,7 +27,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
 | `--opening`, `--ending` | none | Opening or ending to skip as `START-END`, seconds or mm:ss, see [Skipping opening and ending](#skipping-opening-and-ending) |
-| `--import-characters` | none | Character list file to add to `--series` as suggestions instead of processing a video, see [Series](#series) |
+| `--import-characters` | none | Character list file (TSV, CSV or JSON) to add to `--series` as pending suggestions instead of processing a video, see [Series](#series) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -107,7 +107,7 @@ uv run --extra rocm pewpew-syncro video.mkv --series "My Show" --library web-job
 - **Translation:** the series glossary is merged with `--glossary` (the series wins) and the register notes are added to the prompt, see [features/glossary.md](features/glossary.md#series).
 - **Suggestions:** the `suggest` step stores new names and terms as pending suggestions; confirm or reject them in the web interface. A failure of this step is only logged.
 
-To add the characters of a list file (TSV, CSV or JSON, format in [features/glossary.md](features/glossary.md#character-list-import)) as pending suggestions, run `pewpew-syncro --import-characters cast.tsv --series "My Show" --library web-jobs/library.sqlite3`. No video is processed; confirm or reject the suggestions in the web interface.
+To add the characters of a list file as pending suggestions, run `pewpew-syncro --import-characters cast.tsv --series "My Show" --library web-jobs/library.sqlite3`. The format is described in [features/glossary.md](features/glossary.md#character-list-import); an example is [characters.example.tsv](features/characters.example.tsv). The option needs `--series` and no video, reads the file offline and prints how many suggestions were added. Nothing reaches the register until you confirm the suggestions in the web interface. A bad row stops the import with its position and adds nothing.
 
 Speakers and voices are not part of the series library yet.
 
