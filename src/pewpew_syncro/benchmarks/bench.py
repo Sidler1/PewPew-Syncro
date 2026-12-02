@@ -31,7 +31,7 @@ from pewpew_syncro.benchmarks.vocal import (
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
-from pewpew_syncro.steps.base import PipelineContext, Segment, Step, TranslateStats
+from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Step, TranslateStats
 from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
@@ -41,6 +41,7 @@ GIB = 2**30
 DEFAULT_VRAM_LIMIT_GB = 8.0
 TRANSLATE_COLUMNS = {"batch": "batches", "half": "half_retries", "fb": "line_fallbacks", "req": "requests"}
 STAGE_ONE = ("extract_audio", "transcribe", "translate")
+UNMATCHED_CLASSES = {"no VAD span": "no_vad_span", "span, empty text": "empty_span", "text, unmatched": "text_unmatched"}
 TORCH_STEPS = frozenset({"transcribe"})
 OLLAMA_STEPS = frozenset({"translate"})
 TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)"
@@ -100,6 +101,7 @@ class ClipResult:
     vocal_reference: VocalScore | None = None
     vocal_asr: VocalScore | None = None
     audio_seconds: float | None = None
+    unmatched_cues: dict[str, int] = field(default_factory=lambda: dict.fromkeys(UNMATCHED_CLASSES.values(), 0))
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -247,6 +249,31 @@ def _join(segments: list[Segment]) -> str:
     return "\n".join(segment.text for segment in segments)
 
 
+def _overlaps(a_start: float, a_end: float, b_start: float, b_end: float) -> bool:
+    return min(a_end, b_end) > max(a_start, b_start)
+
+
+def classify_unmatched(ref_cues: list[Segment], hyp_segments: list[Segment], stats: AsrStats) -> dict[str, int]:
+    """Count the reference cues no ASR segment overlaps, by where the text got lost.
+
+    `no_vad_span`: no VAD span overlaps the cue. `empty_span`: spans overlap it, but all of them
+    produced no text. `text_unmatched`: an overlapping span produced text, yet no segment matches.
+    """
+    counts = dict.fromkeys(UNMATCHED_CLASSES.values(), 0)
+    empty = set(stats.empty_spans)
+    for cue in ref_cues:
+        if any(_overlaps(cue.start, cue.end, seg.start, seg.end) for seg in hyp_segments):
+            continue
+        spans = [span for span in stats.vad_spans if _overlaps(cue.start, cue.end, *span)]
+        if not spans:
+            counts["no_vad_span"] += 1
+        elif all(span in empty for span in spans):
+            counts["empty_span"] += 1
+        else:
+            counts["text_unmatched"] += 1
+    return counts
+
+
 def benchmark_clip(
     clip: ClipInput,
     config: Config,
@@ -289,6 +316,7 @@ def benchmark_clip(
         vocal_reference=score_reference(clip.annotation) if clip.annotation else None,
         vocal_asr=score_segments(clip.annotation, context.segments) if clip.annotation and not translate_only else None,
         audio_seconds=audio_seconds,
+        unmatched_cues=classify_unmatched(clip.ja, context.segments, context.asr_stats),
     )
 
 
@@ -374,6 +402,7 @@ def _section(
     translate: TranslateStats,
     vocal: dict[str, Any] | None,
     audio_seconds: float | None,
+    unmatched_cues: dict[str, int],
 ) -> dict[str, Any]:
     seconds = {step.name: step.seconds for step in steps}
     total = sum(seconds.values())
@@ -381,6 +410,7 @@ def _section(
         "cer": round(cer_value, 4),
         "chrf": None if chrf_value is None else round(chrf_value, 2),
         "timing": timing,
+        "unmatched_cues": unmatched_cues,
         "translate": dataclasses.asdict(translate),
         "vocalization": vocal,
         "seconds": round(total, 3),
@@ -404,6 +434,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.translate,
         _vocal_section(result.vocal_reference, result.vocal_asr),
         result.audio_seconds,
+        result.unmatched_cues,
     )
 
 
@@ -428,6 +459,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         sum_translate([r.translate for r in results]),
         _vocal_section(_sum_scores([r.vocal_reference for r in results if r.vocal_reference]), asr),
         None if any(r.audio_seconds is None for r in results) else sum(r.audio_seconds for r in results),
+        {key: sum(r.unmatched_cues[key] for r in results) for key in UNMATCHED_CLASSES.values()},
     )
 
 
@@ -513,6 +545,11 @@ def _speed_table(sections: dict[str, dict[str, Any]]) -> str:
     return format_table(["clip", "audio_s", "rt_transcribe", "rt_translate", "rt_total"], rows)
 
 
+def _unmatched_table(sections: dict[str, dict[str, Any]]) -> str:
+    rows = [[name, *(str(s["unmatched_cues"][key]) for key in UNMATCHED_CLASSES.values())] for name, s in sections.items()]
+    return format_table(["clip", *UNMATCHED_CLASSES], rows)
+
+
 def _episode_minutes(total: dict[str, Any] | None) -> float | None:
     """Minutes to process a 24-minute episode at the measured total realtime factor."""
     factor = total["realtime"]["total"] if total else None
@@ -554,7 +591,7 @@ def format_report(report: dict[str, Any]) -> str:
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections)
-    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
+    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()
@@ -675,6 +712,9 @@ def render_report(
         f"commit: {info('commit')}",
         f"date: {info('date')}",
         f"presets: {', '.join(r['settings']['preset'] for r in reports) or 'unknown'}",
+        f"VAD: threshold {reports[0]['settings']['vad_threshold']}, pad {reports[0]['settings']['vad_pad_ms']} ms"
+        if reports
+        else "VAD: unknown",
         f"GPU: {info('gpu')}, VRAM {info('vram_total')}",
         f"torch: {info('torch')} (HIP {info('torch_hip')}, CUDA {info('torch_cuda')}), system ROCm {info('rocm')} (/opt/rocm, not the torch HIP)",
         f"env: {info('env')}",
@@ -756,6 +796,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_model_options(parser, several_presets=True)
     parser.set_defaults(presets=None)
+    defaults = Config(input_video=Path())
+    parser.add_argument("--vad-threshold", type=float, default=defaults.vad_threshold, help="Silero VAD speech threshold, 0 to 1 exclusive (default: %(default)s)")
+    parser.add_argument("--vad-pad-ms", type=int, default=defaults.vad_pad_ms, help="padding around each speech span in ms (default: %(default)s)")
     parser.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
     parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="JSON result file (default: benchmarks/results/<timestamp>.json)")
@@ -822,7 +865,10 @@ def main(argv: list[str] | None = None) -> int:
     runs = []
     for preset in dict.fromkeys(args.presets or [args.preset]):
         try:
-            runs.append(PresetRun(Config(input_video=Path(), **{**model_options(args), "preset": preset})))
+            runs.append(PresetRun(Config(
+                    input_video=Path(),
+                    **{**model_options(args), "preset": preset, "vad_threshold": args.vad_threshold, "vad_pad_ms": args.vad_pad_ms},
+                )))
         except ValueError as err:
             parser.error(str(err))
     names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
