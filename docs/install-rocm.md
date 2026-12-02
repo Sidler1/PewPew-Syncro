@@ -30,13 +30,6 @@ sudo usermod -aG render,video "$USER"
 
 ## 2. uv and the Python packages
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv sync --extra <extra>
-```
-
-This installs Python 3.12, torch with the ROCm 7.14.1 runtime and the bundled ffmpeg. The download is several GB. The torch, ROCm SDK and device wheels come from the PyTorch index `https://download.pytorch.org/whl/rocm7.14`, which links the ROCm wheels hosted at `repo.amd.com`. `uv.lock` is committed, so versions are reproducible.
-
 Pick the extra for your GPU. Use it in every `uv sync` and `uv run` below.
 
 | GPU family | Chips | Extra |
@@ -47,6 +40,13 @@ Pick the extra for your GPU. Use it in every `uv sync` and `uv run` below.
 The `rocm`, `rocm-gfx110x` and `cuda` extras exclude each other. Each ROCm extra installs only the device wheels of its chips.
 
 **Other AMD GPUs are not supported**, including other RDNA4 chips such as gfx1200. To request support, open an issue on the project repository with the GPU name and its gfx target (`rocminfo | grep gfx`).
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv sync --extra <extra>
+```
+
+This installs Python 3.12, torch with the ROCm 7.14.1 runtime and the bundled ffmpeg. The download is several GB. The torch, ROCm SDK and device wheels come from the PyTorch index `https://download.pytorch.org/whl/rocm7.14`, which links the ROCm wheels hosted at `repo.amd.com`. `uv.lock` is committed, so versions are reproducible.
 
 Run every command with the extra, for example `uv run --extra <extra> …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra <extra>`.
 
