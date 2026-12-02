@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from pewpew_syncro import skip
 from pewpew_syncro.config import ASR_BACKENDS, PRESETS, Config
 from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import _fail
@@ -263,7 +264,8 @@ class Transcribe:
         if context.audio_path is None:
             raise ValueError("Transcribe needs context.audio_path; run ExtractAudio first.")
         audio = _read_audio(context.audio_path)
-        spans = _speech_spans(audio)
+        # Clipped spans keep their absolute times, so the segments need no shift.
+        spans = skip.clip_spans(_speech_spans(audio), context.skip_ranges)
         ctranslate2 = resolve_backend(config) == "ctranslate2"
         asr = None
         try:

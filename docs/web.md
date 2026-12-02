@@ -69,7 +69,7 @@ Failures are shown below the table they belong to. Series are never deleted from
 | `GET /` | The page |
 | `POST /api/glossary` | Upload a glossary: the raw file is the request body. Returns `{"token": ...}` with status 201; 411 without a body, 413 above 1 MiB |
 | `POST /api/jobs?filename=...&source=ja&target=de[&preset=fast][&glossary=<token>][&series=<id>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. `preset` is `best` (default) or `fast`. `series` is a series id; 400 when it does not exist. Returns the job as JSON with status 201; 400 for a bad filename, language, preset or unknown token, 411 without a body |
-| `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON |
+| `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON. `skip_ranges` lists the skipped opening and ending (`start`, `end` in seconds, `kind`, `source`) once the job is done, see [usage.md](usage.md#skipping-opening-and-ending) |
 | `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
 | `GET /api/series`, `POST /api/series` | List the series (`id`, `name`); create one with the JSON body `{"name": ...}` (201, returns the id). The library endpoints below answer 400 for an invalid body or empty required field and 404 for an unknown series, entry or suggestion |
 | `GET /api/series/<id>`, `PUT /api/series/<id>` | One series with `glossary`, `register` and `suggestions`; rename with `{"name": ...}` |

@@ -26,6 +26,7 @@ The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`,
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
+| `--opening`, `--ending` | none | Opening or ending to skip as `START-END`, seconds or mm:ss, see [Skipping opening and ending](#skipping-opening-and-ending) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -106,6 +107,16 @@ uv run --extra rocm pewpew-syncro video.mkv --series "My Show" --library web-job
 - **Suggestions:** the `suggest` step stores new names and terms as pending suggestions; confirm or reject them in the web interface. A failure of this step is only logged.
 
 Speakers and voices are not part of the series library yet.
+
+## Skipping opening and ending
+
+`--opening START-END` and `--ending START-END` (seconds or `mm:ss`, for example `--opening 0:05-1:35`) keep that part of the episode out of speech recognition and translation, so songs do not produce subtitles. Audio and video are not cut: the `.wav` and the `.mkv` are the full length and the subtitle times stay the times of the episode.
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --opening 0:05-1:35 --ending 22:10-23:40
+```
+
+The pipeline holds the ranges with their source (`manual`, `chapter` or `auto`). A range of a better source replaces those of the others of the same kind, in the order manual, chapter, auto. Only `manual` exists so far; the pipeline has a hook (`Pipeline(detectors=...)`) for detectors of the other two. The ranges used are printed at the end (`Skipped opening: 5-95 s (manual)`) and are in `skip_ranges` of the job in the [web interface](web.md). A segment whose middle lies inside a range is dropped before translation.
 
 ## Outputs
 

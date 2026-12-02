@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from pewpew_syncro import glossary
+from pewpew_syncro import glossary, skip
 from pewpew_syncro.config import ASR_BACKENDS, DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import default_pipeline
@@ -67,7 +67,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--library", type=Path, default=DEFAULT_LIBRARY, help="series library file (default: %(default)s)"
     )
+    parser.add_argument(
+        "--opening", type=_range, metavar="START-END",
+        help="opening to skip in recognition and translation, seconds or mm:ss, e.g. 0-90 or 0:05-1:35",
+    )
+    parser.add_argument(
+        "--ending", type=_range, metavar="START-END", help="ending to skip, same format as --opening"
+    )
     return parser
+
+
+def _range(text: str) -> tuple[float, float]:
+    try:
+        return skip.parse_range(text)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(str(err)) from None
 
 
 def series_id(library_path: Path, name: str) -> int:
@@ -88,6 +102,8 @@ def config_from_args(args: argparse.Namespace) -> Config:
         input_video=args.input_video,
         output_dir=args.output_dir,
         glossary_path=args.glossary,
+        skip_opening=args.opening,
+        skip_ending=args.ending,
         **series,
         **model_options(args),
     )
@@ -111,4 +127,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"Subtitles: {context.srt_path}")
     print(f"Video: {context.output_video}")
+    for found in context.skip_ranges:
+        print(f"Skipped {found.kind}: {found.start:g}-{found.end:g} s ({found.source})")
     return 0

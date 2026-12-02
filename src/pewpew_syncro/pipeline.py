@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from functools import partial
 
+from pewpew_syncro import skip
 from pewpew_syncro.config import Config
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import PipelineContext, Step
@@ -15,17 +17,30 @@ from pewpew_syncro.steps.translate import Translate
 from pewpew_syncro.tools import check_ffmpeg, check_ollama
 
 Progress = Callable[[int, int, str], None]
+# Finds the skip ranges of an episode (chapters, audio analysis); see skip.py.
+SkipDetector = Callable[[PipelineContext], list[skip.SkipRange]]
+
+# The detectors run once this step is done, because they may need its audio.
+DETECT_AFTER = "extract_audio"
 
 
 class Pipeline:
     """Run steps one after another; each step gets the context the previous one returned.
 
     Checks run before the first step, so a missing tool fails before any work is done.
+    After the audio step (before the first step when there is none) the skip ranges are set: the manual
+    ranges of the config plus those of the detectors, the best source per kind (manual > chapter > auto).
     """
 
-    def __init__(self, steps: Iterable[Step], checks: Iterable[Callable[[], object]] = ()):
+    def __init__(
+        self,
+        steps: Iterable[Step],
+        checks: Iterable[Callable[[], object]] = (),
+        detectors: Iterable[SkipDetector] = (),
+    ):
         self.steps: list[Step] = list(steps)
         self.checks: list[Callable[[], object]] = list(checks)
+        self.detectors: list[SkipDetector] = list(detectors)
 
     def _index(self, name: str) -> int:
         for index, step in enumerate(self.steps):
@@ -39,14 +54,26 @@ class Pipeline:
     def insert_after(self, name: str, step: Step) -> None:
         self.steps.insert(self._index(name) + 1, step)
 
+    def _detect_skip_ranges(self, context: PipelineContext) -> PipelineContext:
+        config = context.config
+        found = skip.manual_ranges(config.skip_opening, config.skip_ending)
+        for detect in self.detectors:
+            found += detect(context)
+        return replace(context, skip_ranges=skip.resolve(found))
+
     def run(self, context: PipelineContext, progress: Progress | None = None) -> PipelineContext:
         for check in self.checks:
             check()
+        detect_first = all(step.name != DETECT_AFTER for step in self.steps)
+        if detect_first:
+            context = self._detect_skip_ranges(context)
         total = len(self.steps)
         for number, step in enumerate(self.steps, start=1):
             if progress is not None:
                 progress(number, total, step.name)
             context = step.run(context)
+            if step.name == DETECT_AFTER:
+                context = self._detect_skip_ranges(context)
         return context
 
 
