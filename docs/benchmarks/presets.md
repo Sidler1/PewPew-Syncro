@@ -87,6 +87,11 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 - Spread between runs: repeat `uv run --extra rocm pewpew-syncro-bench --preset fast best`.
 - Unmatched cues by cause on the two annotated clips (needs the GPU; the counts are `unmatched_cues` per clip and in `total`): `uv run --extra rocm pewpew-syncro-bench --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --preset best`.
 - VAD sweep on the same clips, to see whether the lost lines come back (threshold 0.35 and pad 200 ms are example values, defaults are 0.5 and 30 ms): `uv run --extra rocm pewpew-syncro-bench --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --preset best --vad-threshold 0.35 --vad-pad-ms 200`. The block's `VAD:` line tells the runs apart.
+- ctranslate2 backend on an NVIDIA GPU (transcribe time, CER against the span loop and peak VRAM against the 8 GiB bar; all pending). Batch 1 is the span loop, batch 2 is the preset batch size and runs the batched path without guards ([usage.md](../usage.md#batch-size-on-ctranslate2)):
+  - `uv run --extra cuda pewpew-syncro-bench --preset best --asr-backend ctranslate2 --asr-batch-size 1 --output benchmarks/results/asr-ctranslate2-loop.json`
+  - `uv run --extra cuda pewpew-syncro-bench --preset best --asr-backend ctranslate2 --output benchmarks/results/asr-ctranslate2-batched.json`
+
+  The table to fill is in [install-cuda.md](../install-cuda.md#pending-cuda-measurements). Use `--preset fast` instead for the `fast` preset.
 - CPU runs: pending, see below.
 
 ### Findings and next steps
