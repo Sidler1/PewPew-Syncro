@@ -25,6 +25,7 @@ from pewpew_syncro.steps.base import PipelineContext, Segment, Step
 from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
+GLOSSARY_NAME = "glossary.txt"
 GIB = 2**30
 DEFAULT_VRAM_LIMIT_GB = 8.0
 STAGE_ONE = ("extract_audio", "transcribe", "translate")
@@ -61,6 +62,7 @@ class ClipInput:
     video: Path
     ja: list[Segment]
     de: list[Segment]
+    glossary: Path | None = None
 
 
 @dataclass
@@ -191,7 +193,9 @@ def benchmark_clip(
 ) -> ClipResult:
     """Run the stage 1 steps of the pipeline on one clip and compare with its references."""
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
-        clip_config = dataclasses.replace(config, input_video=clip.video, output_dir=Path(scratch))
+        clip_config = dataclasses.replace(
+            config, input_video=clip.video, output_dir=Path(scratch), glossary_path=clip.glossary
+        )
         pipeline = build_pipeline(clip_config)
         steps: list[StepResult] = []
         measured = [
@@ -311,15 +315,16 @@ def build_report(
     failed: dict[str, str],
     backend: dict[str, Any],
     timestamp: datetime,
+    glossary: bool = False,
 ) -> dict[str, Any]:
     settings = dataclasses.asdict(config)
-    for per_clip in ("input_video", "output_dir"):
+    for per_clip in ("input_video", "output_dir", "glossary_path"):
         del settings[per_clip]
     total = total_section(results) if results else None
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
         "label": label,
-        "settings": {**settings, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
+        "settings": {**settings, "glossary": glossary, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
         "backend": backend,
         "clips": {result.name: clip_section(result) for result in results},
         "total": total,
@@ -376,9 +381,12 @@ def format_report(report: dict[str, Any]) -> str:
 
 
 def find_clips(
-    clips_dir: Path, media_dir: Path, only: list[str] | None = None
+    clips_dir: Path, media_dir: Path, only: list[str] | None = None, use_glossary: bool = False
 ) -> tuple[list[ClipInput], dict[str, str]]:
-    """Clips with a fetched cut and non-empty references, and why the others are skipped."""
+    """Clips with a fetched cut and non-empty references, and why the others are skipped.
+
+    With `use_glossary` a clip's glossary.txt is attached when it exists.
+    """
     found, skipped = [], {}
     for metadata in sorted(clips_dir.glob("*/metadata.json")):
         name = metadata.parent.name
@@ -395,7 +403,10 @@ def find_clips(
             missing = [f"{lang}.srt" for lang in ("ja", "de") if not refs[lang]]
             skipped[name] = f"{' and '.join(missing)} missing or empty"
         else:
-            found.append(ClipInput(name, video, refs["ja"], refs["de"]))
+            glossary = metadata.parent / GLOSSARY_NAME
+            found.append(
+                ClipInput(name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None)
+            )
     return found, skipped
 
 
@@ -408,6 +419,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
     parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="JSON result file (default: benchmarks/results/<timestamp>.json)")
+    parser.add_argument(
+        "--glossary", action=argparse.BooleanOptionalAction, default=False,
+        help="use each clip's glossary.txt in the translation prompt (default: off)",
+    )
     parser.add_argument("--label", help="name of the settings preset, stored in the JSON")
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit")
@@ -426,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
 
-    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips)
+    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary)
     for name, reason in skipped.items():
         print(f"skipped {name}: {reason}", file=sys.stderr)
     if not clips:
@@ -445,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error in {clip.name}: {err}", file=sys.stderr)
 
     now = datetime.now(timezone.utc)
-    report = build_report(args.label, config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now)
+    report = build_report(args.label, config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now, args.glossary)
     output = args.output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
