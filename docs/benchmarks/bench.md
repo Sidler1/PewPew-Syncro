@@ -9,7 +9,7 @@
 1. The install guide for your GPU is done ([AMD](../install-rocm.md) or [NVIDIA](../install-cuda.md)).
 2. The clips are fetched and cut; they are not part of the repository:
    ```bash
-   uv run --extra rocm pewpew-syncro-fetch-clips   # or --extra cuda
+   uv run --extra rocm pewpew-syncro-fetch-clips   # or --extra rocm-gfx110x, --extra cuda
    ```
    Use `--only NAME ...` to fetch a subset (the sources are about 3.4 GB in total).
 3. Ollama is running and has the translation model, by default `ollama pull translategemma:12b`. Without it the check fails before any work is done.
@@ -17,7 +17,7 @@
 ## Run
 
 ```bash
-uv run --extra rocm pewpew-syncro-bench   # or --extra cuda
+uv run --extra rocm pewpew-syncro-bench   # or --extra rocm-gfx110x, --extra cuda
 ```
 
 A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de.srt` is missing or empty. A clip that fails is reported, the others still run, and the exit code is 1. The command exits with 0 otherwise, also when a step is above the VRAM limit, unless `--fail-over-limit` is given. Without a clip to run it exits with 1 and writes nothing.

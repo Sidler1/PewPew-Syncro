@@ -5,13 +5,20 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 | Part | Version | Provided by |
 | --- | --- | --- |
 | amdgpu kernel driver | 31.70.0 or 31.60.0 (ROCm 10.2 matrix) | system |
-| PyTorch + ROCm runtime | torch 2.15.0, torchaudio 2.11.1, ROCm 7.14.1 (`rocm7.14` wheels) | `uv sync --extra rocm` |
+| PyTorch + ROCm runtime | torch 2.15.0, torchaudio 2.11.1, ROCm 7.14.1 (`rocm7.14` wheels) | `uv sync --extra <extra>` |
 | Python | 3.12 | uv downloads it |
 | ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
 | Ollama | 0.40.19 or newer, with the ROCm archive | system |
 | Translation model | `translategemma:12b` (8.1 GB) | `ollama pull` |
 
-Tested target: RX 9070 / 9070 XT (gfx1201) on Ubuntu 24.04. gfx1201 is listed as supported upstream, but **no run on real hardware has been verified yet**.
+Target: Ubuntu 24.04. Choose `<extra>` from the table in [section 2](#2-uv-and-the-python-packages).
+
+## Verified on hardware
+
+Nothing has been run on real AMD hardware yet, and no benchmark result is documented.
+
+- RDNA4 (`rocm`, gfx1201): listed as supported upstream and the lock resolves. The wheels were not installed on a GPU and the pipeline was not run.
+- RDNA3 (`rocm-gfx110x`): the lock resolves. It has not been run on real hardware.
 
 ## 1. Kernel driver
 
@@ -23,18 +30,25 @@ sudo usermod -aG render,video "$USER"
 
 ## 2. uv and the Python packages
 
+Pick the extra for your GPU. Use it in every `uv sync` and `uv run` below.
+
+| GPU family | Chips | Extra |
+| --- | --- | --- |
+| RDNA4 | gfx1201 (RX 9070 / 9070 XT) | `rocm` |
+| RDNA3 | gfx1100, gfx1101, gfx1102 (RX 7600 to RX 7900 series) | `rocm-gfx110x` |
+
+The `rocm`, `rocm-gfx110x` and `cuda` extras exclude each other. Each ROCm extra installs only the device wheels of its chips.
+
+**Other AMD GPUs are not supported**, including other RDNA4 chips such as gfx1200. To request support, open an issue on the project repository with the GPU name and its gfx target (`rocminfo | grep gfx`).
+
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv sync --extra rocm
+uv sync --extra <extra>
 ```
 
 This installs Python 3.12, torch with the ROCm 7.14.1 runtime and the bundled ffmpeg. The download is several GB. The torch, ROCm SDK and device wheels come from the PyTorch index `https://download.pytorch.org/whl/rocm7.14`, which links the ROCm wheels hosted at `repo.amd.com`. `uv.lock` is committed, so versions are reproducible.
 
-The `rocm` extra targets the RDNA4 family (gfx1200/gfx1201, for example RX 9070 / 9070 XT). In `pyproject.toml` the device wheel is `rocm-sdk-device-gfx1201`; for another AMD GPU change that package name, its entry in `[tool.uv.sources]` and the `device-gfx1201` extra in `override-dependencies`, then run `uv lock`.
-
-The `rocm` and `cuda` extras exclude each other.
-
-Run every command with the extra: `uv run --extra rocm …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra rocm`.
+Run every command with the extra, for example `uv run --extra <extra> …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra <extra>`.
 
 ## 3. Ollama
 
@@ -61,11 +75,11 @@ To use another model, see [usage.md](usage.md#models).
 ## 5. Verify
 
 ```bash
-uv run --extra rocm python -c "import torch; print(torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
+uv run --extra <extra> python -c "import torch; print(torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
 ollama list
-uv run --extra rocm pewpew-syncro --help
+uv run --extra <extra> pewpew-syncro --help
 ```
 
-The first command must print a HIP version, `True` and your GPU architecture (`gfx1201`). `ollama list` must show `translategemma:12b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
+The first command must print a HIP version, `True` and your GPU architecture (for example `gfx1201`). `ollama list` must show `translategemma:12b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
 
 The Whisper model (`openai/whisper-large-v3`, about 3 GB) is downloaded from Hugging Face on the first run.

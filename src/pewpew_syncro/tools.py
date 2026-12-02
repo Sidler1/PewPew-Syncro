@@ -28,8 +28,8 @@ def check_ffmpeg() -> str:
     except RuntimeError as err:
         raise _fail(
             f"No ffmpeg binary found ({err}).",
-            "run `uv sync --extra rocm` or `uv sync --extra cuda` to install the "
-            "bundled one, or set IMAGEIO_FFMPEG_EXE to a system ffmpeg.",
+            "run `uv sync --extra <extra>` (extra for your GPU, see the install guide) "
+            "to install the bundled one, or set IMAGEIO_FFMPEG_EXE to a system ffmpeg.",
         ) from err
     try:
         subprocess.run([exe, "-version"], check=True, capture_output=True, timeout=30)
