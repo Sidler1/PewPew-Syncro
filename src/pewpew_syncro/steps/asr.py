@@ -11,7 +11,7 @@ from typing import Any
 
 from pewpew_syncro import skip, vocalization
 from pewpew_syncro.config import ASR_BACKENDS, PRESETS, Config
-from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment
 from pewpew_syncro.tools import _fail
 
 log = logging.getLogger(__name__)
@@ -153,7 +153,7 @@ def _read_audio(path: Any) -> Any:
     return audio
 
 
-def _speech_spans(audio: Any) -> list[tuple[float, float]]:
+def _speech_spans(audio: Any, config: Config) -> list[tuple[float, float]]:
     """Speech spans in seconds, each at most one Whisper window long."""
     import torch
     from silero_vad import get_speech_timestamps, load_silero_vad
@@ -167,6 +167,8 @@ def _speech_spans(audio: Any) -> list[tuple[float, float]]:
         sampling_rate=SAMPLE_RATE,
         return_seconds=True,
         max_speech_duration_s=MAX_SPAN_SECONDS,
+        threshold=config.vad_threshold,
+        speech_pad_ms=config.vad_pad_ms,
     )
     return [(s["start"], s["end"]) for s in spans]
 
@@ -234,6 +236,11 @@ def collect_segments(spans: list[tuple[float, float]], chunks_per_span: list[lis
     return segments
 
 
+def empty_spans(spans: list[tuple[float, float]], segments: list[Segment]) -> list[tuple[float, float]]:
+    """The spans that no segment starts in, i.e. that produced no text."""
+    return [(s, e) for s, e in spans if not any(s <= segment.start <= e for segment in segments)]
+
+
 def _load_ct2(config: Config, device: str) -> Any:
     from faster_whisper import WhisperModel
 
@@ -265,7 +272,7 @@ class Transcribe:
             raise ValueError("Transcribe needs context.audio_path; run ExtractAudio first.")
         audio = _read_audio(context.audio_path)
         # Clipped spans keep their absolute times, so the segments need no shift.
-        spans = skip.clip_spans(_speech_spans(audio), context.skip_ranges)
+        spans = skip.clip_spans(_speech_spans(audio, config), context.skip_ranges)
         ctranslate2 = resolve_backend(config) == "ctranslate2"
         asr = None
         try:
@@ -279,4 +286,5 @@ class Transcribe:
         finally:
             del asr
             release_gpu_memory()
-        return replace(context, segments=segments)
+        stats = AsrStats(spans, empty_spans(spans, segments))
+        return replace(context, segments=segments, asr_stats=stats)
