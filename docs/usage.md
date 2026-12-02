@@ -111,6 +111,10 @@ To upload videos in a browser instead, run `uv run --extra rocm pewpew-syncro-we
 
 To fetch the licensed Japanese test clips, run `uv run --extra rocm pewpew-syncro-fetch-clips`; see [benchmarks/clips.md](benchmarks/clips.md). To measure quality, runtime and VRAM of the pipeline on them, run `uv run --extra rocm pewpew-syncro-bench`; see [benchmarks/bench.md](benchmarks/bench.md).
 
+## Licenses
+
+The project is GPL-3.0-or-later. The licenses of the dependencies and models, including the proprietary NVIDIA libraries and the Gemma terms, are in [license.md](license.md).
+
 ## Troubleshooting
 
 Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the exit code is 1. No work is done when a check fails.
