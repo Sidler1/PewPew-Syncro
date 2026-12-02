@@ -14,10 +14,10 @@ Two different jobs are covered:
 | --- | --- | --- | --- |
 | Diarization | **Nemotron-3-Diarization** (100M parameters, OpenMDW-1.1, not gated, runs in `transformers`) | **pyannote `community-1`** (CC-BY-4.0, VBx clustering, no speaker limit) | Lowest DER on the benchmarks its own card reports (self-published, not yet independently compared); installs with the existing `transformers`/`torch` pins. Limits: 8 speakers per window, no ROCm report, no anime data |
 | CPU-only floor | **sherpa-onnx** 2.0.3 with pyannote-segmentation-3.0 and an ONNX embedder | - | One 4 MB PyPI wheel, models from GitHub releases, runs without any GPU stack |
-| Voice embedding | Evaluate three on the benchmark clips: **anime ECAPA-TDNN** (`char`/`va`, MIT), **CAM++** (3D-Speaker/WeSpeaker), **WeSpeaker ResNet34-LM** | SpeechBrain ECAPA-TDNN | Only the anime model is trained on Japanese acted voices, but it has no published metrics; the other two have the best open EER |
-| Vocal separation first? | **No by default.** Diarize and embed the original mix, test the vocals stem as a variant | - | Enhancement and separation often hurt speaker embeddings (section 5) |
+| Voice embedding | **Anime ECAPA-TDNN `char`** (MIT card); store the model name with every print | sherpa-onnx with WeSpeaker ResNet34-LM (CN-Celeb) or 3D-Speaker CAM++ | Only the anime model is trained on Japanese acted voices; on the benchmark clips (not anime) it was in the leading group, while the VoxCeleb-trained embedders were clearly worse (section 7.5) |
+| Vocal separation first? | **No by default.** Diarize and embed the original mix | - | Enhancement and separation often hurt speaker embeddings (section 5); on a CPU the separator ran at about 16 times real time and an 8-segment test was inconclusive (section 7.7) |
 
-Nothing here was run on the target card or on anime audio. The ranking rests on published numbers for other data. Section 7 lists the check that decides it: label speakers in the benchmark clips and measure DER and character accuracy with each option.
+Sections 1 to 6 rest on published numbers for other data. Section 7 adds a small measurement on the four benchmark clips (CPU only, live-action films from 1936 and 1937, no speaker labels, so no DER); section 8 gives the recommendation and the character workflow, section 9 the open risks.
 
 ## 1. Versions
 
@@ -172,13 +172,213 @@ Recommendation for the project: the first diarization and embedding run uses the
 - No result for diarization models on shouting or whispering was found. Whispering has no voicing, so pitch-based cues vanish and an embedding is likely to land far from the character's normal cluster.
 - Practical rule: add shouted and whispered exemplars to the character bank where the film has them, keep per-line confidence, and send low-confidence lines to the neighbouring-turn rule or to manual review instead of forcing a label.
 
-## 7. Recommendation and open points
+## 7. Measurement on the benchmark clips
 
-1. **Diarization first choice:** Nemotron-3-Diarization through `transformers` 5.24.1, chunked for long files, because it needs no new dependency, has a permissive licence and the best published DER. Keep `community-1` behind the same interface for clips with more than 8 speakers and as the source of per-speaker embeddings; add the sherpa-onnx pipeline as the always-installable CPU path.
-2. **Embedding:** choose between the anime ECAPA, CAM++ and WeSpeaker ResNet34-LM with a small labelled test; run all three as ONNX on CPU to avoid ROCm risk for this stage. The embedders are tiny, so CPU is enough.
-3. **Check on the target card:** one smoke test per candidate on the RX 9070 (device arch, one 60 s clip), as for the other stages. `community-1` first needs the LSTM check described in 4.1.
-4. **Build a small reference:** label speakers (who speaks when, character names) in the existing benchmark clips with Japanese speech. Without it nothing in this note can be tied to anime. Include one clip with music over speech, one with several speakers, and a shouting or whispering scene. The silent clip has no use here.
-5. **Open points:** DER on anime for every option; Nemotron-3-Diarization on gfx1201; legality of the anime model's training data; licence compatibility of CC-BY-4.0 and OpenMDW weights with GPL-3.0; whether the `pyannote-community` mirror downloads without a token; the exact pyannote minimum segment length.
+Measured on 2026-12-02 on the four clips of [clips.md](../benchmarks/clips.md). Everything in this section is a value measured in this run unless marked otherwise; sections 1 to 6 stay published values.
+
+### 7.1 What was and was not measurable
+
+| Wanted | Result |
+| --- | --- |
+| DER, true speaker count, character accuracy | **Not measurable.** No clip has speaker labels (`ja.srt` has timing and text only, and nobody has listened to the clips). "Two sisters and visitors" in the metadata of the Sisters clips is an expectation, not a label. All "accuracy" below is agreement with another system or with Nemotron's labels, never with the truth. |
+| Anime audio | **Not measurable.** The clips are live-action films from 1936 and 1937 with narrow-band optical sound. The set has no licensed anime with speech. The results show how the tools behave on old, noisy, acted Japanese speech; they say nothing about modern anime sound. |
+| GPU, ROCm, CUDA | **Not measurable.** `rocm-smi` in the sandbox lists a gfx1201 card, but `/dev/kfd` and `/dev/dri` are not accessible, so no GPU work could run. Everything ran on the CPU. |
+| pyannote `community-1` | **Not run.** The model is gated (token needed) and the sandbox has no token; the ungated mirror was not tried. Its segmentation model is the one inside the sherpa-onnx pipeline below; its VBx clustering and ResNet34 embedder were not measured. |
+| Same speaker across clips | Only a proxy: the two Sisters clips come from one film (same cast, same recording channel); the other two clips come from other films. A cast member may appear in two films; this was not checked. |
+| Vocal stem | One 30 s excerpt only (7.7): the separator needs about 16 times the audio length on this CPU, so the full clips were not separated. |
+
+### 7.2 Environment and commands
+
+- Host: Intel Core i5-14600KF (20 threads), 62 GB RAM, Linux 7.3.3, Python 3.12.16, no GPU access. The host is shared and the load average was 7 to 34 during the runs, so runtimes are indicative.
+- Packages: `sherpa-onnx` 2.0.3, `torch` 2.15.0+cpu, `torchaudio` 2.11.1+cpu, `transformers` 5.24.1, `numpy` 2.5.5, `soundfile` 0.14.0; `anime-speaker-embedding` 0.2.1 with `speechbrain` 1.1.2 (same torch); separator `msst` 0.1.0 with `torch` 2.11.0+cpu (it requires `torch<2.12`).
+- Models: `sherpa-onnx-pyannote-segmentation-3-0` (release `speaker-segmentation-models`); embedders from the release `speaker-recongition-models`: `wespeaker_en_voxceleb_resnet34_LM.onnx` (SHA-256 starts `e984856`), `wespeaker_en_voxceleb_CAM++.onnx` (`7acd352`), `3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx` (`53cab20`), `wespeaker_zh_cnceleb_resnet34_LM.onnx` (`87d1d50`); `nvidia/Nemotron-3-Diarization` revision `52a4326`; `litagin/anime_speaker_embedding_ecapa_tdnn_groupnorm` (`char`, revision `a2c81c4`) and `litagin/anime_speaker_embedding_by_va_ecapa_tdnn_groupnorm` (`va`, revision `1677c97`); BandIt Plus `model_bandit_plus_dnr_sdr_11.47.chpt` with its config from the MSST release `v.1.0.3` [46].
+- Clips: fetched with the documented module. `uv run --extra rocm pewpew-syncro-fetch-clips` would install the ROCm torch wheel, which is useless without a GPU, so `python -m pewpew_syncro.benchmarks.fetch --dest DIR` ran with `PYTHONPATH=src` in a venv holding `imageio-ffmpeg==0.8.2`. All four sources passed the size, SHA-1 and SHA-256 checks. Audio for the tools: `ffmpeg -i clip.mkv -vn -ac 1 -ar 16000 clip.wav`.
+- Hugging Face weights were loaded with `HF_HUB_DISABLE_XET=1`: the Xet host `cas-server.xethub.hf.co` is not allowed in the sandbox, the plain CDN is.
+
+```text
+# sherpa-onnx: segmentation 3.0 + embedder + clustering without a fixed count (num_clusters=-1), 4 threads
+OfflineSpeakerDiarizationConfig(
+  segmentation=...Pyannote(model="sherpa-onnx-pyannote-segmentation-3-0/model.onnx", window_shift_ratio=0.1),
+  embedding=SpeakerEmbeddingExtractorConfig(model=EMBEDDER),
+  clustering=FastClusteringConfig(num_clusters=-1, threshold=T), min_duration_on=0.3, min_duration_off=0.5)
+# Nemotron: offline mode, whole 150 s clip at once, fp32 on the CPU
+model = AutoModelForAudioFrameClassification.from_pretrained("nvidia/Nemotron-3-Diarization")
+inputs = processor(audio, sampling_rate=16000)
+segments = processor.extract_speaker_dict(model(**inputs).logits, inputs.attention_mask)[0]
+# separator, CPU, 44.1 kHz stereo input
+msst-inference --model_type bandit --config_path config_dnr_bandit_bsrnn_multi_mus64.yaml \
+  --start_check_point model_bandit_plus_dnr_sdr_11.47.chpt --input_folder IN --store_dir OUT --force_cpu
+```
+
+The measurement scripts are not part of the repository. Segment embeddings come from the clean parts of Nemotron's turns: at least 1.0 s long, at least 80 % of the frames with only that speaker, cut at 10 s. That gave 118 segments: 30 (`humanity-balloons-1937`), 19 (`mr-thank-you-1936`), 48 (`sisters-gion-1936`) and 21 (`sisters-gion-quiet-1936`).
+
+### 7.3 Detected speakers
+
+Number of speakers found per clip, in the order humanity / mr-thank-you / sisters / sisters-quiet, for the cluster threshold of the sherpa-onnx pipeline (column). Nemotron needs no threshold.
+
+| System | 0.4 | 0.5 | 0.6 | 0.7 |
+| --- | --- | --- | --- | --- |
+| Nemotron-3-Diarization | 4 / 3 / 2 / 5 | same | same | same |
+| sherpa-onnx + WeSpeaker ResNet34-LM (VoxCeleb) | 3 / 4 / 4 / 4 | 2 / 2 / 3 / 2 | 2 / 2 / 1 / 2 | 1 / 1 / 1 / 1 |
+| sherpa-onnx + WeSpeaker CAM++ (VoxCeleb) | 5 / 6 / 4 / 3 | 3 / 3 / 2 / 2 | 1 / 3 / 2 / 2 | 1 / 2 / 1 / 1 |
+| sherpa-onnx + 3D-Speaker CAM++ (zh_en) | 17 / 12 / 14 / 7 | 12 / 11 / 9 / 7 | 9 / 7 / 5 / 4 | 6 / 6 / 2 / 4 |
+| sherpa-onnx + WeSpeaker ResNet34-LM (CN-Celeb) | 11 / 11 / 11 / 4 | 7 / 9 / 7 / 4 | 6 / 7 / 5 / 3 | 5 / 5 / 3 / 3 |
+
+The cluster threshold decides the count more than the clip does, and the same threshold means something different for each embedder: at 0.5 the 3D-Speaker model finds 7 to 12 speakers where the VoxCeleb models find 2 or 3. A default threshold cannot be shared between embedders. Which count is right is unknown (7.1).
+
+### 7.4 Consistency and agreement
+
+Two checks that need no speaker labels:
+
+1. **One cue, one speaker.** The cues of `ja.srt` are one per utterance, so a cue should be dominated by one label. A cue counts as single-speaker when the other labels cover less than 0.3 s of it (cues with less than 0.5 s of detected speech are not scored). Over the four clips: Nemotron 114 of 121 cues (94 %); sherpa-onnx at 0.5 or 0.6 with the four embedders 113 to 114 of 121 to 122 (93 to 94 %). The check does not tell the systems apart: all of them rarely split a cue. It is weak evidence, because `ja.srt` is machine-made and unchecked.
+2. **Agreement between systems.** Frames where both systems have exactly one active speaker; labels are matched by the best one-to-one mapping. "Matched" is the share of those frames where the mapped labels agree; ARI is the adjusted Rand index (1.0 identical, 0 chance level). Nemotron against sherpa-onnx at threshold 0.5 (VoxCeleb models) or 0.6 (CN-Celeb and zh_en):
+
+| Clip (frames compared) | ResNet34-LM Vox | CAM++ Vox | ResNet34-LM CN-Celeb | CAM++ zh_en |
+| --- | --- | --- | --- | --- |
+| humanity-balloons-1937 (about 71 s) | 81 % / ARI 0.47 | 76 % / 0.53 | 71 % / 0.50 | 56 % / 0.29 |
+| mr-thank-you-1936 (about 36 s) | 69 % / 0.21 | 55 % / 0.14 | 60 % / 0.48 | 45 % / 0.30 |
+| sisters-gion-1936 (about 94 s) | 70 % / 0.51 | **100 % / 1.00** | 60 % / 0.49 | 61 % / 0.52 |
+| sisters-gion-quiet-1936 (about 47 s) | 42 % / 0.11 | 53 % / 0.36 | 60 % / 0.50 | 60 % / 0.50 |
+
+Nemotron and the sherpa-onnx pipeline with CAM++ (VoxCeleb) give the same two-speaker segmentation of `sisters-gion-1936`; in the other clips the systems disagree on the number of speakers and on many frames. Two independent systems agreeing is consistent with a correct result but does not prove it.
+
+### 7.5 Same-speaker against different-speaker similarity
+
+Cosine similarity of the embeddings of the 118 segments, six embedders on the same segments. "Same" pairs have the same Nemotron label in the same clip (917 pairs), "different" pairs have different labels in the same clip (1,027). Nemotron's labels are not ground truth, so a wrong label counts against the embedder. AUC is the chance that a random same pair scores higher than a random different pair; the equal error rate (EER) and its threshold come from these pairs. "Cross-film" are 3,951 pairs from different films, almost certainly different people; the column shows how many of them score above the EER threshold. "Other clip, same film" are 1,008 pairs between the two Sisters clips (same cast, same channel).
+
+| Embedder | Same: mean | Different: mean | AUC | EER (threshold) | Cross-film: mean, share above threshold | Other clip, same film: mean |
+| --- | --- | --- | --- | --- | --- | --- |
+| WeSpeaker ResNet34-LM (VoxCeleb) | 0.715 | 0.626 | 0.713 | 34.9 % (0.678) | 0.625, 32.9 % | 0.643 |
+| WeSpeaker CAM++ (VoxCeleb) | 0.758 | 0.622 | 0.755 | 30.7 % (0.701) | 0.631, 33.8 % | 0.689 |
+| 3D-Speaker CAM++ (zh_en) | 0.463 | 0.227 | 0.907 | 15.5 % (0.319) | 0.254, 26.2 % | 0.284 |
+| WeSpeaker ResNet34-LM (CN-Celeb) | 0.552 | 0.290 | **0.917** | **15.0 %** (0.410) | 0.292, 13.9 % | 0.396 |
+| Anime ECAPA `char` | 0.349 | 0.141 | 0.874 | 19.6 % (0.223) | 0.149, 25.6 % | 0.166 |
+| Anime ECAPA `va` | 0.279 | 0.067 | 0.896 | 17.2 % (0.152) | 0.094, 28.5 % | 0.115 |
+
+- The two VoxCeleb-trained embedders separate poorly on this audio (EER 31 to 35 %); the other four are close together (EER 15 to 20 %). With 118 segments and unverified labels the differences inside the second group are not significant. The ranking of the published VoxCeleb EERs (section 3) does not carry over to old acted Japanese speech.
+- The scores sit on different scales (same-speaker means from 0.28 to 0.76), so thresholds are per model. The anime models give the lowest cosines, as their card says.
+- Even the best embedder scores 14 % of the cross-film pairs above the within-clip EER threshold. The recording channel adds similarity: pairs from the other Sisters clip score above the cross-film mean for every embedder (CN-Celeb ResNet34-LM: 0.396 against 0.292). Part of a same-speaker score inside one series comes from the shared channel, not from the voice.
+
+### 7.6 Matching against a bank (leave-one-out, centroids)
+
+The matching step of the workflow in section 9, simulated inside each clip: each segment is scored against the centroid of the other segments of every Nemotron label (the segment itself left out), the best label wins, and the **margin** is the best cosine minus the second best. 117 segments from clips with at least two labels. Agreement with Nemotron's label:
+
+| Embedder | Top-1 agrees | Upper half of the margins (n=59) | Lower half (n=58) | Median margin |
+| --- | --- | --- | --- | --- |
+| ResNet34-LM Vox | 86.3 % | 96.6 % | 75.9 % | 0.113 |
+| CAM++ Vox | 82.1 % | 96.6 % | 67.2 % | 0.138 |
+| CAM++ zh_en | 96.6 % | 100 % | 93.1 % | 0.303 |
+| ResNet34-LM CN-Celeb | 94.0 % | 100 % | 87.9 % | 0.309 |
+| Anime `char` | 94.0 % | 100 % | 87.9 % | 0.293 |
+| Anime `va` | 92.3 % | 100 % | 84.5 % | 0.333 |
+
+The margin predicts agreement for every embedder: the half of the segments with the larger margin agrees in 97 to 100 % of the cases, the lower half in 67 to 93 %. This supports a margin rule for "ask the founder" (section 9). The test is optimistic: the segments of one clip share the channel, and neighbouring segments are similar.
+
+Across the two Sisters clips, cosine of the label centroids (labels with at least three segments; `sisters-gion-1936` has labels of 21 and 27 segments, `sisters-gion-quiet-1936` of 5, 8 and 5):
+
+| | quiet label 0 | quiet label 1 | quiet label 2 |
+| --- | --- | --- | --- |
+| ResNet34-LM CN-Celeb, label 0 of the long clip | 0.74 | 0.67 | 0.50 |
+| ResNet34-LM CN-Celeb, label 1 of the long clip | 0.41 | 0.58 | **0.82** |
+| Anime `char`, label 0 of the long clip | 0.41 | 0.46 | 0.32 |
+| Anime `char`, label 1 of the long clip | 0.26 | 0.21 | **0.72** |
+
+Quiet label 2 matches label 1 of the long clip clearly with both models (the highest values of the matrix); quiet labels 0 and 1 lean to label 0 with a smaller gap. This is the shape expected for the same characters in a later scene. For comparison, the highest centroid similarity between different films in the full matrix is 0.71 (CN-Celeb) and 0.62 (anime `char`). Without ground truth the table shows the shape of the data, not accuracy.
+
+### 7.7 With and without a vocal stem
+
+The BandIt Plus checkpoint (speech, music and effects stems) ran on the CPU on one 30 s excerpt (20 s to 50 s) of `mr-thank-you-1936`, the clip with music under speech: 479 s wall time and 1.9 GB peak memory for 30 s of 44.1 kHz stereo, about 16 times the audio length. Two attempts on a full 150 s clip were stopped by the time limit after 28 to 30 minutes without a result. No GPU was available, so full clips and a larger comparison were not made; a CPU separator is no option for whole episodes.
+
+On the excerpt, Nemotron and sherpa-onnx ran on the original and on the speech stem (resampled to 16 kHz mono). Eight clean segments of the original (Nemotron labels 0, 1 and 2 with 4, 1 and 3 segments) were embedded in both versions.
+
+| Speakers found | Original | Speech stem |
+| --- | --- | --- |
+| Nemotron | 3 | 2 |
+| sherpa-onnx CAM++ Vox (0.5 and 0.6) | 1 | 2 |
+| sherpa-onnx ResNet34-LM CN-Celeb (0.5 and 0.6) | 3 | 2 |
+
+| Embedder | Cosine of the same segment in original and stem (mean, minimum) | Same minus different mean, original | Same minus different mean, stem |
+| --- | --- | --- | --- |
+| ResNet34-LM Vox | 0.82, 0.59 | 0.159 | 0.308 |
+| CAM++ Vox | 0.63, 0.17 | 0.097 | 0.415 |
+| CAM++ zh_en | 0.85, 0.70 | 0.285 | 0.242 |
+| ResNet34-LM CN-Celeb | 0.84, 0.64 | 0.399 | 0.368 |
+| Anime `char` | 0.71, 0.55 | 0.270 | 0.325 |
+| Anime `va` | 0.74, 0.60 | 0.230 | 0.258 |
+
+Eight segments (9 same pairs, 19 different pairs) show only that the stem changes the embedding noticeably (the same segment scores 0.63 to 0.85 against itself on average, down to 0.17) and that the effect on the same/different gap points in different directions for different embedders. No conclusion on whether a stem helps can be drawn, and none is drawn: the default of section 5 (original mix first) stands.
+
+### 7.8 Runtime and memory (CPU)
+
+Per clip of 150 s, one process per run:
+
+| Step | Time | Peak memory |
+| --- | --- | --- |
+| Nemotron-3-Diarization, fp32, 20 threads, whole clip at once (99.2M parameters, load 0.2 s) | 3.1 s (3.0 to 3.3 s on the four clips) | 905 MB (includes the torch import) |
+| sherpa-onnx, CAM++ Vox, 4 threads | 9.3 s in a run at load average 7 to 8 (6.5 to 15.3 s over the 16 runs of the grid, load up to 34) | 199 MB |
+| sherpa-onnx, ResNet34-LM CN-Celeb, 4 threads | 14.0 s in the same conditions (8.9 to 29.1 s over the grid) | 226 MB |
+| Embeddings of the 118 segments (1 to 10 s), one sherpa-onnx model, 4 threads | 3.5 to 6.1 s | - |
+| BandIt Plus separator, CPU, 30 s of stereo | 479 s | 1.9 GB |
+
+Except for the separator, everything runs far faster than real time (Nemotron about 48 times, sherpa-onnx about 10 to 16 times on these clips). Whole episodes (about 24 minutes) were not measured: offline mode on one long input, memory growth and Nemotron's streaming mode are untested. The GPU speed is unknown.
+
+### 7.9 What the measurement supports
+
+- A diarizer plus a per-segment embedder runs on a CPU in a few seconds per 150 s of audio; only the separator needs a GPU.
+- VoxCeleb-trained embedders are the weak part on this audio; the CN-Celeb, 3D-Speaker and anime models are far better on the proxy and cannot be told apart with 118 segments.
+- Cosine scores, thresholds and the number of speakers depend on the embedder, the recording channel and the clustering threshold. Neither a default threshold nor a speaker count can be fixed without labelled anime.
+- Nothing here establishes accuracy on anime or the true speaker count; that needs a few labelled episodes (section 10).
+
+## 8. Recommendation
+
+One setup with a documented fallback:
+
+| Part | Choice | Version / source | Licence | GPU notes |
+| --- | --- | --- | --- | --- |
+| Turns (who speaks when) | **Nemotron-3-Diarization** through `transformers` | `transformers` 5.24.1 (already pinned); weights `nvidia/Nemotron-3-Diarization` revision `52a4326` | Code Apache-2.0, weights OpenMDW-1.1 (section 4.3) | Plain PyTorch. CUDA is the card's target. ROCm on gfx1201 was not tested; on the CPU it needed 3.1 s per 150 s clip, so the CPU is an acceptable default until a smoke test on the RX 9070 passes |
+| Voice print | **Anime ECAPA-TDNN `char`**, one 192-dimension embedding per segment | `anime-speaker-embedding` 0.2.1 (adds `speechbrain` 1.1.2 and `librosa`); weights `litagin/anime_speaker_embedding_ecapa_tdnn_groupnorm` | Code MIT, weights MIT per the card; training data rights undocumented (section 3) | Small model, run on the CPU (8 segments in 0.5 to 1.3 s); no ROCm dependency |
+| Fallback | **sherpa-onnx 2.0.3 pipeline** (pyannote segmentation 3.0 plus an ONNX embedder), embedder WeSpeaker ResNet34-LM (CN-Celeb) or 3D-Speaker CAM++ (zh_en) | PyPI wheel and GitHub release assets | Apache-2.0 code; embedder weight terms (CN-Celeb, ModelScope) **unverified** | CPU only, no torch; it keeps working if the Nemotron or SpeechBrain stack breaks on AMD |
+
+Why this choice, and what it is not: the anime model is the only candidate trained on acted Japanese voices and non-verbal sounds, and on the proxy it belongs to the leading group (AUC 0.874 for `char`, 0.896 for `va`, against 0.917 and 0.907 for the best two) and far ahead of the VoxCeleb models. The measurement cannot show an advantage for it, because the clips are not anime; the decision gate is the labelled-episode test of section 10. Until then every voice print stores the model name and version, so that prints can be recomputed and the CN-Celeb model can run in parallel on the same segments. Use `char`, not `va`, when two characters share an actor; use `va` only if the product wants merged roles. Do not separate vocals by default (sections 5 and 7.7).
+
+Weights are fetched at setup time into a cache directory, not shipped in the repository, and the setup step checks that the files exist and fails early if one is missing; this keeps the GPL-3.0 question of section 4.3 out of the repository.
+
+## 9. Workflow: name a voice once, match later episodes
+
+Speakers stay **internal**: they are stored per job and never written into the subtitle files. They feed the translation (gender, register and name of the character as hints in the prompt) and, later, the choice of a reference clip for TTS.
+
+1. **Diarize each episode.** Nemotron returns turns with local labels (`speaker_0`, `speaker_1`, ...), up to eight speakers per window; long episodes are processed in chunks or in streaming mode with its speaker cache (untested, section 10). Each ASR segment takes the label of the turn with the largest overlap; segments over overlapping turns keep both labels and a flag.
+2. **Build one profile per local label.** Cut the clean parts of its turns (at least 1 s, at most 10 s, overlap below 20 %), embed them, drop outliers (a segment far from the centroid) and keep a few diverse exemplars plus the centroid. Lines shorter than 1 s get no embedding of their own; they inherit the label of the neighbouring turn (working assumption of section 6).
+3. **Episode 1, the founder names clusters once.** The UI lists the clusters, each with three or four playable sample clips (longest and cleanest, with the transcript line) and the number of lines. The founder enters a character name per cluster, optionally gender and register (polite, rough, child, ...), can merge two clusters of one character, split a mixed one, or mark a cluster as "not a character" (crowd, narrator, effects).
+4. **Voice-print store, several samples per character.** Per character: the exemplar embeddings (192 floats each, with episode, time range, model name and version, quality score) and the centroid per model. Several samples from different emotions and loudness are better than many of one line (sections 3 and 6); shouted and whispered samples are added when the founder confirms them.
+5. **Later episodes, automatic matching.** For each local cluster of the new episode compute a score per character: the mean of the top-k cosine similarities between the cluster's exemplars and the character's exemplars (the centroid similarity as second score). Then:
+   - **Accept** when the best score is above the accept threshold **and** the margin to the second-best character is above the margin threshold. The cluster takes the character without a question.
+   - **Ask** when the best score lies between the new-character threshold and the accept threshold, or the margin is small: one question per cluster (not per line), with sample clips, the two or three best candidates and "new character". The answer adds the exemplars to the confirmed character.
+   - **New character** when even the best score is below the new-character threshold: the cluster is offered for naming as in step 3.
+   - A cluster that mixes two characters (large spread of its segment embeddings, or two groups after re-clustering) is split first and the parts are matched separately.
+6. **Keep the bank clean.** Only high-confidence or founder-confirmed matches add exemplars, with a cap per character and a diversity rule (no near-duplicates), so that one wrong auto-match cannot drift a character. A founder correction removes the exemplars of the wrong assignment. Lines below a confidence floor keep the cluster label with a flag and are never used as exemplars.
+7. **Outputs.** Per segment: character, confidence, flag for overlap or short line. Translation reads the character profile (name, gender, register). TTS later picks for each character a clean reference clip (no music, a vocal-stem segment if available, long enough, close to the character's centroid, shouted or whispered only on purpose).
+
+**Thresholds, conceptually.** Three numbers per embedder model: the accept threshold on the best score, the new-character threshold, and the minimum margin. They are not portable between models: the measured same-speaker means range from 0.28 to 0.76 (7.5), and the same embedder scores higher inside one film than across films (channel effect). Therefore:
+
+- **Calibrate on the project's own data.** Once the founder has named episode 1, every confirmed episode yields labelled trials: same-character pairs (a cluster against the bank of its own character) and different-character pairs (against the other characters). Choose the accept threshold so that the share of wrong accepts among the different-character trials stays under a target (for example 1 to 2 %), the new-character threshold at a high percentile of the best scores of clusters confirmed as new, and the margin so that in a leave-one-out test on the bank the accepted matches are almost all correct. The test of 7.6 is the template: split by margin and check the agreement in each half.
+- **Start conservative** (many questions) and relax as confirmed data accumulates; recompute the three numbers whenever the model, the number of characters or the number of exemplars changes.
+- **Per-episode score normalisation** (subtract the mean similarity of the episode's clusters to the non-matching characters) may reduce the channel effect; it needs testing on real anime, not on these clips.
+- **Anime-specific effects** to calibrate separately: one actor playing several characters (the `char` model keeps them apart), characters whose voice changes (age, transformation), and non-verbal sounds, which must not become exemplars.
+
+## 10. Open risks and points
+
+1. **No ground truth.** Neither speaker counts nor accuracy could be measured (7.1). The recommendation rests on a proxy (1930s live action) and on published numbers for other data. Decision gate: label speakers by hand in two or three real anime episodes (one with music over speech, one with many speakers, one with shouting or whispering) and measure DER, character accuracy of the matching and the share of questions asked, for Nemotron against sherpa-onnx and `community-1`, and for `char`, `va` and the CN-Celeb ResNet34-LM.
+2. **Episode length.** Only 150 s clips were run. A 24-minute episode in Nemotron's offline mode, its memory growth, its chunked or streaming mode and the stability of local labels across chunks are untested; the limit of eight speakers may be reached in crowd scenes.
+3. **No GPU test.** Nemotron-3-Diarization and the ECAPA models are plain PyTorch but untested on gfx1201 (ROCm 7.x); `community-1` has a reported MIOpen LSTM failure on AMD (section 4.1). The CPU path is fast enough for these two stages; the separator is not.
+4. **Separation is expensive and unproven.** About 16 times real time on the CPU (7.7), no GPU measurement, no evidence that it helps speaker embeddings; sung passages and effects need rules.
+5. **Domain gap.** Old live-action films are not anime: stylised voices, non-verbal sounds, overlapping lines and loud effects are missing. The shared channel inflates same-film similarity (7.5), so thresholds from these clips must not be reused.
+6. **Voice-actor limits.** Trained actors playing several roles confuse embeddings (section 3); `char` and `va` pull in different directions, and the right one depends on what the product calls a character. Characters with several voices (child and adult, transformed) may need two voice prints under one name.
+7. **Short, shouted, whispered and overlapped lines** are the weakest cases (section 6); the workflow gives them cluster labels with a flag and never enrols them.
+8. **Licences.** The training data of the anime model has an undocumented origin, the CN-Celeb and ModelScope terms are unverified, and the compatibility of CC-BY-4.0 and OpenMDW-1.1 weights with shipping inside a GPL-3.0 repository is unconfirmed (section 4.3). Mitigation: download at setup time, keep the model behind an interface, store model name and version in every voice print.
+9. **Privacy and consent.** Voice prints are biometric data of voice actors. Keep them local and deletable; later TTS from a reference clip needs the consent considerations already listed in local-ai-stack.md.
+10. **Wrong merges drift the bank.** One wrong auto-accept adds a wrong exemplar; the rules of step 6 limit this, but the rate of founder corrections in the first real episodes must be watched.
+11. **Carried over from the research:** the exact pyannote minimum segment length, and whether the `pyannote-community` mirror downloads without a token, remain unchecked.
 
 ## Sources
 
@@ -229,3 +429,4 @@ All accessed 2026-12-02.
 43. [Improved Vocal Effort Transfer Vector Estimation for Vocal Effort-Robust Speaker Verification, 2023-05-03](https://arxiv.org/abs/2305.02147)
 44. Zaragoza University thesis on shouted and whispered speech, [full text](https://zaguan.unizar.es/record/148274/files/texto_completo.pdf), seen in a search result only
 45. [Enhancing Speaker Verification with Whispered Speech via Post-Processing, 2026-04-22](https://arxiv.org/abs/2604.20229)
+46. [Music-Source-Separation-Training release v.1.0.3 (BandIt Plus checkpoint and config)](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v.1.0.3)
