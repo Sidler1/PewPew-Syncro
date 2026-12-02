@@ -31,12 +31,25 @@ class TranslateStats:
 
 
 @dataclass
+class AsrStats:
+    """Spans of the transcribe step in seconds on the source timeline.
+
+    `vad_spans` are the speech spans given to Whisper (after the skip ranges were cut out);
+    `empty_spans` are those of them that produced no text.
+    """
+
+    vad_spans: list[tuple[float, float]] = field(default_factory=list)
+    empty_spans: list[tuple[float, float]] = field(default_factory=list)
+
+
+@dataclass
 class PipelineContext:
     config: Config
     audio_path: Path | None = None
     segments: list[Segment] = field(default_factory=list)
     translated_segments: list[Segment] = field(default_factory=list)
     translate_stats: TranslateStats = field(default_factory=TranslateStats)
+    asr_stats: AsrStats = field(default_factory=AsrStats)
     # Opening and ending ranges kept out of recognition and translation, set by the pipeline.
     skip_ranges: list[SkipRange] = field(default_factory=list)
     srt_path: Path | None = None

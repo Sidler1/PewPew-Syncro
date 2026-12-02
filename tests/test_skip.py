@@ -74,7 +74,7 @@ def test_transcribe_gets_no_audio_inside_a_range_and_keeps_absolute_times(monkey
         return asr.collect_segments(spans, [[{"text": "t", "timestamp": (0.5, 1.5)}] for _ in spans])
 
     monkeypatch.setattr(asr, "_read_audio", lambda path: "audio")
-    monkeypatch.setattr(asr, "_speech_spans", lambda audio: [(8.0, 20.0), (35.0, 50.0)])
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(8.0, 20.0), (35.0, 50.0)])
     monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
     monkeypatch.setattr(asr, "_load_asr", lambda config, device: object())
     monkeypatch.setattr(asr, "_transcribe", transcribe)
