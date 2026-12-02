@@ -28,7 +28,8 @@ There is no login. Use a non-local `--host` (for example `0.0.0.0`) only on a tr
 
 1. Choose a video file.
 2. Choose the source (spoken) and target (subtitle) language. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`.
-3. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
+3. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [Glossary](usage.md#glossary). It is uploaded first (at most 1 MiB), then the video.
+4. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
 
 The job table below refreshes every 2 seconds, newest job first:
 
@@ -39,14 +40,14 @@ The job table below refreshes every 2 seconds, newest job first:
 | `done` | Finished | empty; links `.srt` and `.mkv` appear |
 | `failed` | Stopped by an error | the error message |
 
-Error messages are the ones from the command line, for example a missing Ollama model; see [Troubleshooting](usage.md#troubleshooting). The ffmpeg and Ollama checks run when a job starts, so a missing tool shows up as a failed job.
+A glossary with a malformed line fails the job before any step runs; the message names `glossary.txt` and the line. Fix the file and upload again. Error messages are the ones from the command line, for example a missing Ollama model; see [Troubleshooting](usage.md#troubleshooting). The ffmpeg and Ollama checks run when a job starts, so a missing tool shows up as a failed job.
 
 Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles added as a track tagged with the target language).
 
 ## Jobs
 
 - Jobs run strictly one at a time in a background thread, in submission order, because only one model fits into the GPU memory at once. Further uploads stay `queued`.
-- Each job has its own directory `<jobs-dir>/<id>/` with the upload and all results (`<name>.wav`, `<name>.<target>.srt`, `<name>.<target>.mkv`). The uploaded file name is sanitized: path parts are dropped and characters other than letters, digits, `_`, `.`, `-` and spaces become `_`.
+- Each job has its own directory `<jobs-dir>/<id>/` with the upload and all results (`glossary.txt` when a glossary was uploaded, `<name>.wav`, `<name>.<target>.srt`, `<name>.<target>.mkv`). The uploaded file name is sanitized: path parts are dropped and characters other than letters, digits, `_`, `.`, `-` and spaces become `_`.
 - The job list is kept in memory. After a restart the table is empty; the files stay on disk and are never deleted by the server.
 
 ## HTTP endpoints
@@ -54,7 +55,8 @@ Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /` | The page |
-| `POST /api/jobs?filename=...&source=ja&target=de` | Upload: the raw video is the request body (no multipart). Returns the job as JSON with status 201; 400 for a bad filename or language, 411 without a body |
+| `POST /api/glossary` | Upload a glossary: the raw file is the request body. Returns `{"token": ...}` with status 201; 411 without a body, 413 above 1 MiB |
+| `POST /api/jobs?filename=...&source=ja&target=de[&glossary=<token>]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. Returns the job as JSON with status 201; 400 for a bad filename, language or unknown token, 411 without a body |
 | `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON |
 | `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
 | `GET /api/config` | Supported languages and the default source and target |

@@ -20,6 +20,7 @@ from pewpew_syncro.web.jobs import JobQueue, JobStatus
 _JOB_PATH = re.compile(r"^/api/jobs/([0-9a-f]+)(?:/(srt|mkv))?$")
 _UNSAFE_NAME = re.compile(r"[^\w.\- ]")
 STOP_WAIT_SECONDS = 5
+MAX_GLOSSARY_BYTES = 1024 * 1024
 
 
 def sanitize_filename(name: str) -> str:
@@ -113,13 +114,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         url = urlsplit(self.path)
-        if url.path != "/api/jobs":
+        if url.path == "/api/jobs":
+            self._post_job(parse_qs(url.query))
+        elif url.path == "/api/glossary":
+            self._post_glossary()
+        else:
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
-            return
-        query = parse_qs(url.query)
+
+    def _post_glossary(self) -> None:
+        length = self.headers.get("Content-Length", "")
+        if not length.isdigit() or int(length) == 0:
+            self._error(HTTPStatus.LENGTH_REQUIRED, "Send the glossary file as the request body.")
+        elif int(length) > MAX_GLOSSARY_BYTES:
+            self.close_connection = True
+            self._error(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"The glossary is larger than {MAX_GLOSSARY_BYTES // 1024} KiB; use a smaller file.",
+            )
+        else:
+            try:
+                token = self.server.jobs.stage_glossary(_Body(self.rfile, int(length)))
+            except OSError as err:
+                self.close_connection = True
+                self._error(HTTPStatus.BAD_REQUEST, f"Glossary upload failed: {err}")
+                return
+            self._json(HTTPStatus.CREATED, {"token": token})
+
+    def _post_job(self, query: dict[str, list[str]]) -> None:
         filename = sanitize_filename(query.get("filename", [""])[0])
         source = query.get("source", [""])[0]
         target = query.get("target", [""])[0]
+        glossary = query.get("glossary", [None])[0]
         length = self.headers.get("Content-Length", "")
         if not filename:
             self._error(HTTPStatus.BAD_REQUEST, "Missing or invalid filename.")
@@ -132,7 +157,13 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.LENGTH_REQUIRED, "Send the video as the request body.")
         else:
             try:
-                job = self.server.jobs.submit(filename, source, target, _Body(self.rfile, int(length)))
+                job = self.server.jobs.submit(
+                    filename, source, target, _Body(self.rfile, int(length)), glossary
+                )
+            except ValueError as err:
+                self.close_connection = True
+                self._error(HTTPStatus.BAD_REQUEST, str(err))
+                return
             except OSError as err:
                 self.close_connection = True
                 self._error(HTTPStatus.BAD_REQUEST, f"Upload failed: {err}")
