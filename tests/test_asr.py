@@ -59,6 +59,7 @@ def test_generate_kwargs_come_from_config_without_duplicate_suppress_args():
     assert (kwargs["language"], kwargs["task"], kwargs["num_beams"]) == ("en", "transcribe", 3)
     assert "generation_config" not in kwargs
     assert "suppress_tokens" not in kwargs and "begin_suppress_tokens" not in kwargs
+    assert kwargs["compression_ratio_threshold"] == 1.35
 
 
 def test_transcribe_passes_batch_size_and_generate_kwargs(monkeypatch):
@@ -280,7 +281,7 @@ def test_ct2_uses_the_guards_and_language_of_the_config(monkeypatch):
     assert length == 3 * asr.SAMPLE_RATE
     assert (kwargs["language"], kwargs["task"], kwargs["beam_size"]) == ("en", "transcribe", 3)
     assert kwargs["condition_on_previous_text"] is False
-    assert kwargs["compression_ratio_threshold"] == 1.35
+    assert kwargs["compression_ratio_threshold"] == 2.4
     assert kwargs["log_prob_threshold"] == -1.0
     assert kwargs["no_speech_threshold"] == 0.6
     assert kwargs["temperature"] == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
@@ -316,7 +317,7 @@ def test_ct2_batches_the_vad_spans_when_the_batch_size_is_above_one(monkeypatch)
     assert kwargs["clip_timestamps"] == [{"start": 10.0, "end": 16.0}, {"start": 20.0, "end": 24.0}]
     assert (kwargs["vad_filter"], kwargs["batch_size"], kwargs["without_timestamps"]) == (False, 4, False)
     assert (kwargs["language"], kwargs["task"], kwargs["beam_size"]) == ("en", "transcribe", 3)
-    assert kwargs["compression_ratio_threshold"] == 1.35
+    assert kwargs["compression_ratio_threshold"] == 2.4
     assert kwargs["log_prob_threshold"] == -1.0
     assert kwargs["no_speech_threshold"] == 0.6
 

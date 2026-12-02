@@ -31,6 +31,8 @@ HALLUCINATION_GUARDS = {
 
 # faster-whisper names of the guards above, where they differ.
 _CT2_GUARD_NAMES = {"condition_on_prev_tokens": "condition_on_previous_text", "logprob_threshold": "log_prob_threshold"}
+# transformers takes the ratio over token ids (1.35), faster-whisper over UTF-8 text (its default 2.4).
+_CT2_GUARD_VALUES = {"compression_ratio_threshold": 2.4}
 # Other model ids are passed on unchanged (a faster-whisper size name or a CTranslate2 repository).
 _CT2_MODELS = {"openai/whisper-large-v3": "large-v3", "openai/whisper-large-v3-turbo": "large-v3-turbo"}
 # The Hugging Face repositories behind those faster-whisper names.
@@ -72,8 +74,10 @@ def generate_kwargs(config: Config) -> dict[str, Any]:
 
 
 def ct2_kwargs(config: Config) -> dict[str, Any]:
-    """The transcribe arguments of faster-whisper: the same guards and settings as generate_kwargs."""
-    guards = {_CT2_GUARD_NAMES.get(name, name): value for name, value in HALLUCINATION_GUARDS.items()}
+    """The transcribe arguments of faster-whisper: the guards and settings of generate_kwargs, by its names and ratio."""
+    guards = {
+        _CT2_GUARD_NAMES.get(name, name): _CT2_GUARD_VALUES.get(name, value) for name, value in HALLUCINATION_GUARDS.items()
+    }
     return {
         **guards,
         "task": "transcribe",
