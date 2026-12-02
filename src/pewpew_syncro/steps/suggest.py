@@ -7,7 +7,7 @@ import logging
 
 from pewpew_syncro.library import KINDS, Library
 from pewpew_syncro.steps.base import PipelineContext
-from pewpew_syncro.steps.translate import _chat
+from pewpew_syncro.steps.translate import _chat, unload_model
 from pewpew_syncro.tools import _base_url
 from pewpew_syncro.vocalization import SPEECH
 
@@ -57,20 +57,24 @@ def parse_suggestions(reply: str) -> list[dict[str, str]]:
 
 
 class Suggest:
-    """Store new names and terms found by the translation model; a failure is only logged."""
+    """Store new names and terms found by the translation model, then unload it; a failure is only logged."""
 
     name = "suggest"
 
     def run(self, context: PipelineContext) -> PipelineContext:
         config = context.config
+        base = _base_url(config.ollama_host)
         try:
-            prompt = build_prompt(
-                [segment.text for segment in context.segments if segment.kind == SPEECH],
-                [segment.text for segment in context.translated_segments],
-            )
-            reply = _chat(_base_url(config.ollama_host), config.translation_model, prompt)
-            added = Library(config.library_path).add_suggestions(config.series_id, parse_suggestions(reply))
-            log.info("%d new suggestions for the series", added)
+            try:
+                prompt = build_prompt(
+                    [segment.text for segment in context.segments if segment.kind == SPEECH],
+                    [segment.text for segment in context.translated_segments],
+                )
+                reply = _chat(base, config.translation_model, prompt)
+                added = Library(config.library_path).add_suggestions(config.series_id, parse_suggestions(reply))
+                log.info("%d new suggestions for the series", added)
+            finally:
+                unload_model(base, config.translation_model)
         except Exception as err:
             log.warning("Name and term suggestions skipped: %s: %s", type(err).__name__, err)
         return context
