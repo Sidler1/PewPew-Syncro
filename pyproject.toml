@@ -20,6 +20,16 @@ rocm = [
   "rocm-sdk-libraries==7.14.*",
   "rocm-sdk-device-gfx1201==7.14.*",
 ]
+rocm-gfx110x = [
+  "torch==2.15.0",
+  "torchaudio==2.11.1",
+  "triton-rocm~=3.9.0",
+  "rocm-sdk-core==7.14.*",
+  "rocm-sdk-libraries==7.14.*",
+  "rocm-sdk-device-gfx1100==7.14.*",
+  "rocm-sdk-device-gfx1101==7.14.*",
+  "rocm-sdk-device-gfx1102==7.14.*",
+]
 cuda = [
   "torch==2.15.0",
   "torchaudio==2.11.1",
@@ -42,24 +52,29 @@ build-backend = "hatchling.build"
 packages = ["src/pewpew_syncro"]
 
 [tool.uv]
-conflicts = [[{ extra = "rocm" }, { extra = "cuda" }]]
-# torch asks for rocm[device-all] (every GPU); install only the gfx1201 wheels.
+conflicts = [[{ extra = "rocm" }, { extra = "rocm-gfx110x" }, { extra = "cuda" }]]
+# torch asks for rocm[device-all] (every GPU); each extra lists the device wheels of its chips instead.
 # The rocm sdist is pinned by URL so the override keeps it off PyPI.
-override-dependencies = ["rocm[libraries,device-gfx1201] @ https://repo.amd.com/rocm/whl-multi-arch/rocm-7.14.1.tar.gz"]
+override-dependencies = ["rocm[libraries] @ https://repo.amd.com/rocm/whl-multi-arch/rocm-7.14.1.tar.gz"]
 
 [tool.uv.sources]
 torch = [
   { index = "pytorch-rocm", extra = "rocm" },
+  { index = "pytorch-rocm", extra = "rocm-gfx110x" },
   { index = "pytorch-cuda", extra = "cuda" },
 ]
 torchaudio = [
   { index = "pytorch-rocm", extra = "rocm" },
+  { index = "pytorch-rocm", extra = "rocm-gfx110x" },
   { index = "pytorch-cuda", extra = "cuda" },
 ]
-triton-rocm = { index = "pytorch-rocm", extra = "rocm" }
-rocm-sdk-core = { index = "pytorch-rocm", extra = "rocm" }
-rocm-sdk-libraries = { index = "pytorch-rocm", extra = "rocm" }
+triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
+rocm-sdk-core = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
+rocm-sdk-libraries = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
 rocm-sdk-device-gfx1201 = { index = "pytorch-rocm", extra = "rocm" }
+rocm-sdk-device-gfx1100 = { index = "pytorch-rocm", extra = "rocm-gfx110x" }
+rocm-sdk-device-gfx1101 = { index = "pytorch-rocm", extra = "rocm-gfx110x" }
+rocm-sdk-device-gfx1102 = { index = "pytorch-rocm", extra = "rocm-gfx110x" }
 
 [[tool.uv.index]]
 name = "pytorch-rocm"
