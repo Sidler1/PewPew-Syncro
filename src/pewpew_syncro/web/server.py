@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import re
 import shutil
 import signal
+import socket
 import tempfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +29,8 @@ _ENTRY_PATH = re.compile(r"^/api/(glossary|register)/(\d+)$")
 _SUGGESTION_PATH = re.compile(r"^/api/suggestions/(\d+)/(confirm|reject)$")
 # Fields of a library entry; the first two are required.
 _ENTRY_FIELDS = {"glossary": ("ja", "de", "note"), "register": ("name_ja", "name_de", "variants", "notes")}
+_LOOPBACK_NAMES = ("localhost", "127.0.0.1", "::1")
+_WILDCARD_ADDRESSES = ("", "0.0.0.0", "::")
 STOP_WAIT_SECONDS = 5
 MAX_GLOSSARY_BYTES = 1024 * 1024
 MAX_JSON_BYTES = 64 * 1024
@@ -87,7 +91,26 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"error": message})
 
+    def _allowed(self, origin_checked: bool) -> bool:
+        """Answer 403 and return False for a foreign Host, or, when `origin_checked`, a cross-site Origin.
+
+        A page on another site, also one that rebinds its DNS name to this machine, must not reach the API.
+        Requests without Origin (command-line clients) pass.
+        """
+        host, origin = self.headers.get("Host"), self.headers.get("Origin")
+        if not self.server.accepts(host):
+            message = "Host not allowed."
+        elif origin_checked and origin is not None and not self.server.accepts(origin, is_origin=True):
+            message = "Cross-site request refused."
+        else:
+            return True
+        self.close_connection = True
+        self._error(HTTPStatus.FORBIDDEN, message)
+        return False
+
     def do_GET(self) -> None:
+        if not self._allowed(False):
+            return
         path = urlsplit(self.path).path
         if path == "/":
             page = resources.files("pewpew_syncro.web").joinpath("index.html").read_bytes()
@@ -135,6 +158,8 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(source, self.wfile)
 
     def do_POST(self) -> None:
+        if not self._allowed(True):
+            return
         url = urlsplit(self.path)
         if url.path == "/api/jobs":
             self._post_job(parse_qs(url.query))
@@ -144,10 +169,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
 
     def do_PUT(self) -> None:
+        if not self._allowed(True):
+            return
         if not self._library("PUT", urlsplit(self.path).path):
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
 
     def do_DELETE(self) -> None:
+        if not self._allowed(True):
+            return
         if not self._library("DELETE", urlsplit(self.path).path):
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
 
@@ -334,6 +363,38 @@ class JobServer(ThreadingHTTPServer):
         super().__init__(address, Handler)
         self.jobs = jobs
         self.library = Library(jobs.base_dir / LIBRARY_NAME)
+        bound, self.port = address[0], self.server_address[1]
+        self._names = {name for name in (*_LOOPBACK_NAMES, bound.lower()) if name not in _WILDCARD_ADDRESSES}
+        self._any_address = bound in _WILDCARD_ADDRESSES
+        if self._any_address:
+            self._names.add(socket.gethostname().lower())
+
+    def accepts(self, value: str | None, is_origin: bool = False) -> bool:
+        """Whether a Host header (or, with `is_origin`, an Origin header) names this server.
+
+        Accepted: localhost, 127.0.0.1 and [::1], the --host address, all with the server's port. Bound to
+        0.0.0.0 or ::, also the machine's host name and any IP address (a DNS-rebinding page needs a name).
+        """
+        if not value:
+            return False
+        try:
+            url = urlsplit(value if is_origin else f"//{value}")
+            name, port = (url.hostname or "").lower(), url.port or 80
+        except ValueError:
+            return False
+        if (is_origin and url.scheme != "http") or url.path or url.username is not None:
+            return False
+        if port != self.port or not name:
+            return False
+        if name in self._names:
+            return True
+        if self._any_address:
+            try:
+                ipaddress.ip_address(name)
+            except ValueError:
+                return False
+            return True
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:
