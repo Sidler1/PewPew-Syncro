@@ -55,11 +55,19 @@ def _normalize_model(name: str) -> str:
     return name if ":" in name else f"{name}:latest"
 
 
-def check_ollama(host: str, model: str) -> None:
-    """Check that the Ollama server is reachable and has the model."""
+def ollama_version(host: str) -> str:
+    """Return the version the Ollama server reports; raise when it is unreachable."""
+    version = _get_json(f"{_base_url(host)}/api/version").get("version")
+    if not version:
+        raise ValueError("no version in the Ollama reply")
+    return str(version)
+
+
+def check_ollama(host: str, model: str) -> str:
+    """Check that the Ollama server is reachable and has the model; return its version."""
     base = _base_url(host)
     try:
-        _get_json(f"{base}/api/version")
+        version = ollama_version(host)
     except (urllib.error.URLError, OSError, ValueError) as err:
         if shutil.which("ollama") is None:
             raise _fail(
@@ -82,3 +90,4 @@ def check_ollama(host: str, model: str) -> None:
             f"Ollama model '{model}' is not available at {base}.",
             f"run `ollama pull {model}`.",
         )
+    return version
