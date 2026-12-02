@@ -92,6 +92,9 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
   - `uv run --extra cuda pewpew-syncro-bench --preset best --asr-backend ctranslate2 --output benchmarks/results/asr-ctranslate2-batched.json`
 
   The table to fill is in [install-cuda.md](../install-cuda.md#pending-cuda-measurements). Use `--preset fast` instead for the `fast` preset.
+- Effect of the per-backend `compression_ratio_threshold` (`transformers` 1.35, `ctranslate2` 2.4) on CER and transcribe time: pending, needs an NVIDIA GPU. Run these two and compare `total.cer` and `total.steps.transcribe.seconds`:
+  - `uv run --extra cuda pewpew-syncro-bench --asr-backend transformers --output benchmarks/results/asr-transformers.json`
+  - `uv run --extra cuda pewpew-syncro-bench --asr-backend ctranslate2 --asr-batch-size 1 --output benchmarks/results/asr-ctranslate2-loop.json`
 - CPU runs: pending, see below.
 
 ### Findings and next steps
