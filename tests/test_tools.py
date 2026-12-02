@@ -49,6 +49,20 @@ def test_ollama_loaded_size_is_none_on_bad_answer(monkeypatch, reply):
     assert tools.ollama_loaded_size("http://h:1", "m:1") is None
 
 
+def test_ollama_vram_models_lists_models_that_hold_vram(monkeypatch):
+    ps = {"models": [{"name": "a:1", "size_vram": 5}, {"name": "cpu:1", "size_vram": 0}, {"model": "b:2", "size_vram": 7}, {"name": "bad"}]}
+    monkeypatch.setattr(tools, "_get_json", lambda url: ps)
+    assert tools.ollama_vram_models("http://h:1") == [("a:1", 5), ("b:2", 7)]
+
+
+def test_ollama_vram_models_is_empty_on_error(monkeypatch):
+    def refuse(url):
+        raise urllib.error.URLError("refused")
+
+    monkeypatch.setattr(tools, "_get_json", refuse)
+    assert tools.ollama_vram_models("http://h:1") == []
+
+
 def test_ollama_unreachable(monkeypatch):
     def refuse(url):
         raise urllib.error.URLError("refused")

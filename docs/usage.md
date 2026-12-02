@@ -86,6 +86,8 @@ The defaults are Silero's own, so the pipeline behaves as before unless you chan
 
 The defaults (greedy, batch size 2) are chosen to fit a 16 GB card: the fp16 Whisper model takes about 3 GB and the decoder cache grows with beams times batch size. Increase them one at a time and watch the VRAM use; if recognition runs out of memory, go back to `--asr-beams 1` and lower `--asr-batch-size`. Whisper is released before the translation model is loaded, so the two never share the card.
 
+Models that Ollama still keeps in VRAM take room from Whisper. Before the steps start, the pipeline asks Ollama (`/api/ps`) and logs one warning that names each model with its VRAM in GiB and the fix, `ollama stop <model>`. A resident model that is the configured translation model is unloaded automatically (the translation loads it again); other models are never unloaded. The check never fails a job: when Ollama cannot be asked or a model cannot be unloaded, the run goes on. The benchmark runs the check outside its measured steps.
+
 ```bash
 uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ```

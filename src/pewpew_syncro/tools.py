@@ -71,16 +71,37 @@ def ollama_version(host: str) -> str:
     return str(version)
 
 
+def _ps_models(base: str) -> list[dict]:
+    """The `models` of /api/ps; empty on any error, because a diagnostic must never fail the job."""
+    try:
+        return [entry for entry in _get_json(f"{base}/api/ps").get("models", []) if isinstance(entry, dict)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def ollama_loaded_size(base: str, model: str) -> tuple[int, int] | None:
     """(size, size_vram) in bytes of the loaded `model` from /api/ps; None when unknown or on any error."""
+    wanted = _normalize_model(model)
     try:
-        wanted = _normalize_model(model)
-        for entry in _get_json(f"{base}/api/ps").get("models", []):
+        for entry in _ps_models(base):
             if _normalize_model(entry.get("name") or entry.get("model") or "") == wanted:
                 return int(entry["size"]), int(entry["size_vram"])
-    except Exception:  # noqa: BLE001 - a diagnostic must never fail the job
+    except (KeyError, TypeError, ValueError):
         return None
     return None
+
+
+def ollama_vram_models(base: str) -> list[tuple[str, int]]:
+    """(name, size_vram in bytes) of every loaded model that holds VRAM; empty on any error."""
+    models = []
+    for entry in _ps_models(base):
+        try:
+            name, size_vram = entry.get("name") or entry["model"], int(entry["size_vram"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if size_vram > 0:
+            models.append((str(name), size_vram))
+    return models
 
 
 def check_ollama(host: str, model: str) -> str:
