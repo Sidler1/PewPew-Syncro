@@ -56,6 +56,9 @@ class Job:
     srt_path: Path | None = None
     mkv_path: Path | None = None
     series_id: int | None = None
+    # Manual opening and ending (start, end) in seconds; they override detected ranges of the same kind.
+    skip_opening: tuple[float, float] | None = None
+    skip_ending: tuple[float, float] | None = None
     # Skipped opening and ending ranges with their source, filled when the job is done.
     skip_ranges: list[dict] = field(default_factory=list)
 
@@ -117,12 +120,15 @@ class JobQueue:
         glossary_token: str | None = None,
         preset: str = DEFAULT_PRESET,
         series_id: int | None = None,
+        skip_opening: tuple[float, float] | None = None,
+        skip_ending: tuple[float, float] | None = None,
     ) -> Job:
         """Queue a job. ``data`` is copied to the job's input file before the job is queued.
 
         ``glossary_token`` (from ``stage_glossary``) becomes ``glossary.txt`` in the job directory.
         ``preset`` selects the model settings of the job. ``series_id`` is a series of the library
         (``base_dir/library.sqlite3``) whose glossary and character register the translation uses.
+        ``skip_opening`` and ``skip_ending`` are manual ranges that replace detected ones.
         """
         if preset not in PRESETS:
             raise ValueError(f"Unknown preset '{preset}'; choose one of: {', '.join(PRESETS)}.")
@@ -145,6 +151,8 @@ class JobQueue:
             target_lang=target_lang,
             preset=preset,
             series_id=series_id,
+            skip_opening=skip_opening,
+            skip_ending=skip_ending,
             created_at=time.time(),
         )
         job_dir = self._job_dir(job.id)
@@ -239,6 +247,10 @@ class JobQueue:
         )
         if job.series_id is not None:
             config = replace(config, series_id=job.series_id, library_path=self.base_dir / LIBRARY_NAME)
+        if job.skip_opening is not None:
+            config = replace(config, skip_opening=job.skip_opening)
+        if job.skip_ending is not None:
+            config = replace(config, skip_ending=job.skip_ending)
         if (job_dir / GLOSSARY_NAME).is_file():
             config = replace(config, glossary_path=job_dir / GLOSSARY_NAME)
         self._update(job_id, status=JobStatus.RUNNING)
