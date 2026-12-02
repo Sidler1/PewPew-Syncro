@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from pewpew_syncro import glossary
 from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import GIB, ClipInput, Reading
 from pewpew_syncro.config import Config
@@ -103,6 +104,32 @@ def test_report_has_settings_backend_clips_and_total():
     assert total["steps"]["extract_audio"]["vram_bytes"] is None
     assert total["over_limit"] is True
     assert report["over_limit"] is True
+
+
+def test_report_records_whether_glossaries_were_used():
+    def settings(**kwargs):
+        report = bench.build_report(
+            None, Config(input_video=VIDEO), 8.0, [], {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc), **kwargs
+        )
+        return json.loads(json.dumps(report))["settings"]
+
+    assert settings()["glossary"] is False
+    assert settings(glossary=True)["glossary"] is True
+    assert "glossary_path" not in settings()
+
+
+def test_clip_glossary_goes_to_the_pipeline_config():
+    seen = []
+
+    def build(config):
+        seen.append(config.glossary_path)
+        return fake_pipeline(config)
+
+    glossary = Path("glossary.txt")
+    for path in (glossary, None):
+        clip = ClipInput("clip-a", VIDEO, JA, DE, path)
+        bench.benchmark_clip(clip, Config(input_video=VIDEO), LIMIT, build_pipeline=build, meter=fake_meter({}), clock=fake_clock(*range(6)))
+    assert seen == [glossary, None]
 
 
 def test_table_flags_steps_above_the_limit_and_shows_na():
@@ -213,6 +240,24 @@ def test_find_clips_honours_the_subset(tmp_path):
     found, skipped = bench.find_clips(clips, media, ["b"])
     assert [clip.name for clip in found] == ["b"]
     assert skipped == {}
+
+
+def test_find_clips_attaches_glossary_only_when_asked(tmp_path):
+    clips, media = tmp_path / "clips", tmp_path / "media"
+    write_clip(clips, media, "with")
+    (clips / "with" / "glossary.txt").write_text("あ = A\n", encoding="utf-8")
+    write_clip(clips, media, "without")
+    assert [c.glossary for c in bench.find_clips(clips, media)[0]] == [None, None]
+    found, _ = bench.find_clips(clips, media, use_glossary=True)
+    assert [c.glossary for c in found] == [clips / "with" / "glossary.txt", None]
+
+
+def test_every_clip_has_a_parsing_glossary():
+    folders = [path.parent for path in bench.CLIPS_DIR.glob("*/metadata.json")]
+    assert folders
+    for folder in folders:
+        assert glossary.load(folder / "glossary.txt"), folder.name
+    assert glossary.load(bench.CLIPS_DIR / "mr-thank-you-1936" / "glossary.txt")["ありがとうさん"] == "Mr. Thank You"
 
 
 def test_main_rejects_unknown_clip():
