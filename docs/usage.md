@@ -3,10 +3,10 @@
 Install first: [AMD (ROCm)](install-rocm.md) or [NVIDIA (CUDA)](install-cuda.md).
 
 ```bash
-uv run --extra rocm pewpew-syncro video.mkv     # NVIDIA: --extra cuda
+uv run --extra rocm pewpew-syncro video.mkv     # RDNA3: --extra rocm-gfx110x, NVIDIA: --extra cuda
 ```
 
-Always pass the extra (`--extra rocm` or `--extra cuda`): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra rocm` (or `--extra cuda`). The examples below use `rocm`.
+Always pass the extra (`rocm`, `rocm-gfx110x` or `cuda`; see the [GPU table](install-rocm.md#2-uv-and-the-python-packages)): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra <extra>`. The examples below use `rocm`; replace it with your extra.
 
 The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`, `translate`, `write_srt`, `mux_subtitles`. Before the first step it checks ffmpeg and Ollama.
 
@@ -80,11 +80,11 @@ Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the
 
 | Message | Cause and fix |
 | --- | --- |
-| `No ffmpeg binary found` | The bundled ffmpeg is missing. Run `uv sync --extra rocm` or `uv sync --extra cuda`, or set `IMAGEIO_FFMPEG_EXE` to a system ffmpeg. |
+| `No ffmpeg binary found` | The bundled ffmpeg is missing. Run `uv sync --extra <extra>` (see the install guide), or set `IMAGEIO_FFMPEG_EXE` to a system ffmpeg. |
 | `ffmpeg at ... does not run` | The binary is broken or not executable. Set `IMAGEIO_FFMPEG_EXE` to a working ffmpeg. |
 | `Ollama is not installed` | Install Ollama (step 3 of the install guide), then run `ollama serve`. |
 | `Ollama is installed but not reachable at ...` | Start it with `ollama serve` or `systemctl start ollama`. If it listens elsewhere, set `OLLAMA_HOST`. |
 | `Could not list Ollama models` | Restart Ollama. |
 | `Ollama model '...' is not available` | Run `ollama pull <model>` with the tag from the message. |
 | `Input video not found` | The path is wrong. |
-| `No GPU available, running speech recognition on the CPU` | torch has no GPU build or no GPU is visible. Run `uv sync --extra rocm` or `--extra cuda` and repeat the verification in the install guide. |
+| `No GPU available, running speech recognition on the CPU` | torch has no GPU build or no GPU is visible. Run `uv sync --extra <extra>` and repeat the verification in the install guide. |
