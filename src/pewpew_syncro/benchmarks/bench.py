@@ -32,7 +32,9 @@ from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Step, TranslateStats
+from pewpew_syncro.steps.subtitles import render_srt
 from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
+from pewpew_syncro.vocalization import SPEECH
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
 GLOSSARY_NAME = "glossary.txt"
@@ -214,9 +216,10 @@ class MeasuredStep:
         meter: MeterFactory,
         limit_bytes: int,
         clock: Callable[[], float] = time.perf_counter,
+        keep: Callable[[PipelineContext], None] | None = None,
     ):
         self.step, self.results, self.meter = step, results, meter
-        self.limit_bytes, self.clock = limit_bytes, clock
+        self.limit_bytes, self.clock, self.keep = limit_bytes, clock, keep
         self.name = step.name
 
     def run(self, context: PipelineContext) -> PipelineContext:
@@ -230,7 +233,28 @@ class MeasuredStep:
                 exceeds(reading.bytes, self.limit_bytes), reading.parts,
             )
         )
+        if self.keep:
+            self.keep(context)
         return context
+
+
+def write_hypothesis_srt(folder: Path, clip: str, context: PipelineContext, translate_only: bool = False) -> None:
+    """Write the timed ja and de hypothesis of a clip to `folder`; an empty one is not written.
+
+    The ja cues are the ASR segments, the de cues the translations plus the vocalizations, which the
+    translation leaves as they are. Both keep their times and are not wrapped into pipeline cues.
+    """
+    vocalizations = [segment for segment in context.segments if segment.kind != SPEECH]
+    cues = {
+        "ja": [] if translate_only else context.segments,
+        "de": sorted(context.translated_segments + vocalizations, key=lambda segment: segment.start)
+        if context.translated_segments
+        else [],
+    }
+    for lang, segments in cues.items():
+        if segments:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{clip}.{lang}.srt").write_text(render_srt(segments), encoding="utf-8")
 
 
 def _audio_seconds(path: Path | None) -> float | None:
@@ -283,11 +307,13 @@ def benchmark_clip(
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[int, int, str], None] | None = None,
     translate_only: bool = False,
+    srt_dir: Path | None = None,
 ) -> ClipResult:
     """Run the stage 1 steps of the pipeline on one clip and compare with its references.
 
     With `translate_only` only the translate step runs, on the clip's ja.srt cues; CER and timing
     then compare the reference with itself, and the vocalization score of the ASR is left out.
+    With `srt_dir` the timed ja and de hypothesis is written there, also when a step fails.
     """
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
         clip_config = dataclasses.replace(
@@ -296,13 +322,21 @@ def benchmark_clip(
         pipeline = build_pipeline(clip_config)
         steps: list[StepResult] = []
         wanted = ("translate",) if translate_only else STAGE_ONE
+        latest: list[PipelineContext] = []
         measured = [
-            MeasuredStep(step, steps, meter, limit_bytes, clock)
+            MeasuredStep(step, steps, meter, limit_bytes, clock, latest.append)
             for step in pipeline.steps
             if step.name in wanted
         ]
         context = PipelineContext(clip_config, segments=list(clip.ja) if translate_only else [])
-        context = Pipeline(measured, [] if translate_only else pipeline.checks).run(context, progress)
+        try:
+            context = Pipeline(measured, [] if translate_only else pipeline.checks).run(context, progress)
+        finally:
+            if srt_dir is not None and latest:
+                try:
+                    write_hypothesis_srt(srt_dir, clip.name, latest[-1], translate_only)
+                except OSError as err:
+                    print(f"Subtitles of {clip.name} not written: {err}", file=sys.stderr)
         audio_seconds = _audio_seconds(context.audio_path)
     return ClipResult(
         name=clip.name,
@@ -621,6 +655,7 @@ class PresetRun:
     results: list[ClipResult] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
     started: bool = False
+    srt_dir: Path | None = None
 
 
 class Position:
@@ -698,6 +733,7 @@ def render_report(
     files: list[Path] = (),
     notes: list[str] = (),
     crash: Crash | None = None,
+    subtitle_folders: list[Path] = (),
 ) -> str:
     """The one block a run ends with: settings, machine, result tables, skipped and failed clips, JSON."""
 
@@ -737,7 +773,7 @@ def render_report(
             "", f"CRASH in preset {crash.preset}, clip {crash.clip}, step {crash.step}; results above are partial.",
             crash.trace.rstrip(),
         ]
-    lines += ["", *notes, *(f"Results: {path}" for path in files), "", "result JSON (one line per preset):"]
+    lines += ["", *notes, *(f"Results: {path}" for path in files), *(f"Subtitles: {path}/" for path in subtitle_folders), "", "result JSON (one line per preset):"]
     lines += [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in reports]
     lines.append(BLOCK_END)
     return "\n".join(lines)
@@ -833,7 +869,7 @@ def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str
                 run.results.append(
                     benchmark_clip(
                         clip, run.config, limit_bytes, build_pipeline=default_pipeline, meter=vram_meter,
-                        progress=where, translate_only=args.translate_only,
+                        progress=where, translate_only=args.translate_only, srt_dir=run.srt_dir,
                     )
                 )
             except EXPECTED_ERRORS as err:
@@ -842,11 +878,15 @@ def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str
     return 0
 
 
+def _result_base(output: Path | None, now: datetime) -> Path:
+    return output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
+
+
 def _write_results(reports: list[dict[str, Any]], output: Path | None, now: datetime, notes: list[str]) -> list[Path]:
     """Write one JSON file per report; a file that cannot be written is noted, not raised."""
     files = []
     for report in reports:
-        path = output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
+        path = _result_base(output, now)
         if len(reports) > 1:
             path = path.with_name(f"{path.stem}-{report['settings']['preset']}{path.suffix}")
         try:
@@ -871,6 +911,10 @@ def main(argv: list[str] | None = None) -> int:
                 )))
         except ValueError as err:
             parser.error(str(err))
+    now = datetime.now(timezone.utc)
+    base = _result_base(args.output, now)
+    for run in runs:
+        run.srt_dir = base.with_name(f"{base.stem}-{run.config.preset}")
     names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
     unknown = set(args.clips or ()) - set(names)
     if unknown:
@@ -886,7 +930,6 @@ def main(argv: list[str] | None = None) -> int:
         crash = Crash(where.preset, where.clip, where.step, traceback.format_exc())
         code = 1
 
-    now = datetime.now(timezone.utc)
     system = collect_system_info(runs[0].config.ollama_host)
     reports = []
     for run in [r for r in runs if r.started] or runs:
@@ -900,7 +943,8 @@ def main(argv: list[str] | None = None) -> int:
     if any(r["over_limit"] for r in reports):
         notes.append(f"Warning: a step used more than {args.vram_limit_gb:g} GiB of VRAM.")
     files = _write_results(reports, args.output, now, notes)
-    print(render_report(system, reports, files, notes, crash), flush=True)
+    folders = [run.srt_dir for run in runs if run.srt_dir and run.srt_dir.is_dir()]
+    print(render_report(system, reports, files, notes, crash, folders), flush=True)
     failed = any(run.failed for run in runs)
     return 1 if code or failed or (args.fail_over_limit and any(r["over_limit"] for r in reports)) else 0
 

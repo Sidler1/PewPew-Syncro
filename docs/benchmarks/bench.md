@@ -59,9 +59,13 @@ Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REP
 - Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets and the VAD settings (`VAD: threshold 0.5, pad 30 ms`), so runs of a VAD sweep can be told apart.
 - GPU and VRAM, torch with its HIP/CUDA build and, next to it, the system ROCm (the install read from `/opt/rocm/.info/version`, `unknown` without it; it is not the HIP version torch was built with), the relevant environment variables.
 - CPU model, cores, RAM, OS and Ollama version. A value that could not be determined shows `unknown`.
-- The tables below (a summary first: models, results, CER/chrF per clip and one line per preset with the minutes per 24-minute episode, see [Realtime factor](#realtime-factor)), the skipped and failed clips with their reasons, the paths of the result files and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
+- The tables below (a summary first: models, results, CER/chrF per clip and one line per preset with the minutes per 24-minute episode, see [Realtime factor](#realtime-factor)), the skipped and failed clips with their reasons, the paths of the result files and of the [subtitle folders](#subtitle-files) and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
 
 The block is also printed after an unexpected error. It then holds the results so far, the preset, clip and step that failed, the traceback and, in the JSON, a `crash` entry; the exit code is 1. The bench never writes [presets.md](presets.md); an agent checks the numbers in the block and fills it. A real block (RX 9070, both presets) is kept unchanged in [bench_result.md](bench_result.md); its checked values and findings are in [presets.md](presets.md#results-gpu).
+
+### Subtitle files
+
+Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the raw times: no minimum duration, no merging and no dropped vocalizations. With `--translate-only` only the `de` file is written. A clip that fails leaves the files of the steps that finished. The metrics and the JSON do not change.
 
 ### Tables
 

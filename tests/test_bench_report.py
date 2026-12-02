@@ -244,3 +244,42 @@ def test_vad_options_reach_the_config_and_the_block(tmp_path, monkeypatch, capsy
 def test_vad_defaults_are_unchanged_and_shown_in_the_block(tmp_path, monkeypatch, capsys):
     _, out = run_bench(tmp_path, monkeypatch, capsys, [])
     assert "VAD: threshold 0.5, pad 30 ms" in the_block(out)
+
+
+def vocal_pipeline(config):
+    pipeline = fake_pipeline(config)
+    pipeline.steps[1] = FakeStep(
+        "transcribe", segments=[Segment(0.5, 2.0, "こんにちは"), Segment(2.0, 2.5, "あっ", kind="vocalization")]
+    )
+    pipeline.steps[2] = FakeStep("translate", translated_segments=[Segment(0.5, 2.0, "Hallo")])
+    return pipeline
+
+
+def test_hypothesis_srt_files_keep_timing_text_and_vocalizations(tmp_path):
+    clip = ClipInput("a", Path("a.mkv"), JA, DE)
+    bench.benchmark_clip(clip, Config(input_video=clip.video), LIMIT, build_pipeline=vocal_pipeline, meter=fake_meter({}), srt_dir=tmp_path / "out-best")
+    ja = "1\n00:00:00,500 --> 00:00:02,000\nこんにちは\n\n2\n00:00:02,000 --> 00:00:02,500\nあっ\n"
+    de = "1\n00:00:00,500 --> 00:00:02,000\nHallo\n\n2\n00:00:02,000 --> 00:00:02,500\nあっ\n"
+    assert (tmp_path / "out-best" / "a.ja.srt").read_text(encoding="utf-8") == ja
+    assert (tmp_path / "out-best" / "a.de.srt").read_text(encoding="utf-8") == de
+
+
+def test_a_failing_step_still_leaves_the_files_that_exist(tmp_path):
+    def build(config):
+        pipeline = vocal_pipeline(config)
+        pipeline.steps[2] = Boom("translate")
+        return pipeline
+
+    clip = ClipInput("a", Path("a.mkv"), JA, DE)
+    with pytest.raises(RuntimeError):
+        bench.benchmark_clip(clip, Config(input_video=clip.video), LIMIT, build_pipeline=build, meter=fake_meter({}), srt_dir=tmp_path / "x")
+    assert (tmp_path / "x" / "a.ja.srt").is_file()
+    assert not (tmp_path / "x" / "a.de.srt").exists()
+
+
+def test_run_writes_a_folder_per_preset_next_to_the_json_and_names_it_in_the_block(tmp_path, monkeypatch, capsys):
+    _, out = run_bench(tmp_path, monkeypatch, capsys, ["--preset", "fast", "best"])
+    block = the_block(out)
+    for preset in ("fast", "best"):
+        assert f"Subtitles: {tmp_path / f'out-{preset}'}/" in block
+        assert {p.name for p in (tmp_path / f"out-{preset}").iterdir()} == {"a.ja.srt", "a.de.srt", "b.ja.srt", "b.de.srt"}
