@@ -79,6 +79,29 @@ uv run --extra rocm pewpew-syncro-bench --label glossary --glossary
 
 The German side of the clip glossaries is copied from `de.srt`, the chrF reference. The glossary therefore hands the metric some of its answer: the gain shows that the terms are applied, not how much better the German is in general.
 
+### Measured: 2026-12-02
+
+| | |
+| --- | --- |
+| Models | Translation `translategemma:12b` (Ollama 0.40.19, `num_ctx` 4096, temperature 0) |
+| Backend | CPU only (20 cores, no GPU, no torch) |
+| Input | Translation only: the `ja.srt` cues of each clip were used as the ASR result, so ASR errors do not enter. No media was fetched or transcribed, and the run did not use the `pewpew-syncro-bench` command. It ran the `translate` step of the pipeline on the `ja.srt` cues, once without and once with the clip's `glossary.txt`, and scored it with the same `chrf` function against `de.srt`. |
+| Other settings | Identical in both runs (defaults, one run each) |
+
+| Clip | Cues | Glossary entries | chrF without | chrF with | Difference |
+| --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 27 | 4 | 48.46 | 48.76 | +0.30 |
+| mr-thank-you-1936 | 24 | 1 | 47.10 | 45.00 | -2.10 |
+| sisters-gion-1936 | 57 | 4 | 49.66 | 51.39 | +1.73 |
+| sisters-gion-quiet-1936 | 18 | 2 | 41.13 | 39.60 | -1.53 |
+| TOTAL | 126 | | 54.25 | 54.51 | +0.26 |
+
+How to read it:
+
+- **No clear gain.** Two clips gain, two lose, and the total moves by 0.26. With one run per setting and a model that rephrases freely, differences of a point or two are within what a changed prompt does by itself: with the glossary 7 to 33 lines per clip came out differently, although only a few terms apply.
+- **`TOTAL` is above every clip.** It is computed over the concatenated texts of all clips, and n-grams of one clip can match the reference of another (the two `sisters-gion` clips are from the same film). It is only comparable with another `TOTAL`.
+- The glossary German is copied from `de.srt`, so the metric already favours it; a larger gain would not have shown that the German is better in general.
+
 ## Reading the numbers
 
 ### CER (Japanese transcript, lower is better)
