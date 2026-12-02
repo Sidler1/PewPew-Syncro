@@ -51,12 +51,17 @@ class Config:
     output_dir: Path = Path("output")
     # Optional file of fixed term translations, see glossary.py.
     glossary_path: Path | None = None
+    # Series of the library at `library_path` whose glossary and character register the translation uses.
+    series_id: int | None = None
+    library_path: Path | None = None
 
     def __post_init__(self) -> None:
         if self.preset not in PRESETS:
             raise ValueError(f"Unknown preset '{self.preset}'; choose one of: {', '.join(PRESETS)}.")
         if self.asr_backend not in ASR_BACKENDS:
             raise ValueError(f"Unknown ASR backend '{self.asr_backend}'; choose one of: {', '.join(ASR_BACKENDS)}.")
+        if self.series_id is not None and self.library_path is None:
+            raise ValueError("A series needs a library_path.")
         for name, value in PRESETS[self.preset].items():
             if getattr(self, name) is None:
                 object.__setattr__(self, name, value)

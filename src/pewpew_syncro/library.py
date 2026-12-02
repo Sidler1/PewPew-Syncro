@@ -223,6 +223,19 @@ class Library:
 
     # Translation
 
+    def glossary(self, series_id: int) -> dict[str, str]:
+        """The glossary entries as `ja -> de`."""
+        with self._db() as db:
+            self._require_series(db, series_id)
+            rows = self._rows(db, "SELECT ja, de FROM glossary WHERE series_id = ? ORDER BY id", series_id)
+        return {row["ja"]: row["de"] for row in rows}
+
+    def register(self, series_id: int) -> list[dict[str, Any]]:
+        """The character register entries."""
+        with self._db() as db:
+            self._require_series(db, series_id)
+            return self._rows(db, "SELECT * FROM register WHERE series_id = ? ORDER BY id", series_id)
+
     def terms(self, series_id: int) -> dict[str, str]:
         """Glossary and register names as `ja -> de`, the mapping the translate step takes."""
         with self._db() as db:
