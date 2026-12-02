@@ -21,14 +21,27 @@ DEFAULT_LIBRARY = Path("library.sqlite3")
 EXPECTED_ERRORS = (ToolError, FfmpegError, TranslationError, ValueError, OSError)
 
 
-def add_model_options(parser: argparse.ArgumentParser) -> None:
-    """Add the language and model options shared with the benchmark command."""
+class _Presets(argparse.Action):
+    """Take several presets: `presets` holds all of them, `preset` the first."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.presets = values
+        namespace.preset = values[0]
+
+
+def add_model_options(parser: argparse.ArgumentParser, several_presets: bool = False) -> None:
+    """Add the language and model options shared with the benchmark command.
+
+    With `several_presets` --preset takes one or more names (`args.presets`).
+    """
     defaults = Config(input_video=Path())
     parser.add_argument("--source-lang", default=defaults.source_lang)
     parser.add_argument("--target-lang", default=defaults.target_lang)
+    many = {"nargs": "+", "action": _Presets, "metavar": "{" + ",".join(sorted(PRESETS)) + "}"} if several_presets else {}
     parser.add_argument(
-        "--preset", choices=sorted(PRESETS), default=DEFAULT_PRESET,
-        help="model settings; the options below override it (default: %(default)s)",
+        "--preset", choices=sorted(PRESETS), default=DEFAULT_PRESET, **many,
+        help="model settings" + ("; several run one after the other" if several_presets else "")
+        + "; the options below override it (default: %(default)s)",
     )
     parser.add_argument("--asr-model", help="Whisper checkpoint (default: from the preset)")
     parser.add_argument("--asr-beams", type=int, help="Whisper beams, 1 = greedy (default: from the preset)")

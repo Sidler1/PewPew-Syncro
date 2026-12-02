@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from typing import Any
 
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
+from pewpew_syncro.benchmarks.sysinfo import collect_system_info
 from pewpew_syncro.benchmarks.vocal import (
     ANNOTATION_NAME,
     Annotated,
@@ -26,7 +28,7 @@ from pewpew_syncro.benchmarks.vocal import (
     score_reference,
     score_segments,
 )
-from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options, print_progress
+from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.steps.base import PipelineContext, Segment, Step, TranslateStats
@@ -45,6 +47,8 @@ TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (me
 VRAM_PARTS = ("allocated", "reserved", "device_used")
 OLLAMA_SOURCE = "ollama /api/ps size_vram (maximum seen while polling during the step)"
 POLL_INTERVAL_S = 0.5
+BLOCK_START = "===== PEWPEW BENCH REPORT ====="
+BLOCK_END = "===== END REPORT ====="
 
 PipelineFactory = Callable[[Config], Pipeline]
 MeterFactory = Callable[[str, Config], AbstractContextManager["Reading"]]
@@ -400,11 +404,12 @@ def backend_info(config: Config) -> dict[str, Any]:
     }
     try:
         import torch
-    except ImportError:
-        return info
-    info.update(torch=torch.__version__, torch_hip=torch.version.hip, torch_cuda=torch.version.cuda)
-    if torch.cuda.is_available():
-        info["gpu"] = torch.cuda.get_device_name(0)
+
+        info.update(torch=torch.__version__, torch_hip=torch.version.hip, torch_cuda=torch.version.cuda)
+        if torch.cuda.is_available():
+            info["gpu"] = torch.cuda.get_device_name(0)
+    except Exception:  # a broken torch or GPU must not stop the report
+        pass
     return info
 
 
@@ -418,6 +423,7 @@ def build_report(
     timestamp: datetime,
     glossary: bool = False,
     translate_only: bool = False,
+    system: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     settings = dataclasses.asdict(config)
     for per_clip in ("input_video", "output_dir", "glossary_path", "series_id", "library_path"):
@@ -427,6 +433,7 @@ def build_report(
         "timestamp": timestamp.isoformat(timespec="seconds"),
         "settings": {**settings, "glossary": glossary, "translate_only": translate_only, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
         "backend": backend,
+        "system": system or {},
         "clips": {result.name: clip_section(result) for result in results},
         "total": total,
         "skipped": skipped,
@@ -504,6 +511,131 @@ def format_report(report: dict[str, Any]) -> str:
     return text
 
 
+@dataclass
+class Crash:
+    """An unexpected error: where it happened and its traceback."""
+
+    preset: str
+    clip: str
+    step: str
+    trace: str
+
+
+@dataclass
+class PresetRun:
+    config: Config
+    results: list[ClipResult] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)
+    started: bool = False
+
+
+class Position:
+    """Progress callback that remembers the preset, clip and step being run, for the crash report."""
+
+    def __init__(self) -> None:
+        self.preset = self.clip = self.step = "-"
+
+    def __call__(self, number: int, total: int, name: str) -> None:
+        self.step = name
+        print(f"[{number}/{total}] {name}", file=sys.stderr, flush=True)
+
+
+def _step_cell(total: dict[str, Any], step: str, key: str) -> str:
+    values = total["steps"].get(step)
+    if values is None or values[key] is None:
+        return "n/a"
+    return f"{values[key]:.1f}" if key == "seconds" else f"{values[key]:.2f}"
+
+
+def _clip_cell(section: dict[str, Any] | None) -> str:
+    if section is None:
+        return "n/a"
+    return f"{section['cer']:.3f} / {'n/a' if section['chrf'] is None else format(section['chrf'], '.1f')}"
+
+
+def _summary_tables(reports: list[dict[str, Any]]) -> str:
+    """Models and results tables with the columns of docs/benchmarks/presets.md."""
+    models = [
+        [
+            r["settings"]["preset"], str(r["settings"]["asr_model"]), str(r["settings"]["translation_model"]),
+            str(r["settings"]["asr_num_beams"]), str(r["settings"]["asr_batch_size"]),
+        ]
+        for r in reports
+    ]
+    parts = [format_table(["Preset", "ASR model", "Translation model", "Beams", "Batch"], models)]
+    done = [r for r in reports if r["total"]]
+    if done:
+        header = [
+            "Preset", "CER", "chrF", "ASR runtime (s)", "Translation runtime (s)", "Total runtime (s)",
+            "Peak VRAM ASR (GiB)", "Peak VRAM translation (GiB)",
+        ]
+        rows = [
+            [
+                r["settings"]["preset"], f"{r['total']['cer']:.3f}",
+                "n/a" if r["total"]["chrf"] is None else f"{r['total']['chrf']:.1f}",
+                _step_cell(r["total"], "transcribe", "seconds"), _step_cell(r["total"], "translate", "seconds"),
+                f"{r['total']['seconds']:.1f}",
+                _step_cell(r["total"], "transcribe", "vram_gib"), _step_cell(r["total"], "translate", "vram_gib"),
+            ]
+            for r in done
+        ]
+        parts.append(format_table(header, rows))
+        names = list(dict.fromkeys(name for r in done for name in r["clips"]))
+        clip_rows = [
+            [name, *(_clip_cell(r["clips"].get(name)) for r in done)] for name in names
+        ] + [["TOTAL", *(_clip_cell(r["total"]) for r in done)]]
+        parts.append("CER / chrF per clip\n" + format_table(["Clip", *(r["settings"]["preset"] for r in done)], clip_rows))
+    return "\n\n".join(parts)
+
+
+def render_report(
+    system: dict[str, str],
+    reports: list[dict[str, Any]],
+    files: list[Path] = (),
+    notes: list[str] = (),
+    crash: Crash | None = None,
+) -> str:
+    """The one block a run ends with: settings, machine, result tables, skipped and failed clips, JSON."""
+
+    def info(key: str) -> str:
+        return system.get(key) or "unknown"
+
+    failed = [(r["settings"]["preset"], clip, why) for r in reports for clip, why in r["failed"].items()]
+    status = "CRASHED" if crash else "completed with failed clips" if failed else "ok"
+    lines = [
+        BLOCK_START,
+        f"status: {status}",
+        f"commit: {info('commit')}",
+        f"date: {info('date')}",
+        f"presets: {', '.join(r['settings']['preset'] for r in reports) or 'unknown'}",
+        f"GPU: {info('gpu')}, VRAM {info('vram_total')}",
+        f"torch: {info('torch')} (HIP {info('torch_hip')}, CUDA {info('torch_cuda')}), ROCm {info('rocm')}",
+        f"env: {info('env')}",
+        f"CPU: {info('cpu_model')}, cores {info('cpu_cores')}, RAM {info('ram_total')}",
+        f"OS: {info('os')}",
+        f"Ollama: {info('ollama')}",
+    ]
+    if reports:
+        lines += ["", _summary_tables(reports)]
+    for report in reports:
+        if report["clips"]:
+            lines += ["", format_report(report)]
+    skipped = {clip: why for r in reports[:1] for clip, why in r["skipped"].items()}
+    problems = [f"skipped {clip}: {why}" for clip, why in skipped.items()]
+    problems += [f"failed {preset}/{clip}: {why}" for preset, clip, why in failed]
+    if problems:
+        lines += ["", *problems]
+    if crash:
+        lines += [
+            "", f"CRASH in preset {crash.preset}, clip {crash.clip}, step {crash.step}; results above are partial.",
+            crash.trace.rstrip(),
+        ]
+    lines += ["", *notes, *(f"Results: {path}" for path in files), "", "result JSON (one line per preset):"]
+    lines += [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in reports]
+    lines.append(BLOCK_END)
+    return "\n".join(lines)
+
+
 def _clip_video(folder: Path, media_dir: Path) -> Path:
     """The fetched cut of a clip, else the one video file kept in the clip's own folder."""
     cut = media_dir / folder.name / "clip.mkv"
@@ -555,7 +687,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="pewpew-syncro-bench",
         description="Benchmark transcription and translation on the fetched clips.",
     )
-    add_model_options(parser)
+    add_model_options(parser, several_presets=True)
+    parser.set_defaults(presets=None)
     parser.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
     parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="JSON result file (default: benchmarks/results/<timestamp>.json)")
@@ -572,48 +705,91 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str], notes: list[str], where: Position) -> int:
+    """Benchmark every preset on every clip; expected errors fail a clip, anything else propagates."""
+    clips, found_skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary, args.translate_only)
+    skipped.update(found_skipped)
+    if not clips:
+        notes.append("No clip to benchmark.")
+        return 1
+    limit_bytes = int(args.vram_limit_gb * GIB)
+    for run in runs:
+        run.started = True
+        where.preset = run.config.preset
+        for clip in clips:
+            where.clip, where.step = clip.name, "checks"
+            print(f"{where.preset}: {clip.name}", file=sys.stderr, flush=True)
+            try:
+                run.results.append(
+                    benchmark_clip(
+                        clip, run.config, limit_bytes, build_pipeline=default_pipeline, meter=vram_meter,
+                        progress=where, translate_only=args.translate_only,
+                    )
+                )
+            except EXPECTED_ERRORS as err:
+                run.failed[clip.name] = str(err)
+                print(f"Error in {clip.name}: {err}", file=sys.stderr)
+    return 0
+
+
+def _write_results(reports: list[dict[str, Any]], output: Path | None, now: datetime, notes: list[str]) -> list[Path]:
+    """Write one JSON file per report; a file that cannot be written is noted, not raised."""
+    files = []
+    for report in reports:
+        path = output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
+        if len(reports) > 1:
+            path = path.with_name(f"{path.stem}-{report['settings']['preset']}{path.suffix}")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            files.append(path)
+        except OSError as err:
+            notes.append(f"Result file {path} not written: {err}")
+    return files
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run the benchmark; stdout gets exactly one report block, also after an unexpected error."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    try:
-        config = Config(input_video=Path(), **model_options(args))
-    except ValueError as err:
-        parser.error(str(err))
+    runs = []
+    for preset in dict.fromkeys(args.presets or [args.preset]):
+        try:
+            runs.append(PresetRun(Config(input_video=Path(), **{**model_options(args), "preset": preset})))
+        except ValueError as err:
+            parser.error(str(err))
     names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
     unknown = set(args.clips or ()) - set(names)
     if unknown:
         parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
 
-    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary, args.translate_only)
-    for name, reason in skipped.items():
-        print(f"skipped {name}: {reason}", file=sys.stderr)
-    if not clips:
-        print("No clip to benchmark.", file=sys.stderr)
-        return 1
-
-    limit_bytes = int(args.vram_limit_gb * GIB)
-    results: list[ClipResult] = []
-    failed: dict[str, str] = {}
-    for clip in clips:
-        print(clip.name, flush=True)
-        try:
-            results.append(benchmark_clip(clip, config, limit_bytes, progress=print_progress, translate_only=args.translate_only))
-        except EXPECTED_ERRORS as err:
-            failed[clip.name] = str(err)
-            print(f"Error in {clip.name}: {err}", file=sys.stderr)
+    skipped: dict[str, str] = {}
+    notes: list[str] = []
+    where = Position()
+    crash = None
+    try:
+        code = _run(args, runs, skipped, notes, where)
+    except (Exception, KeyboardInterrupt):
+        crash = Crash(where.preset, where.clip, where.step, traceback.format_exc())
+        code = 1
 
     now = datetime.now(timezone.utc)
-    report = build_report(config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now, args.glossary, args.translate_only)
-    output = args.output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-    if results:
-        print("\n" + format_report(report))
-    print(f"\nResults: {output}")
-    if report["over_limit"]:
-        print(f"Warning: a step used more than {args.vram_limit_gb:g} GiB of VRAM.", file=sys.stderr)
-    return 1 if failed or (args.fail_over_limit and report["over_limit"]) else 0
+    system = collect_system_info(runs[0].config.ollama_host)
+    reports = []
+    for run in [r for r in runs if r.started] or runs:
+        report = build_report(
+            run.config, args.vram_limit_gb, run.results, skipped, run.failed, backend_info(run.config), now,
+            args.glossary, args.translate_only, system,
+        )
+        if crash and crash.preset == run.config.preset:
+            report["crash"] = dataclasses.asdict(crash)
+        reports.append(report)
+    if any(r["over_limit"] for r in reports):
+        notes.append(f"Warning: a step used more than {args.vram_limit_gb:g} GiB of VRAM.")
+    files = _write_results(reports, args.output, now, notes)
+    print(render_report(system, reports, files, notes, crash), flush=True)
+    failed = any(run.failed for run in runs)
+    return 1 if code or failed or (args.fail_over_limit and any(r["over_limit"] for r in reports)) else 0
 
 
 if __name__ == "__main__":
