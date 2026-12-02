@@ -21,13 +21,14 @@ from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviat
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options, print_progress
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
-from pewpew_syncro.steps.base import PipelineContext, Segment, Step
+from pewpew_syncro.steps.base import PipelineContext, Segment, Step, TranslateStats
 from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
 GLOSSARY_NAME = "glossary.txt"
 GIB = 2**30
 DEFAULT_VRAM_LIMIT_GB = 8.0
+TRANSLATE_COLUMNS = {"batch": "batches", "half": "half_retries", "fb": "line_fallbacks", "req": "requests"}
 STAGE_ONE = ("extract_audio", "transcribe", "translate")
 TORCH_STEPS = frozenset({"transcribe"})
 OLLAMA_STEPS = frozenset({"translate"})
@@ -74,6 +75,7 @@ class ClipResult:
     de_ref: str
     de_hyp: str
     timing: dict[str, Any] = field(default_factory=dict)
+    translate: TranslateStats = field(default_factory=TranslateStats)
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -212,6 +214,7 @@ def benchmark_clip(
         de_ref=_join(clip.de),
         de_hyp=_join(context.translated_segments),
         timing=timing_deviation(clip.ja, context.segments),
+        translate=context.translate_stats,
     )
 
 
@@ -265,11 +268,18 @@ def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
     return list(merged.values())
 
 
-def _section(steps: list[StepResult], cer_value: float, chrf_value: float, timing: dict) -> dict[str, Any]:
+def sum_translate(parts: list[TranslateStats]) -> TranslateStats:
+    return TranslateStats(*(sum(getattr(p, f.name) for p in parts) for f in dataclasses.fields(TranslateStats)))
+
+
+def _section(
+    steps: list[StepResult], cer_value: float, chrf_value: float, timing: dict, translate: TranslateStats
+) -> dict[str, Any]:
     return {
         "cer": round(cer_value, 4),
         "chrf": round(chrf_value, 2),
         "timing": timing,
+        "translate": dataclasses.asdict(translate),
         "seconds": round(sum(step.seconds for step in steps), 3),
         "over_limit": any(step.over_limit for step in steps),
         "steps": {step.name: _step_dict(step) for step in steps},
@@ -277,7 +287,7 @@ def _section(steps: list[StepResult], cer_value: float, chrf_value: float, timin
 
 
 def clip_section(result: ClipResult) -> dict[str, Any]:
-    return _section(result.steps, cer(result.ja_ref, result.ja_hyp), chrf(result.de_ref, result.de_hyp), result.timing)
+    return _section(result.steps, cer(result.ja_ref, result.ja_hyp), chrf(result.de_ref, result.de_hyp), result.timing, result.translate)
 
 
 def total_section(results: list[ClipResult]) -> dict[str, Any]:
@@ -287,6 +297,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         cer("\n".join(r.ja_ref for r in results), "\n".join(r.ja_hyp for r in results)),
         chrf("\n".join(r.de_ref for r in results), "\n".join(r.de_hyp for r in results)),
         combine_timing([r.timing for r in results]),
+        sum_translate([r.translate for r in results]),
     )
 
 
@@ -362,6 +373,7 @@ def format_report(report: dict[str, Any]) -> str:
             name, f"{s['cer']:.3f}", f"{s['chrf']:.1f}",
             _pair(s["timing"], "mean_start", "max_start"), _pair(s["timing"], "mean_end", "max_end"),
             str(s["timing"]["unmatched"]), f"{s['seconds']:.1f}",
+            *(str(s["translate"][key]) for key in TRANSLATE_COLUMNS.values()),
         ]
         for name, s in sections.items()
     ]
@@ -373,7 +385,7 @@ def format_report(report: dict[str, Any]) -> str:
                 [name, step, f"{values['seconds']:.1f}", vram, flag if values["over_limit"] else ""]
             )
     metrics = format_table(
-        ["clip", "CER", "chrF", "start dev mean/max s", "end dev mean/max s", "unmatched", "time s"],
+        ["clip", "CER", "chrF", "start dev mean/max s", "end dev mean/max s", "unmatched", "time s", *TRANSLATE_COLUMNS],
         metric_rows,
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
