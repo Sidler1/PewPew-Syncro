@@ -235,3 +235,21 @@ def test_malformed_glossary_fails_the_job_before_any_step(make_queue):
     assert failed.status == JobStatus.FAILED
     assert "glossary.txt:2: expected" in failed.error
     assert built == []
+
+
+def test_job_uses_the_chosen_preset_and_rejects_unknown_ones(make_queue):
+    seen = []
+
+    def factory(config):
+        seen.append((config.preset, config.asr_model))
+        return Pipeline([FakeStep("work")])
+
+    jobs = make_queue(factory)
+    default, fast = jobs.submit("a.mp4", "ja", "de"), jobs.submit("b.mp4", "ja", "de", preset="fast")
+    assert (default.preset, fast.preset) == ("best", "fast")
+    for job in (default, fast):
+        jobs.wait(job.id, TIMEOUT)
+    assert seen == [("best", "openai/whisper-large-v3"), ("fast", "openai/whisper-large-v3-turbo")]
+    with pytest.raises(ValueError, match="Unknown preset 'turbo'"):
+        jobs.submit("c.mp4", "ja", "de", preset="turbo")
+    assert len(jobs.list()) == 2

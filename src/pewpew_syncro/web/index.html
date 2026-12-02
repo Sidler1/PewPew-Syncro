@@ -22,6 +22,7 @@
   <label>Video <input type="file" id="file" accept="video/*,.mkv" required></label>
   <label>Source language <select id="source"></select></label>
   <label>Target language <select id="target"></select></label>
+  <label>Quality <select id="preset"></select></label>
   <label>Glossary (optional, .txt with lines “japanese = german”)
     <input type="file" id="glossary" accept=".txt,text/plain">
   </label>
@@ -30,7 +31,7 @@
 <progress id="bar" value="0" max="1" hidden></progress>
 <div id="message"></div>
 <table>
-  <thead><tr><th>File</th><th>Languages</th><th>Status</th><th>Step</th><th>Result</th></tr></thead>
+  <thead><tr><th>File</th><th>Languages</th><th>Preset</th><th>Status</th><th>Step</th><th>Result</th></tr></thead>
   <tbody id="jobs"></tbody>
 </table>
 <script>
@@ -38,8 +39,13 @@ const $ = (id) => document.getElementById(id);
 
 function show(text) { $("message").textContent = text; }
 
+const PRESET_LABELS = { fast: "Fast", best: "Best quality" };
+const presetLabel = (name) => PRESET_LABELS[name] || name;
+
 async function loadConfig() {
   const config = await (await fetch("/api/config")).json();
+  for (const name of config.presets) $("preset").add(new Option(presetLabel(name), name));
+  $("preset").value = config.preset;
   for (const id of ["source", "target"]) {
     for (const [code, name] of Object.entries(config.languages)) {
       $(id).add(new Option(`${name} (${code})`, code));
@@ -69,6 +75,7 @@ function render(jobs) {
     const row = body.insertRow();
     cell(row, job.filename);
     cell(row, `${job.source_lang} → ${job.target_lang}`);
+    cell(row, presetLabel(job.preset));
     cell(row, job.status).className = job.status;
     let step = "";
     if (job.status === "running" && job.step) step = `${job.step_number}/${job.step_total} ${job.step}`;
@@ -104,6 +111,7 @@ async function uploadGlossary(file) {
 function uploadVideo(file, glossaryToken) {
   const query = new URLSearchParams({
     filename: file.name, source: $("source").value, target: $("target").value,
+    preset: $("preset").value,
   });
   if (glossaryToken) query.set("glossary", glossaryToken);
   const xhr = new XMLHttpRequest();
@@ -117,6 +125,7 @@ function uploadVideo(file, glossaryToken) {
       $("upload").reset();
       $("source").value = $("source").dataset.default;
       $("target").value = $("target").dataset.default;
+      $("preset").value = $("preset").dataset.default;
       poll();
     } else {
       let message = "Upload failed. Check that the server is running and try again.";
@@ -146,7 +155,7 @@ $("upload").addEventListener("submit", async (event) => {
 });
 
 loadConfig().then(() => {
-  for (const id of ["source", "target"]) $(id).dataset.default = $(id).value;
+  for (const id of ["source", "target", "preset"]) $(id).dataset.default = $(id).value;
   poll();
   setInterval(poll, 2000);
 });

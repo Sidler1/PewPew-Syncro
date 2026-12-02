@@ -17,7 +17,7 @@ from typing import BinaryIO
 
 from pewpew_syncro import glossary
 from pewpew_syncro.cli import EXPECTED_ERRORS
-from pewpew_syncro.config import Config
+from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
 
@@ -43,6 +43,7 @@ class Job:
     filename: str
     source_lang: str
     target_lang: str
+    preset: str = DEFAULT_PRESET
     status: JobStatus = JobStatus.QUEUED
     step: str | None = None
     step_number: int = 0
@@ -109,11 +110,15 @@ class JobQueue:
         target_lang: str,
         data: BinaryIO | None = None,
         glossary_token: str | None = None,
+        preset: str = DEFAULT_PRESET,
     ) -> Job:
         """Queue a job. ``data`` is copied to the job's input file before the job is queued.
 
         ``glossary_token`` (from ``stage_glossary``) becomes ``glossary.txt`` in the job directory.
+        ``preset`` selects the model settings of the job.
         """
+        if preset not in PRESETS:
+            raise ValueError(f"Unknown preset '{preset}'; choose one of: {', '.join(PRESETS)}.")
         name = Path(filename).name
         if not name:
             raise ValueError("The input filename is empty.")
@@ -127,6 +132,7 @@ class JobQueue:
             filename=name,
             source_lang=source_lang,
             target_lang=target_lang,
+            preset=preset,
             created_at=time.time(),
         )
         job_dir = self._job_dir(job.id)
@@ -212,6 +218,12 @@ class JobQueue:
             source_lang=job.source_lang,
             target_lang=job.target_lang,
             output_dir=job_dir,
+            # The model settings of the base config were resolved for its own preset; take the job's.
+            preset=job.preset,
+            asr_model=None,
+            asr_num_beams=None,
+            asr_batch_size=None,
+            translation_model=None,
         )
         if (job_dir / GLOSSARY_NAME).is_file():
             config = replace(config, glossary_path=job_dir / GLOSSARY_NAME)

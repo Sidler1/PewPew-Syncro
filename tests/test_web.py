@@ -67,6 +67,7 @@ def test_config_has_default_languages(web):
     config = json.loads(request(web[0] + "/api/config")[2])
     assert (config["source"], config["target"]) == ("ja", "de")
     assert "de" in config["languages"]
+    assert config["preset"] == "best" and set(config["presets"]) == {"best", "fast"}
 
 
 def test_upload_runs_job_and_srt_is_downloadable(web):
@@ -113,6 +114,23 @@ def test_bad_language_or_missing_body_is_rejected(web):
     assert upload(base, source="")[0] == 400
     assert request(f"{base}/api/jobs?filename=a.mp4&source=ja&target=de", b"")[0] == 411
     assert jobs.list() == []
+
+
+def test_chosen_preset_is_stored_on_the_job_and_unknown_ones_are_rejected(web):
+    base, jobs = web
+    default = json.loads(upload(base)[2])
+    assert default["preset"] == "best"
+    status, _, body = request(f"{base}/api/jobs?filename=a.mp4&source=ja&target=de&preset=fast", b"video-bytes")
+    assert status == 201
+    created = json.loads(body)
+    assert created["preset"] == "fast"
+    jobs.wait(created["id"], TIMEOUT)
+    assert json.loads(request(f"{base}/api/jobs/{created['id']}")[2])["preset"] == "fast"
+
+    status, _, body = request(f"{base}/api/jobs?filename=a.mp4&source=ja&target=de&preset=turbo", b"video-bytes")
+    assert status == 400
+    assert "preset" in json.loads(body)["error"]
+    assert len(jobs.list()) == 2
 
 
 def test_sanitize_filename_drops_path_and_odd_characters():
