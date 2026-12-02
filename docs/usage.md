@@ -213,5 +213,6 @@ Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the
 | `Could not list Ollama models` | Restart Ollama. |
 | `Whisper model '...' is not downloaded` | Run `pewpew-syncro-fetch-models`; it downloads the models of both presets. |
 | `Ollama model '...' is not available` | Run `ollama pull <model>` with the tag from the message. |
+| `The GPU ran out of memory in the transcribe step (model ..., preset ..., batch size ...)` | Whisper did not fit the card (CUDA and ROCm, both ASR backends). Run with `--preset fast` or `--asr-batch-size 1` (see [VRAM on 16 GB cards](#vram-on-16-gb-cards)), or close other programs that use the GPU. The web interface shows the same message on the failed job. |
 | `Input video not found` | The path is wrong. |
 | `No GPU available, running speech recognition on the CPU` | torch has no GPU build or no GPU is visible. Run `uv sync --extra <extra>` and repeat the verification in the install guide. |

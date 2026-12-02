@@ -103,6 +103,37 @@ def test_cli_reports_expected_error_without_traceback(monkeypatch, tmp_path, cap
     assert "no ffmpeg" in err and "Traceback" not in err
 
 
+def test_cli_reports_gpu_out_of_memory_without_traceback(monkeypatch, tmp_path, capsys):
+    from pewpew_syncro.steps import asr
+
+    class OutOfMemoryError(RuntimeError):
+        """Stands in for torch.OutOfMemoryError, which the code recognises by name."""
+
+    def oom(*args):
+        raise OutOfMemoryError("CUDA out of memory")
+
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    for name, value in {
+        "_read_audio": lambda path: "audio", "_speech_spans": lambda audio, config: [(1.0, 4.0)],
+        "select_device": lambda requested: "cpu", "_load_asr": lambda config, device: object(),
+        "_transcribe": oom, "release_gpu_memory": lambda: None,
+    }.items():
+        monkeypatch.setattr(asr, name, value)
+
+    class Extract:
+        name = "extract_audio"
+
+        def run(self, context):
+            return replace(context, audio_path=Path("a.wav"))
+
+    monkeypatch.setattr(cli, "default_pipeline", lambda config: Pipeline([Extract(), asr.Transcribe()]))
+    assert cli.main([str(video)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error: The GPU ran out of memory in the transcribe step")
+    assert "--asr-batch-size 1" in err and "Traceback" not in err
+
+
 def test_cli_missing_input_file(tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.mp4")]) == 1
     assert "not found" in capsys.readouterr().err
