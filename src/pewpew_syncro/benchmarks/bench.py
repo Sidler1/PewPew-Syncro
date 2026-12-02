@@ -225,20 +225,27 @@ def benchmark_clip(
     meter: MeterFactory = vram_meter,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[int, int, str], None] | None = None,
+    translate_only: bool = False,
 ) -> ClipResult:
-    """Run the stage 1 steps of the pipeline on one clip and compare with its references."""
+    """Run the stage 1 steps of the pipeline on one clip and compare with its references.
+
+    With `translate_only` only the translate step runs, on the clip's ja.srt cues; CER and timing
+    then compare the reference with itself.
+    """
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
         clip_config = dataclasses.replace(
             config, input_video=clip.video, output_dir=Path(scratch), glossary_path=clip.glossary
         )
         pipeline = build_pipeline(clip_config)
         steps: list[StepResult] = []
+        wanted = ("translate",) if translate_only else STAGE_ONE
         measured = [
             MeasuredStep(step, steps, meter, limit_bytes, clock)
             for step in pipeline.steps
-            if step.name in STAGE_ONE
+            if step.name in wanted
         ]
-        context = Pipeline(measured, pipeline.checks).run(PipelineContext(clip_config), progress)
+        context = PipelineContext(clip_config, segments=list(clip.ja) if translate_only else [])
+        context = Pipeline(measured, [] if translate_only else pipeline.checks).run(context, progress)
     return ClipResult(
         name=clip.name,
         steps=steps,
@@ -365,6 +372,7 @@ def build_report(
     backend: dict[str, Any],
     timestamp: datetime,
     glossary: bool = False,
+    translate_only: bool = False,
 ) -> dict[str, Any]:
     settings = dataclasses.asdict(config)
     for per_clip in ("input_video", "output_dir", "glossary_path"):
@@ -372,7 +380,7 @@ def build_report(
     total = total_section(results) if results else None
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
-        "settings": {**settings, "glossary": glossary, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
+        "settings": {**settings, "glossary": glossary, "translate_only": translate_only, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
         "backend": backend,
         "clips": {result.name: clip_section(result) for result in results},
         "total": total,
@@ -430,11 +438,16 @@ def format_report(report: dict[str, Any]) -> str:
 
 
 def find_clips(
-    clips_dir: Path, media_dir: Path, only: list[str] | None = None, use_glossary: bool = False
+    clips_dir: Path,
+    media_dir: Path,
+    only: list[str] | None = None,
+    use_glossary: bool = False,
+    translate_only: bool = False,
 ) -> tuple[list[ClipInput], dict[str, str]]:
     """Clips with a fetched cut and non-empty references, and why the others are skipped.
 
-    With `use_glossary` a clip's glossary.txt is attached when it exists.
+    With `use_glossary` a clip's glossary.txt is attached when it exists. With `translate_only`
+    the cut is not needed.
     """
     found, skipped = [], {}
     for metadata in sorted(clips_dir.glob("*/metadata.json")):
@@ -446,7 +459,7 @@ def find_clips(
         for lang in ("ja", "de"):
             path = metadata.parent / f"{lang}.srt"
             refs[lang] = parse_srt(path.read_text(encoding="utf-8")) if path.is_file() else []
-        if not video.is_file():
+        if not translate_only and not video.is_file():
             skipped[name] = f"not fetched ({video} missing); run pewpew-syncro-fetch-clips"
         elif not refs["ja"] or not refs["de"]:
             missing = [f"{lang}.srt" for lang in ("ja", "de") if not refs[lang]]
@@ -472,6 +485,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--glossary", action=argparse.BooleanOptionalAction, default=False,
         help="use each clip's glossary.txt in the translation prompt (default: off)",
     )
+    parser.add_argument(
+        "--translate-only", action="store_true",
+        help="skip audio and ASR; translate each clip's ja.srt cues (no fetched media needed)",
+    )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit")
     return parser
@@ -489,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
 
-    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary)
+    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary, args.translate_only)
     for name, reason in skipped.items():
         print(f"skipped {name}: {reason}", file=sys.stderr)
     if not clips:
@@ -502,13 +519,13 @@ def main(argv: list[str] | None = None) -> int:
     for clip in clips:
         print(clip.name, flush=True)
         try:
-            results.append(benchmark_clip(clip, config, limit_bytes, progress=print_progress))
+            results.append(benchmark_clip(clip, config, limit_bytes, progress=print_progress, translate_only=args.translate_only))
         except EXPECTED_ERRORS as err:
             failed[clip.name] = str(err)
             print(f"Error in {clip.name}: {err}", file=sys.stderr)
 
     now = datetime.now(timezone.utc)
-    report = build_report(config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now, args.glossary)
+    report = build_report(config, args.vram_limit_gb, results, skipped, failed, backend_info(config), now, args.glossary, args.translate_only)
     output = args.output or RESULTS_DIR / f"{now:%Y%m%dT%H%M%SZ}.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -30,6 +30,18 @@ class FakeStep:
         return replace(context, **self.changes)
 
 
+class SeenSegments(FakeStep):
+    """A step that records the segments it received."""
+
+    def __init__(self, name, seen, **changes):
+        super().__init__(name, **changes)
+        self.seen = seen
+
+    def run(self, context):
+        self.seen.append(context.segments)
+        return super().run(context)
+
+
 def fake_pipeline(config):
     steps = [
         FakeStep("extract_audio"),
@@ -68,6 +80,24 @@ def test_benchmark_clip_measures_stage_one_steps_only():
     ]
     assert [s.over_limit for s in result.steps] == [False, False, True]
     assert result.steps[2].vram_bytes == 9 * GIB
+
+
+def test_translate_only_runs_just_translate_on_the_reference_cues():
+    steps = []
+
+    def pipeline(config):
+        built = fake_pipeline(config)
+        built.steps[2] = SeenSegments("translate", steps, translated_segments=DE)
+        return built
+
+    clip = ClipInput("clip-a", VIDEO, JA, DE)
+    result = bench.benchmark_clip(
+        clip, Config(input_video=VIDEO), LIMIT,
+        build_pipeline=pipeline, meter=fake_meter({}), clock=fake_clock(0, 1), translate_only=True,
+    )
+    assert [s.name for s in result.steps] == ["translate"]
+    assert steps == [JA]
+    assert bench.clip_section(result)["chrf"] == 100.0
 
 
 def test_benchmark_clip_scores_against_references():
@@ -293,6 +323,15 @@ def test_find_clips_skips_unfetched_and_clips_without_references(tmp_path):
     assert "fetched" in skipped["not-fetched"]
     assert "ja.srt" in skipped["empty-ja"]
     assert "de.srt" in skipped["no-de"]
+
+
+def test_find_clips_translate_only_needs_no_media(tmp_path):
+    clips, media = tmp_path / "clips", tmp_path / "media"
+    write_clip(clips, media, "not-fetched", fetched=False)
+    assert bench.find_clips(clips, media)[0] == []
+    found, skipped = bench.find_clips(clips, media, translate_only=True)
+    assert [clip.name for clip in found] == ["not-fetched"]
+    assert skipped == {}
 
 
 def test_find_clips_honours_the_subset(tmp_path):
