@@ -2,7 +2,7 @@
   "name": "dbz-goku-vs-vegeta",
   "title": "Dragon Ball Z, Goku vs. Vegeta fight",
   "local_only": true,
-  "original_source": "Provided by the founder as Vegeta-Vs-Goku.mp4 (committed in 9867799). The original upload and its rights holder are not recorded.",
+  "original_source": "Provided by the founder as Vegeta-Vs-Goku.mp4. The file is git-ignored and kept only in this folder on the founder's machine (an earlier commit, 9867799, tracked it by mistake and it was untracked afterwards). The original upload and its rights holder are not recorded.",
   "licence": {
     "name": "Copyrighted, provided by the founder for local testing only, not for redistribution",
     "proof": {

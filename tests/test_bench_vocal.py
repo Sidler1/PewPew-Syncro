@@ -8,6 +8,7 @@ import pytest
 from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import GIB, ClipInput, Reading
 from pewpew_syncro.benchmarks import vocal
+from pewpew_syncro.benchmarks.metrics import parse_srt
 from pewpew_syncro.benchmarks.vocal import Annotated, parse_annotation, score_reference, score_segments
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
@@ -122,3 +123,16 @@ def test_find_clips_runs_an_annotated_clip_without_german_reference(tmp_path):
     assert found[0].video == folder / "fight.mp4"
     assert len(found[0].annotation) == 6
     assert found[0].de == []
+
+
+CLIPS = sorted((Path(__file__).resolve().parent.parent / "benchmarks" / "clips").glob("*/vocalizations.tsv"))
+
+
+@pytest.mark.parametrize("path", CLIPS, ids=lambda p: p.parent.name)
+def test_committed_annotation_covers_every_cue_of_ja_srt(path):
+    cues = parse_srt((path.parent / "ja.srt").read_text(encoding="utf-8"))
+    rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+    assert len(rows) == len(cues) > 0
+    for cue, row in zip(cues, rows):
+        assert (float(row[1]), float(row[2]), row[4]) == (pytest.approx(cue.start, abs=0.01), pytest.approx(cue.end, abs=0.01), cue.text)
+        assert row[3] in ("speech", "vocalization") and row[5] in ("0", "1")

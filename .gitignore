@@ -13,3 +13,7 @@ benchmarks/media/
 benchmarks/results/
 # uploads / Tests
 web-jobs/
+# Local-only clip media kept in a clip folder (copyrighted, see docs/benchmarks/clips.md)
+benchmarks/clips/*/*.mp4
+benchmarks/clips/*/*.mkv
+benchmarks/clips/*/*.webm

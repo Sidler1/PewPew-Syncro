@@ -1,0 +1,13 @@
+cue	start_s	end_s	kind	text	ambiguous	note
+1	4.03	6.73	vocalization	はぁっ	1	Whisper 'はぁっ', SenseVoice nothing: a gasp or sigh (vocalization) against a spoken 'はあ'
+2	8.89	9.86	vocalization	ああ	1	Both models 'あ': a short shout; a single mora, not heard
+3	22.40	26.00	speech	おいおい！こいつ…	1	Whisper and SenseVoice agree on 'おい' and 'こいつ'/'こっち', the rest is garbled
+4	34.60	39.20	speech	これが…潮時だ。人間、潮時に取り残されると…	1	Both models read '潮時' and '取り残されると', the start differs and the end is cut; a stage line, not verified
+5	40.00	42.00	speech	…帰って、一緒に…	1	Both models read '一緒', Whisper also '帰って'; nothing else is readable
+6	50.90	52.40	speech	やろう！	0	
+7	54.00	54.30	vocalization	ん	1	Whisper 'ん', SenseVoice 'うん': a grunt or a spoken 'yes' (speech); a single mora, not heard
+8	79.50	82.00	vocalization	うわっ	1	Both models 'うわ': a startled cry (vocalization) or an interjection word (speech); not heard
+9	112.30	115.60	speech	ここで消えた！	1	Both models read 'ここで', the rest differs (Whisper '消えた', SenseVoice '聞いてないんだ')
+10	122.00	128.50	speech	おい、…早く行くぞ！	1	Both models read 'おい', '頼み' and '早く行く'; the middle is garbled, noise under the voice
+11	140.00	144.60	vocalization	ああああ	1	Whisper: a run of 'あ'; SenseVoice read 'お返しよ' in the same span, so it may be a shout with words
+12	144.86	146.92	vocalization	よっ！	1	Whisper 'よっ!' or 'おしっ!', SenseVoice 'よおい': a kiai-like call (vocalization) or the word 'よし' (speech)

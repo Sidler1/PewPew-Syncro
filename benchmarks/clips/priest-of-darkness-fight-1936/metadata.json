@@ -24,7 +24,7 @@
   "time_range": {
     "start": "01:18:00",
     "end": "01:20:30",
-    "status": "fight checked by frames every 5 s (struggle in a dark house, close exchange, fight in an alley, fight against a wooden lattice) and by an audio tagger and SenseVoice (speech in 64 of 75 two-second windows, impact sounds, no music); the fight spans about 01:17:40 to 01:20:40, the closing music starts at about 01:20:40; not listened to by a human, so the vocalizations are not confirmed"
+    "status": "fight checked by frames every 5 s (struggle in a dark house, close exchange, fight in an alley, fight against a wooden lattice) and by an audio tagger and SenseVoice (speech in 64 of 75 two-second windows, impact sounds, no music); the fight spans about 01:17:40 to 01:20:40, the closing music starts at about 01:20:40; not listened to by a human, so the vocalizations are not confirmed; ja.srt and vocalizations.tsv are unchecked machine drafts"
   },
   "covers": {
     "anime_style_with_music_effects": false,
@@ -32,10 +32,83 @@
     "fast_dialogue": false,
     "quiet": false,
     "fight_scene": true,
-    "vocalizations": "NOT CONFIRMED. Shouts, grunts and calls during the fight are expected but nobody has listened to the clip. Automated tagging found speech and impact sounds (thumps, slams, slaps); laughter or a scream appeared only at low confidence (CED audio tagger, at most 0.16), and SenseVoice reported no laughter or crying. A human must check whether the clip has gasps, grunts and laughs.",
+    "vocalizations": "NOT CONFIRMED by listening. Machine draft annotation: 6 vocalization cues (gasps, short shouts, a startled cry, a scream-like run, a short call) and 6 speech cues, all but one flagged ambiguous. Nobody has listened to the clip. Most of the 150 s is noise and impact sounds under unreadable voices; CED tagging found laughter or a scream only at low confidence (at most 0.16) and SenseVoice reported no laughter.",
     "other": "Live action, 1936 optical sound from a YouTube-sourced encode. A sword-and-fists brawl in a dark house and alley, with thrown objects and clatter under speech. Dark picture, narrow-band noisy sound."
   },
   "references": {
-    "status": "none yet: there is no ja.srt or de.srt, so pewpew-syncro-bench skips this clip until they exist"
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "Self-made, no existing Japanese subtitles. The cut clip (benchmarks/media/<name>/clip.mkv, ffmpeg 16 kHz mono) was cut into speech candidates by Silero VAD and decoded by two ASR models on CPU (sherpa-onnx); a second pass ran SenseVoice over the whole clip in overlapping 3 s windows and Whisper over overlapping 4 s windows. The cues were chosen from passages where both models read the same words or the same sound, and cut at the VAD and window times. An AI model (Claude Sonnet 5.5) reconciled the text. Spoken lines and vocalizations are separate cues; the cue index matches vocalizations.tsv. An ellipsis marks speech that is audible but not readable.",
+      "draft_models": [
+        "Whisper large-v3 (sherpa-onnx int8 export, sherpa-onnx-whisper-large-v3 from the k2-fsa/sherpa-onnx asr-models release, greedy decoding, language ja)",
+        "SenseVoice small zh-en-ja-ko-yue 2024-07-17 (sherpa-onnx int8, language ja, no inverse text normalisation): second hypothesis and the audio event labels",
+        "Silero VAD (silero_vad.onnx from the same release; threshold 0.4, minimum silence 0.25 s): speech candidates"
+      ],
+      "checking": "Each cue was compared across the two hypotheses; only what both models read (or what one model read and the other did not contradict) is written, and the rest is an ellipsis. The text is far less reliable than for the dbz clip: the 1936 optical sound is noisy and narrow-band, both models garble it, and Whisper repeats words or writes runs of 'あ' and stock phrases on noise. The model output was not corrected by ear. NO human listened to the audio and the author cannot hear it: this is a machine-made reference, not a transcription by a native speaker.",
+      "date": "2026-12-02",
+      "status": "machine-made draft, unchecked, awaiting a check by a Japanese speaker who listens",
+      "cue_count": 12,
+      "uncertain_cues": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "not_transcribed": [
+        {
+          "start": "00:00:02.0",
+          "end": "00:00:04.0",
+          "reason": "Whisper wrote 'はっはっはっ' (panting?), SenseVoice nothing"
+        },
+        {
+          "start": "00:00:27.7",
+          "end": "00:00:33.7",
+          "reason": "loud; Whisper a run of 'あ' or 'ブーブー', SenseVoice '俺は好き': a long shout or speech, undecided"
+        },
+        {
+          "start": "00:00:54.5",
+          "end": "00:01:00.0",
+          "reason": "Whisper looped on 'お前の' and wrote 'あ' runs, SenseVoice nothing"
+        },
+        {
+          "start": "00:01:40.0",
+          "end": "00:01:43.0",
+          "reason": "Whisper a run of 'あ', SenseVoice nothing"
+        },
+        {
+          "start": "00:02:08.0",
+          "end": "00:02:18.0",
+          "reason": "Whisper looped on 'はい' and 'おい' and wrote 'あ' runs, SenseVoice labelled it speech but gave no text"
+        },
+        {
+          "start": "00:00:08.0",
+          "end": "00:00:20.0",
+          "reason": "noise and impacts; SenseVoice labelled it Event_UNK, Whisper wrote stock phrases ('thanks for watching')"
+        }
+      ],
+      "notes": "Cues 4 and 10 are the longest lines and the most garbled. The rest of the clip, about 100 s of the 150 s, is noise and impact sounds under voices that neither model could read."
+    },
+    "annotation": {
+      "file": "vocalizations.tsv",
+      "format": "see docs/benchmarks/vocalizations.md",
+      "labelling_method": "Each ja.srt cue is labelled 'speech' when both models heard words and 'vocalization' when the sound is an inarticulate shout, gasp, grunt or short call. The labels come from the two ASR texts, the SenseVoice event labels and the length of the span, not from listening. A cue is flagged ambiguous when the models disagree, when only one model produced the text, when the kind depends on how it sounded (single-mora sounds such as ん, あ, うわ and よ), or when the text is partly unreadable.",
+      "limits": "No human listened. Whisper omits or hallucinates on shouts and noise, so shouts it wrote nothing for are missing from the annotation (see not_transcribed), and some annotated ones may be effects. Starts and ends are VAD or window spans, accurate to about a second. No laughter was found at all, so this clip does not test laughs. Recall measured on this file shows agreement with the draft, not the true rate.",
+      "date": "2026-12-02",
+      "annotation_status": "unchecked",
+      "status": "unchecked: pre-annotated with Whisper and SenseVoice, to be confirmed by a person who listens",
+      "cue_count": 12,
+      "vocalization_cues": 6,
+      "speech_cues": 6,
+      "ambiguous_cues": 11
+    },
+    "licence_of_references": "CC0, released with this repository",
+    "status": "ja.srt and vocalizations.tsv: machine-made drafts, unchecked (see ja and annotation)"
   }
 }
