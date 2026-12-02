@@ -13,6 +13,10 @@ MAX_LINES = 2
 MIN_DURATION = 1.0
 # Shortest cue kept when the next cue starts too early to honour MIN_DURATION.
 MIN_SQUEEZED_DURATION = 0.2
+# Reading speed in visible characters per second, the longest cue after extending, the gap kept before the next cue.
+READING_CPS = 17
+MAX_DURATION = 7.0
+MIN_GAP = 0.08
 
 
 def format_timestamp(seconds: float) -> str:
@@ -42,7 +46,11 @@ def split_long(segment: Segment) -> list[Segment]:
 
 
 def build_cues(segments: list[Segment]) -> list[Segment]:
-    """Drop empty texts and vocalizations, split long ones, enforce minimum duration and no overlap."""
+    """Drop empty texts and vocalizations, split long ones, enforce minimum duration and no overlap.
+
+    A cue that is read faster than READING_CPS is extended into the gap before the next cue, never
+    past MIN_GAP before it and never to more than MAX_DURATION. Starts stay; no cue gets shorter.
+    """
     cues = []
     for segment in sorted(segments, key=lambda s: s.start):
         text = " ".join(segment.text.split())
@@ -55,6 +63,10 @@ def build_cues(segments: list[Segment]) -> list[Segment]:
         end = max(cue.end, start + MIN_DURATION)
         if i + 1 < len(cues):
             end = min(end, max(cues[i + 1].start, start + MIN_SQUEEZED_DURATION))
+        wanted = start + min(len(cue.text) / READING_CPS, MAX_DURATION)
+        if i + 1 < len(cues):
+            wanted = min(wanted, cues[i + 1].start - MIN_GAP)
+        end = max(end, wanted)
         result.append(Segment(start, end, cue.text))
         previous_end = end
     return result
