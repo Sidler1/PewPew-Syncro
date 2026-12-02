@@ -283,7 +283,7 @@ def _transcribe_ct2_batched(
         **ct2_kwargs(config),
         without_timestamps=False,  # the pipeline's default would give one segment per span
         vad_filter=False,
-        clip_timestamps=[{"start": start, "end": end} for start, end in spans],
+        clip_timestamps=[{"start": start, "end": end} for start, end in spans],  # seconds, not samples
         batch_size=config.asr_batch_size,
     )
     chunks = [{"text": s.text, "timestamp": (s.start, s.end)} for s in found]
