@@ -117,4 +117,4 @@ CPU runs were tried on an Intel Core i5-14600KF (20 threads, 62 GiB RAM, torch 2
 | `best` | pending | pending | pending |
 | `fast` | pending | pending | pending |
 
-The only CPU-side number that exists is the translation of the `ja.srt` cues (no ASR), see [Glossary comparison](bench.md#glossary-comparison). It does not depend on the preset.
+The CPU numbers that exist are translations of the `ja.srt` cues (no ASR): [earlier translations as context](translation-context.md) (total chrF is lower with the context), [translation-models.md](translation-models.md) and the [glossary comparison](bench.md#glossary-comparison).
