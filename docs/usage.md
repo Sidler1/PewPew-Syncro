@@ -163,7 +163,7 @@ Speakers and voices are not part of the series library yet.
 
 ## Skipping opening and ending
 
-Songs would produce wrong subtitles, so the opening and ending are kept out of speech recognition and translation. Speech spans are cut at the ranges before recognition, and a segment whose middle lies inside a range is dropped before translation. Audio and video stay unchanged: the `.wav` and the `.mkv` are the full length and the subtitle times are the times of the episode.
+Songs would produce wrong subtitles, so the opening and ending are kept out of speech recognition and translation. Speech spans are cut at the ranges before recognition (a piece left by a cut that is shorter than 0.25 s is dropped), and a segment whose middle lies inside a range is dropped before translation. Audio and video stay unchanged: the `.wav` and the `.mkv` are the full length and the subtitle times are the times of the episode.
 
 The ranges come from three sources; per kind (opening, ending) only the best source that found something is used, in the order **manual > chapter > auto**:
 
