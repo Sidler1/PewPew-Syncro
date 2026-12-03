@@ -141,7 +141,8 @@ def test_transcribe_turns_a_torch_out_of_memory_into_a_project_error(monkeypatch
     message = str(caught.value)
     assert "transcribe step" in message and "openai/whisper-large-v3" in message
     assert "preset best" in message and "batch size 3" in message
-    assert "--preset fast" in message and "--asr-batch-size 1" in message
+    assert "--preset fast" in message and "--asr-beams 1" in message
+    assert "--asr-batch-size" not in message
     assert isinstance(caught.value.__cause__, OutOfMemoryError)
     assert released == [True]
 
@@ -697,6 +698,9 @@ def test_out_of_memory_while_loading_is_not_retried(monkeypatch):
         raise OutOfMemoryError("CUDA out of memory")
 
     monkeypatch.setattr(asr, "_load_asr", load)
-    with pytest.raises(GpuMemoryError, match="batch size 8"):
+    with pytest.raises(GpuMemoryError, match="batch size 8") as caught:
         asr.Transcribe().run(context)
     assert events == ["load", "empty"]
+    message = str(caught.value)
+    assert "--preset fast" in message and "free GPU memory" in message
+    assert "--asr-batch-size" not in message and "--asr-beams" not in message
