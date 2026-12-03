@@ -17,6 +17,17 @@ from pewpew_syncro.steps.asr import asr_models
 from pewpew_syncro.tools import _fail
 
 
+# The files each backend loads; the repositories also hold other weight formats of many GB.
+TRANSFORMERS_PATTERNS = ["*.json", "*.txt", "model.safetensors", "model-*.safetensors"]
+# The list faster-whisper itself downloads.
+CTRANSLATE2_PATTERNS = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+
+
+def allow_patterns(backend: str) -> list[str]:
+    """The repository files to download, and to require in the local cache."""
+    return CTRANSLATE2_PATTERNS if backend == "ctranslate2" else TRANSFORMERS_PATTERNS
+
+
 def ollama_models() -> list[str]:
     """The translation model of every preset."""
     return list(dict.fromkeys(str(preset["translation_model"]) for preset in PRESETS.values()))
@@ -27,10 +38,10 @@ def available_backends() -> list[str]:
     return [b for b in ASR_BACKENDS if b != "ctranslate2" or importlib.util.find_spec("faster_whisper")]
 
 
-def _download(repo: str) -> None:
+def _download(backend: str, repo: str) -> None:
     from huggingface_hub import snapshot_download
 
-    snapshot_download(repo)
+    snapshot_download(repo, allow_patterns=allow_patterns(backend))
 
 
 def _pull(model: str) -> None:
@@ -49,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     if "ctranslate2" not in backends:
         print("Skipping the ctranslate2 models: faster-whisper is not installed (NVIDIA `cuda` extra only).")
     tasks: list[tuple[str, Callable[[], None]]] = [
-        (f"Whisper model {repo} ({backend})", partial(_download, repo)) for backend, repo in asr_models(backends)
+        (f"Whisper model {repo} ({backend})", partial(_download, backend, repo)) for backend, repo in asr_models(backends)
     ]
     tasks += [(f"Ollama model {model}", partial(_pull, model)) for model in ollama_models()]
 
