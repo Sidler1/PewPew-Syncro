@@ -66,8 +66,8 @@ Failures are shown below the table they belong to. Series are never deleted from
 ## Jobs
 
 - Jobs run strictly one at a time in a background thread, in submission order, because only one model fits into the GPU memory at once. Further uploads stay `queued`.
-- Each job has its own directory `<jobs-dir>/<id>/` with the upload and all results (`glossary.txt` when a glossary was uploaded, `<name>.wav`, `<name>.<source>.srt`, `<name>.<target>.srt`, `<name>.<target>.mkv`). The uploaded file name is sanitized: path parts are dropped and characters other than letters, digits, `_`, `.`, `-` and spaces become `_`.
-- The job list is kept in memory. After a restart the table is empty; the files stay on disk and are never deleted by the server.
+- Each job has its own directory `<jobs-dir>/<id>/` with the upload and all results (`glossary.txt` when a glossary was uploaded, `<name>.wav`, `<name>.<source>.srt`, `<name>.<target>.srt`, `<name>.<target>.mkv`). The uploaded file name is sanitized: path parts are dropped and characters other than letters, digits, `_`, `.`, `-` and spaces become `_`. The names `job.json` and `job.json.tmp` are refused.
+- A finished job (`done` or `failed`) is saved as `job.json` in its directory and listed again after a restart. A directory with an upload but no `job.json` (the job never finished) is listed as `failed` with the error `interrupted`; its languages and preset were not recorded and stay empty. A job whose `job.json` cannot be read is left out with a warning. The server never deletes job files.
 
 ## HTTP endpoints
 
