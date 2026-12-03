@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
 MAX_SPAN_SECONDS = 30  # Whisper window
+MODELS_DOCS = "docs/usage.md#models"
 
 # Hallucination guards from docs/research/local-ai-stack.md.
 HALLUCINATION_GUARDS = {
@@ -183,6 +184,14 @@ def model_repo(backend: str, model: str) -> str:
     if backend == "ctranslate2":
         name = _CT2_MODELS.get(model, model)
         repo = _CT2_REPOS.get(name, name)
+    # A repository id never starts with these, ends with "/" or has two of them.
+    path_like = repo.startswith((".", "/", "~")) or repo.endswith("/") or repo.count("/") > 1
+    if path_like and not Path(repo).is_dir():
+        raise _fail(
+            f"'{model}' looks like a path, but is not an existing directory.",
+            "pass an existing model directory (the program does not expand `~`) or a Hugging Face repository id, "
+            f"see {MODELS_DOCS}.",
+        )
     if "/" not in repo and not Path(repo).is_dir():
         example = "Systran/faster-whisper-medium" if backend == "ctranslate2" else "openai/whisper-medium"
         raise _fail(
@@ -223,7 +232,8 @@ def check_asr_model(config: Config) -> None:
         else:  # the fetch command only downloads the preset models
             fix = (
                 'download it once with `uv run --extra <extra> python -c "'
-                f'from huggingface_hub import snapshot_download; snapshot_download({repo!r}, allow_patterns={patterns})"`.'
+                f'from huggingface_hub import snapshot_download; snapshot_download({repo!r}, allow_patterns={patterns})"` '
+                f"(see {MODELS_DOCS})."
             )
         raise _fail(f"Whisper model '{repo}' is not downloaded.", fix) from err
 
