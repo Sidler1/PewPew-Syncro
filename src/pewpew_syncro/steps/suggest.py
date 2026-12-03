@@ -11,7 +11,7 @@ from pewpew_syncro.steps.translate import _chat, unload_model
 from pewpew_syncro.tools import _base_url
 from pewpew_syncro.vocalization import SPEECH
 
-# Input characters of the call; it shares the context window with the answer.
+# Input characters of one call; it shares the context window with the answer.
 INPUT_LIMIT_CHARS = 2500
 
 log = logging.getLogger(__name__)
@@ -24,18 +24,21 @@ _INSTRUCTION = (
 )
 
 
-def build_prompt(sources: list[str], translations: list[str]) -> str:
-    """The instruction and the `ja | de` lines that fit the input limit."""
-    lines: list[str] = []
-    size = len(_INSTRUCTION)
+def build_prompts(sources: list[str], translations: list[str]) -> list[str]:
+    """The instruction with consecutive `ja | de` lines, one prompt per chunk within the input limit.
+
+    A line that exceeds the limit on its own gets its own chunk.
+    """
+    chunks: list[list[str]] = []
+    size = 0
     for source, translation in zip(sources, translations, strict=True):
         line = f"{' '.join(source.split())} | {' '.join(translation.split())}"
+        if not chunks or size + len(line) + 1 > INPUT_LIMIT_CHARS:
+            chunks.append([])
+            size = len(_INSTRUCTION)
+        chunks[-1].append(line)
         size += len(line) + 1
-        if size > INPUT_LIMIT_CHARS:
-            log.debug("Suggestion input cut after %d of %d lines", len(lines), len(sources))
-            break
-        lines.append(line)
-    return _INSTRUCTION + "\n".join(lines)
+    return [_INSTRUCTION + "\n".join(chunk) for chunk in chunks]
 
 
 def parse_suggestions(reply: str) -> list[dict[str, str]]:
@@ -57,7 +60,10 @@ def parse_suggestions(reply: str) -> list[dict[str, str]]:
 
 
 class Suggest:
-    """Store new names and terms found by the translation model, then unload it; a failure is only logged."""
+    """Store new names and terms found by the translation model, then unload it; a failure is only logged.
+
+    The lines are sent in chunks; a failed chunk does not lose the suggestions of the others.
+    """
 
     name = "suggest"
 
@@ -66,12 +72,23 @@ class Suggest:
         base = _base_url(config.ollama_host)
         try:
             try:
-                prompt = build_prompt(
+                prompts = build_prompts(
                     [segment.text for segment in context.segments if segment.kind == SPEECH],
                     [segment.text for segment in context.translated_segments],
                 )
-                reply = _chat(base, config.translation_model, prompt)
-                added = Library(config.library_path).add_suggestions(config.series_id, parse_suggestions(reply))
+                found: dict[tuple[str, str], dict[str, str]] = {}
+                for number, prompt in enumerate(prompts, 1):
+                    try:
+                        items = parse_suggestions(_chat(base, config.translation_model, prompt))
+                    except Exception as err:
+                        log.warning(
+                            "Name and term suggestions skipped for part %d of %d: %s: %s",
+                            number, len(prompts), type(err).__name__, err,
+                        )
+                        continue
+                    for item in items:
+                        found.setdefault((item["kind"], item["ja"].strip()), item)
+                added = Library(config.library_path).add_suggestions(config.series_id, list(found.values()))
                 log.info("%d new suggestions for the series", added)
             finally:
                 unload_model(base, config.translation_model)
