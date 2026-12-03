@@ -26,12 +26,12 @@ Choose the glossary next to the video in the form (at most 1 MiB). It is stored 
 
 ## How entries reach the prompt
 
-The translation runs in batches of 15 lines, each with the 3 preceding lines as context. For every request (including the single-line retry when a batch answer cannot be parsed):
+The translation runs in batches of 15 lines. Only these lines are numbered and translated. The 3 preceding lines go along as context with the translations they already got, one `japanese = translation` line each below `Previous lines (already translated, do not repeat):`, in front of the register and glossary entries. For every request (including the retries when a batch answer cannot be parsed):
 
-1. Only entries whose Japanese term occurs in the batch or in its context lines are selected, longer terms first. A term inside a longer matching term is still listed.
+1. Only entries whose Japanese term occurs in the batch or in its preceding lines are selected, longer terms first. A term inside a longer matching term is still listed.
 2. The selected entries are added to the prompt in front of the instruction as `Use these fixed translations for the terms:` followed by one `term = translation` line each.
 
-TranslateGemma reads at most 2048 input tokens, so the whole prompt is kept within a budget of 2048 characters (one character counted as one token, which is more than the real rate for Japanese and German). The fixed text and the subtitle lines come first; the entries get what is left. An entry that does not fit is skipped (logged at debug level) and a shorter later entry may still be added. A glossary never pushes the prompt over the limit, and when no entry is selected or fits the prompt is the same as without a glossary.
+TranslateGemma reads at most 2048 input tokens, so the whole prompt is kept within a budget of 2048 characters (one character counted as one token, which is more than the real rate for Japanese and German). The fixed text and the subtitle lines come first; the entries get what is left. An entry that does not fit is skipped (logged at debug level) and a shorter later entry may still be added. The previous lines only get the space the entries leave: the oldest are dropped first, and without room for any the block is left out. Neither a glossary nor the previous lines push the prompt over the limit, and when no entry is selected or fits the prompt is the same as without a glossary.
 
 ## Series
 
@@ -40,7 +40,7 @@ A series keeps a glossary, a character register and pending suggestions for the 
 A job can carry a series. `pewpew-syncro video.mkv --series NAME [--library FILE]` looks the series up by name (default library `library.sqlite3` in the current directory); the web server uses `library.sqlite3` in its jobs directory. An unknown series, or a name used by several series, fails the run.
 
 - The series glossary is used like a glossary file, with the same per-batch selection. With both a file and a series the entries are merged, and the series wins on a conflict. The `note` is not sent to the model.
-- Register entries whose Japanese name or a spelling variant occurs in the batch (or its context lines) are added in front of the glossary as `Character names, spelling and form of address:` with one `ja = de (spelling: ...; notes)` line each, so notes such as du or Sie reach the model. Variants are separated by `|` or `,` (imported lists are stored with commas); surrounding spaces and empty parts are ignored. The entry with the longest matching name or variant comes first. They count against the same 2048 character budget, before the glossary entries.
+- Register entries whose Japanese name or a spelling variant occurs in the batch (or its preceding lines) are added in front of the glossary as `Character names, spelling and form of address:` with one `ja = de (spelling: ...; notes)` line each, so notes such as du or Sie reach the model. Variants are separated by `|` or `,` (imported lists are stored with commas); surrounding spaces and empty parts are ignored. The entry with the longest matching name or variant comes first. They count against the same 2048 character budget, before the glossary entries.
 - Without a series the prompt is unchanged.
 
 Speakers and voices are not part of the series library yet: it holds no speaker, voice or per-line character assignment.
