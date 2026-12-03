@@ -117,10 +117,10 @@ function cell(row, content) {
   return td;
 }
 
-function link(job, kind) {
+function link(job, kind, label = `.${kind}`) {
   const a = document.createElement("a");
   a.href = `/api/jobs/${job.id}/${kind}`;
-  a.textContent = `.${kind}`;
+  a.textContent = label;
   return a;
 }
 
@@ -156,7 +156,11 @@ function render(jobs) {
     cell(row, step);
     cell(row, skipped(job));
     const result = cell(row, null);
-    if (job.status === "done") result.append(link(job, "srt"), " ", link(job, "mkv"));
+    if (job.status === "done") {
+      result.append(link(job, "srt"), " ");
+      if (job.source_srt_path) result.append(link(job, "source-srt", `.${job.source_lang}.srt`), " ");
+      result.append(link(job, "mkv"));
+    }
   }
 }
 

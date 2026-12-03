@@ -22,7 +22,7 @@ from pewpew_syncro.library import Library
 from pewpew_syncro.steps.translate import LANGUAGE_NAMES
 from pewpew_syncro.web.jobs import LIBRARY_NAME, JobQueue, JobStatus
 
-_JOB_PATH = re.compile(r"^/api/jobs/([0-9a-f]+)(?:/(srt|mkv))?$")
+_JOB_PATH = re.compile(r"^/api/jobs/([0-9a-f]+)(?:/(srt|source-srt|mkv))?$")
 _UNSAFE_NAME = re.compile(r"[^\w.\- ]")
 _SERIES_PATH = re.compile(r"^/api/series(?:/(\d+)(?:/(glossary|register|suggestions|import|characters))?)?$")
 _ENTRY_PATH = re.compile(r"^/api/(glossary|register)/(\d+)$")
@@ -141,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         elif kind is None:
             self._json(HTTPStatus.OK, job.to_dict())
         else:
-            path = job.srt_path if kind == "srt" else job.mkv_path
+            path = {"srt": job.srt_path, "source-srt": job.source_srt_path, "mkv": job.mkv_path}[kind]
             if job.status != JobStatus.DONE or path is None or not path.is_file():
                 self._error(HTTPStatus.NOT_FOUND, "The file is not available.")
             else:

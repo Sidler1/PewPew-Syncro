@@ -1,6 +1,6 @@
 # Web interface
 
-A local web page to upload a video, follow the processing and download the subtitles and the `.mkv`. It runs the same pipeline as the command line ([usage.md](usage.md)).
+A local web page to upload a video, follow the processing and download the subtitles, the transcript and the `.mkv`. It runs the same pipeline as the command line ([usage.md](usage.md)).
 
 ## Prerequisites
 
@@ -35,7 +35,7 @@ The server refuses requests that could come from another web page with `403`:
 2. Choose the source (spoken) and target (subtitle) language. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`.
 3. Choose the quality: `Best quality` (default) or `Fast`, the presets of the command line (see [Presets](usage.md#presets)). The job list shows the preset of each job.
 4. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [features/glossary.md](features/glossary.md). It is uploaded first (at most 1 MiB), then the video.
-5. Optionally choose a series from the list (see [Series library](#series-library)); its glossary and character register are used for the translation. A job with a series has a sixth step, `suggest`, that adds name and term suggestions to the series. The default is no series.
+5. Optionally choose a series from the list (see [Series library](#series-library)); its glossary and character register are used for the translation. A job with a series has a seventh step, `suggest`, that adds name and term suggestions to the series. The default is no series.
 6. Optionally enter an opening and an ending to skip: start and end of each in seconds or `mm:ss` (for example `0:05` and `1:35`). Both fields of a range must be filled, or both left empty. A manual range replaces the one detected from chapters or recurring music (order manual > chapter > auto). Without a manual range the chapters of the video are used; with a series selected and at least two episodes of it processed, recurring music is detected as well, see [usage.md](usage.md#skipping-opening-and-ending). The **Skipped** column of the job table shows the ranges of a job with their source (`manual`, `chapter` or `auto`), for example `opening 0:05–1:35 (manual)`; before the job is done it shows the manual ranges it was given, and it stays empty when nothing was skipped. The audio and the `.mkv` keep their full length.
 7. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
 
@@ -45,12 +45,12 @@ The job table below refreshes every 2 seconds, newest job first:
 | --- | --- | --- |
 | `queued` | Waiting for earlier jobs | empty |
 | `running` | Being processed | `n/total` and the step name, for example `2/6 transcribe` |
-| `done` | Finished | empty; links `.srt` and `.mkv` appear |
+| `done` | Finished | empty; links `.srt`, `.ja.srt` and `.mkv` appear |
 | `failed` | Stopped by an error | the error message |
 
 A glossary with a malformed line fails the job before any step runs; the message names `glossary.txt` and the line. Fix the file and upload again. Error messages are the ones from the command line, for example a missing Ollama model; see [Troubleshooting](usage.md#troubleshooting). The ffmpeg and Ollama checks run when a job starts, so a missing tool shows up as a failed job.
 
-Download the `.srt` (subtitles) or the `.mkv` (the source streams plus the new subtitles as the default track, see [usage.md](usage.md#outputs)).
+Download the `.srt` (subtitles), the `.ja.srt` (transcript, named after the source language) or the `.mkv` (the source streams plus the new subtitles as the default track), see [usage.md](usage.md#outputs).
 
 ## Series library
 
@@ -66,7 +66,7 @@ Failures are shown below the table they belong to. Series are never deleted from
 ## Jobs
 
 - Jobs run strictly one at a time in a background thread, in submission order, because only one model fits into the GPU memory at once. Further uploads stay `queued`.
-- Each job has its own directory `<jobs-dir>/<id>/` with the upload and all results (`glossary.txt` when a glossary was uploaded, `<name>.wav`, `<name>.<target>.srt`, `<name>.<target>.mkv`). The uploaded file name is sanitized: path parts are dropped and characters other than letters, digits, `_`, `.`, `-` and spaces become `_`.
+- Each job has its own directory `<jobs-dir>/<id>/` with the upload and all results (`glossary.txt` when a glossary was uploaded, `<name>.wav`, `<name>.<source>.srt`, `<name>.<target>.srt`, `<name>.<target>.mkv`). The uploaded file name is sanitized: path parts are dropped and characters other than letters, digits, `_`, `.`, `-` and spaces become `_`.
 - The job list is kept in memory. After a restart the table is empty; the files stay on disk and are never deleted by the server.
 
 ## HTTP endpoints
@@ -77,7 +77,7 @@ Failures are shown below the table they belong to. Series are never deleted from
 | `POST /api/glossary` | Upload a glossary: the raw file is the request body. Returns `{"token": ...}` with status 201; 411 without a body, 413 above 1 MiB |
 | `POST /api/jobs?filename=...&source=ja&target=de[&preset=fast][&glossary=<token>][&series=<id>][&opening=START-END][&ending=START-END]` | Upload: the raw video is the request body (no multipart). The optional token from `/api/glossary` becomes `glossary.txt` next to the video, and the job uses it. `preset` is `best` (default) or `fast`. `series` is a series id; 400 when it does not exist. `opening` and `ending` are manual ranges in seconds or `mm:ss` that replace detected ones; the job returns them as `skip_opening` and `skip_ending` (`[start, end]` or `null`). Returns the job as JSON with status 201; 400 for a bad filename, language, preset, range or unknown token, 411 without a body |
 | `GET /api/jobs`, `GET /api/jobs/<id>` | Job list (oldest first) and one job as JSON. `skip_ranges` lists the skipped opening and ending (`start`, `end` in seconds, `kind`, `source`) once the job is done, see [usage.md](usage.md#skipping-opening-and-ending) |
-| `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
+| `GET /api/jobs/<id>/srt`, `GET /api/jobs/<id>/source-srt`, `GET /api/jobs/<id>/mkv` | Download as attachment; 404 until the job is done |
 | `GET /api/series`, `POST /api/series` | List the series (`id`, `name`); create one with the JSON body `{"name": ...}` (201, returns the id). The library endpoints below answer 400 for an invalid body or empty required field and 404 for an unknown series, entry or suggestion |
 | `GET /api/series/<id>`, `PUT /api/series/<id>` | One series with `glossary`, `register` and `suggestions`; rename with `{"name": ...}` |
 | `POST /api/series/<id>/glossary`, `POST /api/series/<id>/register` | Add an entry: `{"ja", "de", "note"}` or `{"name_ja", "name_de", "variants", "notes"}` (the first two required); 201 with the entry id, 400 for a duplicate or empty field |
