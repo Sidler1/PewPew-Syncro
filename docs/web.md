@@ -44,7 +44,7 @@ The job table below refreshes every 2 seconds, newest job first:
 | Status | Meaning | Step column |
 | --- | --- | --- |
 | `queued` | Waiting for earlier jobs | empty |
-| `running` | Being processed | `n/total` and the step name, for example `2/5 transcribe` |
+| `running` | Being processed | `n/total` and the step name, for example `2/6 transcribe` |
 | `done` | Finished | empty; links `.srt` and `.mkv` appear |
 | `failed` | Stopped by an error | the error message |
 

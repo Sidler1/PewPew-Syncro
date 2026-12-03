@@ -1,10 +1,12 @@
-"""Writing translated segments as an SRT file."""
+"""Writing the transcript and the translation as SRT files."""
 
 from __future__ import annotations
 
 import textwrap
 from dataclasses import replace
+from pathlib import Path
 
+from pewpew_syncro import skip
 from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.vocalization import SPEECH
 
@@ -82,6 +84,21 @@ def render_srt(cues: list[Segment]) -> str:
     return "\n".join(blocks)
 
 
+def _write_srt(path: Path, segments: list[Segment]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_srt(build_cues(segments)), encoding="utf-8")
+
+
+class WriteSourceSrt:
+    """Write the transcript outside the skip ranges to config.source_srt_path."""
+
+    name = "write_source_srt"
+
+    def run(self, context: PipelineContext) -> PipelineContext:
+        _write_srt(context.config.source_srt_path, skip.drop_segments(context.segments, context.skip_ranges))
+        return context
+
+
 class WriteSrt:
     """Write the translated segments to config.srt_path."""
 
@@ -89,6 +106,5 @@ class WriteSrt:
 
     def run(self, context: PipelineContext) -> PipelineContext:
         path = context.config.srt_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_srt(build_cues(context.translated_segments)), encoding="utf-8")
+        _write_srt(path, context.translated_segments)
         return replace(context, srt_path=path)

@@ -8,7 +8,7 @@ uv run --extra rocm pewpew-syncro video.mkv     # RDNA3: --extra rocm-gfx110x, N
 
 Always pass the extra (`rocm`, `rocm-gfx110x` or `cuda`; see the [GPU table](install-rocm.md#2-uv-and-the-python-packages)): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra <extra>`. The examples below use `rocm`; replace it with your extra.
 
-The pipeline runs five steps and prints progress: `extract_audio`, `transcribe`, `translate`, `write_srt`, `mux_subtitles`. With `--series` a sixth step, `suggest`, follows. Before the first step it checks ffmpeg and Ollama.
+The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt`, `mux_subtitles`. With `--series` a seventh step, `suggest`, follows. Before the first step it checks ffmpeg and Ollama.
 
 ## Options
 
@@ -194,9 +194,9 @@ The ranges used are printed at the end (`Skipped opening: 5-95 s (manual)`) and 
 
 ## Vocalizations
 
-Shouts, gasps and laughs would get invented subtitle text, so they are not translated and not written to the `.srt`. After recognition each segment gets a `kind`, `speech` or `vocalization`, from the recognised text alone (no extra model). A segment is a vocalization when it is short (at most 10 kana) and kana only, and is a known interjection (`くっ`, `うわ`, `ぐあ`, `はぁ`, `きゃあ`, `ふん` and similar, also stretched as in `うわあああ！`), a stretched or repeated vowel (`あー`, `ああっ`) or a repeated laugh (`ははは`). Everything else stays speech: any kanji, other scripts, a single mora, ordinary words and any text with a question mark (`はぁ？` is "Huh?", not a gasp).
+Shouts, gasps and laughs would get invented subtitle text, so they are not translated and not written to the `.srt` files. After recognition each segment gets a `kind`, `speech` or `vocalization`, from the recognised text alone (no extra model). A segment is a vocalization when it is short (at most 10 kana) and kana only, and is a known interjection (`くっ`, `うわ`, `ぐあ`, `はぁ`, `きゃあ`, `ふん` and similar, also stretched as in `うわあああ！`), a stretched or repeated vowel (`あー`, `ああっ`) or a repeated laugh (`ははは`). Everything else stays speech: any kanji, other scripts, a single mora, ordinary words and any text with a question mark (`はぁ？` is "Huh?", not a gasp).
 
-The recognised segments (`Segment.kind`, `PipelineContext.segments`) keep their `kind`. Translation, [glossary suggestions](features/glossary.md) and the `.srt` use only the `speech` segments, so a vocalization is neither translated nor written to the subtitle file. A missed or wrong classification costs one line, not the transcript. Data without a `kind` is speech. The web job view does not show the kind. How well the rule works on a clip is measured by the [vocalization benchmark](benchmarks/vocalizations.md).
+The recognised segments (`Segment.kind`, `PipelineContext.segments`) keep their `kind`. Translation, [glossary suggestions](features/glossary.md) and the `.srt` files use only the `speech` segments, so a vocalization is neither translated nor written to the subtitle file. A missed or wrong classification costs one line, not the transcript. Data without a `kind` is speech. The web job view does not show the kind. How well the rule works on a clip is measured by the [vocalization benchmark](benchmarks/vocalizations.md).
 
 ## Outputs
 
@@ -205,6 +205,7 @@ For `video.mkv` and the defaults, in `output/`:
 | File | Content |
 | --- | --- |
 | `video.wav` | 16 kHz mono audio used for recognition |
+| `video.ja.srt` | Japanese transcript, without vocalizations and skip ranges, named after `--source-lang`; written before the translation, so it is there even if that fails |
 | `video.de.srt` | Translated subtitles (at most 2 lines of 42 characters) |
 | `video.de.mkv` | The source streams, copied, plus the new subtitles as a track tagged with the target language |
 

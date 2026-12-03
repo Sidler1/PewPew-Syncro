@@ -6,8 +6,10 @@ import pytest
 from pewpew_syncro import cli
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
-from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import ToolError
+from pewpew_syncro.vocalization import VOCALIZATION
+from test_translate import FakeOllama, numbered_translation
 
 
 class FakeStep:
@@ -68,7 +70,39 @@ def test_failing_check_stops_before_any_step():
 
 def test_default_pipeline_step_order():
     names = [step.name for step in default_pipeline(Config(input_video=Path("clip.mp4"))).steps]
-    assert names == ["extract_audio", "transcribe", "translate", "write_srt", "mux_subtitles"]
+    assert names == ["extract_audio", "transcribe", "write_source_srt", "translate", "write_srt", "mux_subtitles"]
+
+
+def test_run_writes_the_transcript_and_the_translation(monkeypatch, tmp_path):
+    FakeOllama(monkeypatch, numbered_translation)
+    segments = [
+        Segment(1.0, 3.0, "こんにちは"),
+        Segment(4.0, 5.0, "うわあ", VOCALIZATION),
+        Segment(12.0, 15.0, "主題歌"),
+        Segment(50.0, 53.0, "行こう"),
+    ]
+
+    class Recognized:
+        name = "transcribe"
+
+        def run(self, context):
+            return replace(context, segments=segments)
+
+    config = Config(input_video=Path("clip.mp4"), output_dir=tmp_path / "out", skip_opening=(10, 40))
+    pipeline = default_pipeline(config)
+    steps = [Recognized() if step.name == "transcribe" else step for step in pipeline.steps]
+    Pipeline([step for step in steps if step.name not in ("extract_audio", "mux_subtitles")]).run(
+        PipelineContext(config)
+    )
+
+    assert (tmp_path / "out" / "clip.ja.srt").read_text(encoding="utf-8") == (
+        "1\n00:00:01,000 --> 00:00:03,000\nこんにちは\n\n"
+        "2\n00:00:50,000 --> 00:00:53,000\n行こう\n"
+    )
+    assert (tmp_path / "out" / "clip.de.srt").read_text(encoding="utf-8") == (
+        "1\n00:00:01,000 --> 00:00:03,000\nde:こんにちは\n\n"
+        "2\n00:00:50,000 --> 00:00:53,000\nde:行こう\n"
+    )
 
 
 def test_default_pipeline_checks_ollama_before_it_frees_vram():
