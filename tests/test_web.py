@@ -31,6 +31,7 @@ class FakeWrite:
         srt, mkv = config.srt_path, config.output_video.with_suffix(".mkv")
         srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHallo\n", encoding="utf-8")
         mkv.write_bytes(b"mkv-bytes")
+        config.source_srt_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n", encoding="utf-8")
         return replace(context, srt_path=srt, output_video=mkv)
 
 
@@ -105,6 +106,11 @@ def test_upload_runs_job_and_srt_is_downloadable(web):
     assert "attachment" in headers["Content-Disposition"]
     assert "clip.de.srt" in headers["Content-Disposition"]
     assert request(f"{base}/api/jobs/{created['id']}/mkv")[2] == b"mkv-bytes"
+    assert job["source_srt_path"].endswith("clip.ja.srt")
+    status, headers, transcript = request(f"{base}/api/jobs/{created['id']}/source-srt")
+    assert status == 200
+    assert "こんにちは" in transcript.decode()
+    assert "clip.ja.srt" in headers["Content-Disposition"]
 
 
 def test_failed_job_reports_error_and_has_no_downloads(web):
@@ -114,6 +120,7 @@ def test_failed_job_reports_error_and_has_no_downloads(web):
     job = json.loads(request(f"{base}/api/jobs/{job_id}")[2])
     assert (job["status"], job["error"]) == ("failed", "ffmpeg is missing")
     assert request(f"{base}/api/jobs/{job_id}/srt")[0] == 404
+    assert request(f"{base}/api/jobs/{job_id}/source-srt")[0] == 404
 
 
 def test_unknown_job_is_404(web):

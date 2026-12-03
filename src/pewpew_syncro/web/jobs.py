@@ -54,6 +54,7 @@ class Job:
     created_at: float = 0.0
     finished_at: float | None = None
     srt_path: Path | None = None
+    source_srt_path: Path | None = None
     mkv_path: Path | None = None
     series_id: int | None = None
     # Manual opening and ending (start, end) in seconds; they override detected ranges of the same kind.
@@ -66,7 +67,7 @@ class Job:
         """JSON-safe copy: the status is a plain string, paths are strings."""
         data = asdict(self)
         data["status"] = str(self.status)
-        for key in ("srt_path", "mkv_path"):
+        for key in ("srt_path", "source_srt_path", "mkv_path"):
             if data[key] is not None:
                 data[key] = str(data[key])
         return data
@@ -273,6 +274,7 @@ class JobQueue:
                 status=JobStatus.DONE,
                 step=None,
                 srt_path=context.srt_path,
+                source_srt_path=config.source_srt_path if config.source_srt_path.is_file() else None,
                 mkv_path=context.output_video,
                 skip_ranges=[found.to_dict() for found in context.skip_ranges],
                 finished_at=time.time(),
