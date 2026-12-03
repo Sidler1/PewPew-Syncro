@@ -1,6 +1,8 @@
 # Earlier translations as context
 
-Each translation batch gets the previous lines with their German translations as context. Measured with and without this on 2026-12-03, translation only, on the CPU. **chrF dropped:** `best` loses 2.21 points in `TOTAL` and is worse on three of four clips; `fast` loses 0.25, with two clips up and two down. The [GPU results](presets.md#results-gpu) and [translation-models.md](translation-models.md) were measured without the context.
+A translation batch can get the previous lines with their German translations as context. The setting is `Config.translation_context`, as an option `--translation-context N` ([usage.md](../usage.md#translation-context)). **The default is `0` (off) for both presets,** because the measurement below (2026-12-03, 3 lines of context, translation only, on the CPU) showed **chrF dropping:** in `TOTAL`, `best` falls from 56.82 to 54.61 and is worse on three of four clips; `fast` falls from 51.65 to 51.40, with two clips up and two down. `best` also made an [error](#reading) on `humanity-balloons-1937` ("Augenschmuck"). The [GPU results](presets.md#results-gpu) and [translation-models.md](translation-models.md) were measured without the context.
+
+To measure again, for example on a GPU, compare `pewpew-syncro-bench --translate-only --preset <preset> --translation-context 3` (any N above 0 turns the context on) with the same command with `0`. The "before" side below is not the same as `0`: its code numbered the 3 preceding Japanese lines along with each batch and dropped their translations. With `0` no earlier line is sent, and that has not been measured.
 
 | | |
 | --- | --- |
@@ -26,7 +28,7 @@ Translation runtime, sum over these four clips (s):
 | `best` | 487.6 | 447.7 |
 | `fast` | 230.7 | 198.5 |
 
-How to read it:
+## Reading
 
 - **The baseline repeats.** All "before" values equal the `qwen3.5:9b` and `translategemma:4b` rows in [translation-models.md](translation-models.md#chrf-higher-is-better).
 - **Only later batches change.** The first batch has no earlier lines, and the first 15 cues of every clip came out the same. Each run on these four clips had 10 batches and 10 requests, with no half retries and no line-by-line fallbacks. No Japanese text or `ja = de` line of the context block showed up in the output.
