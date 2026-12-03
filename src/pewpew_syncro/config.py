@@ -45,6 +45,8 @@ class Config:
     asr_batch_size: int | None = None
     translation_model: str | None = None
     asr_backend: str = DEFAULT_ASR_BACKEND
+    # Earlier translated lines passed to the translator as context, 0 = none.
+    translation_context: int = 0
     # Silero VAD speech threshold (0 to 1, exclusive) and padding around each span in milliseconds.
     vad_threshold: float = 0.5
     vad_pad_ms: int = 30
@@ -74,6 +76,8 @@ class Config:
         for name in ("asr_num_beams", "asr_batch_size"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1.")
+        if self.translation_context < 0:
+            raise ValueError("translation_context must not be negative.")
         if not 0 < self.vad_threshold < 1:
             raise ValueError("vad_threshold must be between 0 and 1 (exclusive).")
         if self.vad_pad_ms < 0:
