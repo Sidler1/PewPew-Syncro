@@ -198,13 +198,17 @@ def asr_models(backends: Iterable[str] = ASR_BACKENDS) -> list[tuple[str, str]]:
 
 def check_asr_model(config: Config) -> None:
     """Fail early when the Whisper model is not downloaded; runs load it offline."""
-    repo = model_repo(resolve_backend(config), config.asr_model)
+    backend = resolve_backend(config)
+    repo = model_repo(backend, config.asr_model)
     if Path(repo).is_dir():
         return
     from huggingface_hub import snapshot_download
 
+    from pewpew_syncro.fetch import allow_patterns  # here, because fetch imports this module
+
     try:
-        snapshot_download(repo, local_files_only=True)
+        # Without the patterns, a snapshot that lacks the skipped files counts as incomplete.
+        snapshot_download(repo, local_files_only=True, allow_patterns=allow_patterns(backend))
     except FileNotFoundError as err:  # LocalEntryNotFoundError: not in the local cache
         raise _fail(f"Whisper model '{repo}' is not downloaded.", "run `pewpew-syncro-fetch-models`.") from err
 

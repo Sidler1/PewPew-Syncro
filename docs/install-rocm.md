@@ -108,4 +108,4 @@ The first command must print a HIP version, `True` and your GPU architecture (fo
 uv run --extra <extra> pewpew-syncro-fetch-models
 ```
 
-This downloads the Whisper models of both presets from Hugging Face (about 3 GB each; the ctranslate2 models are skipped because faster-whisper is not installed on ROCm) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
+This downloads the Whisper models of both presets from Hugging Face (whisper-large-v3: about 3.1 GB, whisper-large-v3-turbo: about 1.6 GB; the ctranslate2 models are skipped because faster-whisper is not installed on ROCm) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
