@@ -177,8 +177,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         if not self._allowed(True):
             return
-        if not self._library("DELETE", urlsplit(self.path).path):
+        path = urlsplit(self.path).path
+        if (match := _JOB_PATH.match(path)) and match.group(2) is None:
+            self._delete_job(match.group(1))
+        elif not self._library("DELETE", path):
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
+
+    def _delete_job(self, job_id: str) -> None:
+        try:
+            self.server.jobs.delete(job_id)
+        except KeyError:
+            self._error(HTTPStatus.NOT_FOUND, "Unknown job.")
+        except ValueError as err:
+            self._error(HTTPStatus.CONFLICT, str(err))
+        except OSError as err:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{err} Fix the job directory, then try again.")
+        else:
+            self._json(HTTPStatus.OK, {})
 
     def _json_body(self, required: bool = True) -> dict:
         """The JSON object of the request body; ValueError when it is missing or not an object."""
