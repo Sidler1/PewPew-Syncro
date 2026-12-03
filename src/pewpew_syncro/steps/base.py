@@ -37,7 +37,8 @@ class AsrStats:
     `vad_spans` are the speech spans given to Whisper (after the skip ranges were cut out);
     `empty_spans` are those of them that produced no text. `dropped_segments` and `shortened_segments`
     count what the hallucination filter removed or collapsed. `batch_size_used` is the ASR batch size
-    that decoded the spans, lower than configured after a GPU out-of-memory.
+    that decoded the spans, lower than configured after a GPU out-of-memory. `load_seconds` is the time
+    to load the Whisper model, `decode_seconds` the time to decode the spans, retries included.
     """
 
     vad_spans: list[tuple[float, float]] = field(default_factory=list)
@@ -45,6 +46,8 @@ class AsrStats:
     dropped_segments: int = 0
     shortened_segments: int = 0
     batch_size_used: int | None = None
+    load_seconds: float | None = None
+    decode_seconds: float | None = None
 
 
 @dataclass
