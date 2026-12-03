@@ -37,8 +37,8 @@ The Ollama address comes from the `OLLAMA_HOST` environment variable (default `h
 
 | Preset | `--asr-model` | `--asr-beams` | `--asr-batch-size` | `--translation-model` |
 | --- | --- | --- | --- | --- |
-| `best` (default) | `openai/whisper-large-v3` | 1 | 2 | `qwen3.5:9b` |
-| `fast` | `openai/whisper-large-v3-turbo` | 1 | 2 | `translategemma:4b` |
+| `best` (default) | `openai/whisper-large-v3` | 1 | 4 | `qwen3.5:9b` |
+| `fast` | `openai/whisper-large-v3-turbo` | 1 | 8 | `translategemma:4b` |
 
 A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` swaps the speech model (about 1.6x faster, slightly worse) and uses the smaller `translategemma:4b`, which translates about 3 times faster on the CPU but scores lower in chrF. Both translation models fit an 8 GB card with their KV cache. The earlier default `translategemma:12b` does not (see [Larger translation model](#larger-translation-model)).
 
@@ -60,7 +60,7 @@ ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs 
 | `--asr-batch-size` | Path |
 | --- | --- |
 | 1 | One `transcribe` call per VAD span (the span loop) |
-| 2 or more (the presets use 2) | faster-whisper's `BatchedInferencePipeline` decodes the precomputed VAD spans in batches of that size, with its own `vad_filter` off |
+| 2 or more (`best` uses 4, `fast` 8) | faster-whisper's `BatchedInferencePipeline` decodes the precomputed VAD spans in batches of that size, with its own `vad_filter` off |
 
 The batched path is faster but is not equivalent to the loop:
 
@@ -95,7 +95,7 @@ Texts are compared without whitespace and punctuation. [Vocalizations](#vocaliza
 
 ### VRAM on 16 GB cards
 
-The defaults (greedy, batch size 2) are chosen to fit a 16 GB card: the fp16 Whisper model takes about 3 GB and the decoder cache grows with beams times batch size. Increase them one at a time and watch the VRAM use; if recognition runs out of memory, go back to `--asr-beams 1` and lower `--asr-batch-size`. Whisper is released before the translation model is loaded, so the two never share the card.
+The default batch sizes (4 for `best`, 8 for `fast`, both greedy) were measured to stay under the 8 GiB bar: recognition peaked at 6.46 GiB for `best` and 3.83 GiB for `fast`, while `best` at 8 took 8.89 GiB ([measurements](benchmarks/presets.md#batch-size-gpu)). They are the largest measured sizes below about 7 GiB with the CER judged unchanged within noise. For `fast` that is a [closer call](benchmarks/presets.md#chosen-batch-sizes): its total CER was 0.532 at 8 against 0.520 at 2, and no size was run twice; `--asr-batch-size 2` restores the earlier setting. The runs used the `transformers` backend on a 16 GB AMD card; an 8 GB card, CUDA and `ctranslate2` are not measured. The fp16 Whisper model takes about 3 GB for `best` and the decoder cache grows with beams times batch size, so lower `--asr-batch-size` when you raise `--asr-beams`. If recognition runs out of memory, go back to `--asr-beams 1` and lower `--asr-batch-size`. Whisper is released before the translation model is loaded, so the two never share the card.
 
 Models that Ollama still keeps in VRAM take room from Whisper. Before the steps start, the pipeline asks Ollama (`/api/ps`) and logs one warning that names each model with its VRAM in GiB and the fix, `ollama stop <model>`. A resident model that is the configured translation model is unloaded automatically (the translation loads it again); other models are never unloaded. The check never fails a job: when Ollama cannot be asked or a model cannot be unloaded, the run goes on. The benchmark runs the check outside its measured steps.
 

@@ -96,9 +96,9 @@ The `cuda` extra also installs faster-whisper, ctranslate2 and the CUDA 12 cuBLA
 uv run --extra cuda pewpew-syncro video.mkv --asr-backend ctranslate2
 ```
 
-With `--asr-batch-size` 2 or more (the presets use 2) the backend decodes the VAD spans in batches with faster-whisper's `BatchedInferencePipeline`; with 1 it transcribes span by span. The batched path drops the hallucination guards and the temperature fallback, see [usage.md](usage.md#batch-size-on-ctranslate2).
+With `--asr-batch-size` 2 or more (`best` uses 4, `fast` 8) the backend decodes the VAD spans in batches with faster-whisper's `BatchedInferencePipeline`; with 1 it transcribes span by span. The batched path drops the hallucination guards and the temperature fallback, see [usage.md](usage.md#batch-size-on-ctranslate2).
 
-**The default stays `transformers`**, because the comparison on an NVIDIA GPU is still to be done. To run it, fetch the clips and pull the translation model once (see [bench.md](benchmarks/bench.md)), then run the benchmark with each backend and both ctranslate2 paths. The preset batch size is 2, so the second ctranslate2 command is the batched path and the third the span loop:
+**The default stays `transformers`**, because the comparison on an NVIDIA GPU is still to be done. To run it, fetch the clips and pull the translation model once (see [bench.md](benchmarks/bench.md)), then run the benchmark with each backend and both ctranslate2 paths. The preset batch size is above 1, so the first ctranslate2 command is the batched path and the second the span loop:
 
 ```bash
 uv run --extra cuda pewpew-syncro-bench --asr-backend transformers --output benchmarks/results/asr-transformers.json
@@ -114,8 +114,8 @@ Nothing below is measured yet; it needs an NVIDIA GPU. Fill the table from the t
 
 | Run | Transcribe time (s) | CER | CER difference to the loop | Peak VRAM transcribe (GiB) |
 | --- | --- | --- | --- | --- |
-| `transformers`, batch 2 | pending | pending | pending | pending |
+| `transformers`, preset batch size | pending | pending | pending | pending |
 | `ctranslate2`, batch 1 (span loop) | pending | pending | 0 (reference) | pending |
-| `ctranslate2`, batch 2 (batched) | pending | pending | pending | pending |
+| `ctranslate2`, preset batch size (batched) | pending | pending | pending | pending |
 
 The question is whether the batched path is faster than the loop and by how much, whether its CER stays within the 0.5 points of the loop (it has no guards, see above), and whether the peak VRAM stays under 8 GiB. To see which lines the missing guards add, compare `total.unmatched_cues.empty_span` of the two ctranslate2 files: it may be lower on the batched path.
