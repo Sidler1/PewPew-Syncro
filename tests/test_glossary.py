@@ -58,6 +58,13 @@ def test_select_without_match_is_empty():
     assert glossary.select({"鬼": "Oni"}, ["こんにちは"]) == []
 
 
+@pytest.mark.parametrize("variants", ["悟空", "ゴクウ| 悟空 |", "ゴクウ, 悟空"])  # the last: an imported list
+def test_select_register_matches_a_spelling_variant(variants):
+    entry = {"name_ja": "孫悟空", "name_de": "Son Goku", "variants": variants, "notes": ""}
+    assert glossary.select_register([entry], ["悟空、行くぞ"]) == [entry]
+    assert glossary.select_register([entry], ["行くぞ"]) == []
+
+
 def test_cli_reports_missing_glossary_cleanly(tmp_path, capsys):
     from pewpew_syncro import cli
 

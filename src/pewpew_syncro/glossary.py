@@ -40,10 +40,17 @@ def select(entries: Mapping[str, str], texts: Iterable[str]) -> list[tuple[str, 
 
 
 def select_register(entries: Iterable[Mapping[str, str]], texts: Iterable[str]) -> list[Mapping[str, str]]:
-    """Register entries whose `name_ja` occurs in one of `texts`, longer names first."""
+    """Register entries whose `name_ja` or a variant occurs in one of `texts`, longest match first."""
     texts = list(texts)
-    found = [entry for entry in entries if any(entry["name_ja"] in text for text in texts)]
-    return sorted(found, key=lambda entry: len(entry["name_ja"]), reverse=True)
+    found = []
+    for entry in entries:
+        # Variants are separated by `|`; those of imported lists are stored comma-separated.
+        variants = (part.strip() for part in entry["variants"].replace(",", "|").split("|"))
+        forms = (entry["name_ja"], *variants)
+        length = max((len(form) for form in forms if form and any(form in text for text in texts)), default=0)
+        if length:
+            found.append((length, entry))
+    return [entry for _, entry in sorted(found, key=lambda match: match[0], reverse=True)]
 
 
 def format_register(entry: Mapping[str, str]) -> str:
