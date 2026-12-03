@@ -413,12 +413,15 @@ def _is_out_of_memory(err: Exception) -> bool:
     return isinstance(err, RuntimeError) and "out of memory" in str(err).lower()
 
 
-def _memory_error(config: Config) -> GpuMemoryError:
-    hint = "run with --preset fast or --asr-batch-size 1" if config.preset != "fast" else "run with --asr-batch-size 1"
+def _memory_error(config: Config, decoding: bool) -> GpuMemoryError:
+    options = ["--preset fast"] if config.preset != "fast" else []
+    if decoding:
+        options.append("--asr-beams 1")
+    run_with = f"run with {' or '.join(options)}, or " if options else ""
     return _fail(
         f"The GPU ran out of memory in the transcribe step (model {config.asr_model}, preset {config.preset}, "
         f"batch size {config.asr_batch_size}).",
-        f"{hint}, or free GPU memory used by other programs.",
+        f"{run_with}free GPU memory used by other programs.",
         GpuMemoryError,
     )
 
@@ -470,7 +473,7 @@ class Transcribe:
             segments, batch_size = _decode_with_fallback(decode, asr, audio, spans, config)
         except Exception as err:
             if _is_out_of_memory(err):
-                raise _memory_error(config) from err
+                raise _memory_error(config, decoding=asr is not None) from err
             raise
         finally:
             del asr

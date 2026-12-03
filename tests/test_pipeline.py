@@ -188,7 +188,7 @@ def test_cli_reports_gpu_out_of_memory_without_traceback(monkeypatch, tmp_path, 
     assert cli.main([str(video)]) == 1
     err = capsys.readouterr().err
     assert err.startswith("Error: The GPU ran out of memory in the transcribe step")
-    assert "--asr-batch-size 1" in err and "Traceback" not in err
+    assert "--asr-beams 1" in err and "--asr-batch-size" not in err and "Traceback" not in err
 
 
 def test_cli_missing_input_file(tmp_path, capsys):

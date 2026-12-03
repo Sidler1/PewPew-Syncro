@@ -160,7 +160,7 @@ def test_gpu_out_of_memory_fails_the_clip_and_the_run_goes_on(tmp_path, monkeypa
     assert "status: completed with failed clips" in block
     for preset in ("fast", "best"):
         assert f"failed {preset}/a: The GPU ran out of memory in the transcribe step" in block
-    assert "--asr-batch-size 1" in block
+    assert "--asr-beams 1" in block and "--asr-batch-size" not in block
     reports = [json.loads(line) for line in block.splitlines() if line.startswith('{"timestamp"')]
     assert [set(r["clips"]) for r in reports] == [{"b"}, {"b"}]
     assert all("transcribe step" in r["failed"]["a"] for r in reports)
