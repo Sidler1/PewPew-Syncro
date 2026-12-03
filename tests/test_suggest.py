@@ -15,23 +15,25 @@ def library(tmp_path):
     return Library(tmp_path / "library.sqlite3")
 
 
-def run_suggest(monkeypatch, library, reply, calls=None):
+def run_suggest(monkeypatch, library, reply, calls=None, lines=(("桃太郎が来た", "Momotaro kam"),)):
+    """Run the step on `lines`; a list `reply` answers one chat call per item. Returns the prompts."""
     calls = [] if calls is None else calls
 
     def post(url, payload):
         calls.append(payload)
         if "messages" not in payload:
             return {}
-        if isinstance(reply, Exception):
-            raise reply
-        return {"message": {"content": reply}}
+        answer = reply.pop(0) if isinstance(reply, list) else reply
+        if isinstance(answer, Exception):
+            raise answer
+        return {"message": {"content": answer}}
 
     monkeypatch.setattr(translate, "_post_json", post)
     config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1", series_id=1, library_path=library.path)
     context = PipelineContext(
         config=config,
-        segments=[Segment(0, 1, "桃太郎が来た")],
-        translated_segments=[Segment(0, 1, "Momotaro kam")],
+        segments=[Segment(0, 1, ja) for ja, _ in lines],
+        translated_segments=[Segment(0, 1, de) for _, de in lines],
     )
     assert suggest.Suggest().run(context) is context
     return [call["messages"][0]["content"] for call in calls if "messages" in call]
@@ -95,6 +97,36 @@ def test_invalid_entries_are_dropped_but_valid_ones_stay(monkeypatch, library):
     reply = json.dumps([{"kind": "place", "ja": "山", "de": "Berg"}, {"kind": "term", "ja": "", "de": "x"}, {"kind": "term", "ja": "鬼", "de": "Dämon"}])
     run_suggest(monkeypatch, library, reply)
     assert [(kind, ja) for kind, ja, _, _ in pending(library, 1)] == [("term", "鬼")]
+
+
+def test_long_input_is_sent_completely_in_consecutive_chunks(monkeypatch, library):
+    library.create_series("Momo")
+    lines = [(f"{i}" + "あ" * 700, f"Zeile {i}") for i in range(7)]
+    lines.insert(2, ("長" * 3000, "lang"))
+    calls = []
+    prompts = run_suggest(monkeypatch, library, "[]", calls, lines)
+
+    chunks = [prompt.split("\n\n", 1)[1].split("\n") for prompt in prompts]
+    assert len(chunks) > 2
+    assert [line for chunk in chunks for line in chunk] == [f"{ja} | {de}" for ja, de in lines]
+    assert [f"{'長' * 3000} | lang"] in chunks
+    assert all(len(prompt) <= 2500 for prompt in prompts if "長" not in prompt)
+    assert [call for call in calls if "messages" not in call] == [calls[-1]]
+    assert calls[-1]["keep_alive"] == 0
+
+
+def test_a_failing_chunk_keeps_the_suggestions_of_the_others(monkeypatch, library, caplog):
+    library.create_series("Momo")
+    first = json.dumps([{"kind": "term", "ja": "鬼", "de": "Dämon"}])
+    last = json.dumps([{"kind": "term", "ja": "鬼", "de": "Oni"}, {"kind": "name", "ja": "猿", "de": "Affe"}])
+    calls = []
+    lines = [(character * 1500, "x") for character in "あいう"]
+    prompts = run_suggest(monkeypatch, library, [first, OSError("connection reset"), last], calls, lines)
+
+    assert len(prompts) == 3
+    assert [(kind, ja, de) for kind, ja, de, _ in pending(library, 1)] == [("term", "鬼", "Dämon"), ("name", "猿", "Affe")]
+    assert "part 2 of 3" in caplog.text and "connection reset" in caplog.text
+    assert [call for call in calls if "messages" not in call] == [calls[-1]]
 
 
 def test_pipeline_has_the_suggest_step_only_with_a_series(tmp_path):
