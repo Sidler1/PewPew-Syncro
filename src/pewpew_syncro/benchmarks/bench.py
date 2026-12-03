@@ -120,6 +120,8 @@ class ClipResult:
     unmatched_cues: dict[str, int] = field(default_factory=lambda: dict.fromkeys(UNMATCHED_CLASSES.values(), 0))
     asr_filter: dict[str, int] = field(default_factory=lambda: dict.fromkeys(FILTER_COUNTS, 0))
     asr_batch_size_used: int | None = None
+    asr_load_seconds: float | None = None
+    asr_decode_seconds: float | None = None
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -386,6 +388,8 @@ def benchmark_clip(
             "shortened": context.asr_stats.shortened_segments,
         },
         asr_batch_size_used=context.asr_stats.batch_size_used,
+        asr_load_seconds=context.asr_stats.load_seconds,
+        asr_decode_seconds=context.asr_stats.decode_seconds,
     )
 
 
@@ -542,6 +546,8 @@ def _section(
     unmatched_cues: dict[str, int],
     asr_filter: dict[str, int],
     asr_batch_size_used: int | None,
+    asr_load_seconds: float | None,
+    asr_decode_seconds: float | None,
 ) -> dict[str, Any]:
     seconds = {step.name: step.seconds for step in steps}
     total = sum(seconds.values())
@@ -552,12 +558,14 @@ def _section(
         "unmatched_cues": unmatched_cues,
         "asr_filter": asr_filter,
         "asr_batch_size_used": asr_batch_size_used,
+        "asr_load_seconds": None if asr_load_seconds is None else round(asr_load_seconds, 3),
+        "asr_decode_seconds": None if asr_decode_seconds is None else round(asr_decode_seconds, 3),
         "translate": dataclasses.asdict(translate),
         "vocalization": vocal,
         "seconds": round(total, 3),
         "audio_seconds": None if audio_seconds is None else round(audio_seconds, 3),
         "realtime": {
-            "transcribe": _factor(audio_seconds, seconds.get("transcribe")),
+            "transcribe": _factor(audio_seconds, asr_decode_seconds),
             "translate": _factor(audio_seconds, seconds.get("translate")),
             "total": _factor(audio_seconds, total),
         },
@@ -579,6 +587,8 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.unmatched_cues,
         result.asr_filter,
         result.asr_batch_size_used,
+        result.asr_load_seconds,
+        result.asr_decode_seconds,
     )
 
 
@@ -586,12 +596,17 @@ def _sum_scores(scores: list[VocalScore]) -> VocalScore | None:
     return sum(scores[1:], scores[0]) if scores else None
 
 
+def _sum_known(values: list[float | None]) -> float | None:
+    """The sum, or None when any value is unknown."""
+    return None if any(value is None for value in values) else sum(values)
+
+
 def total_section(results: list[ClipResult]) -> dict[str, Any]:
     """Totals over all clips; CER and chrF are computed over the concatenated texts.
 
     Clips without a German reference are left out of chrF; vocalization counts are summed over the
-    clips that have an annotation. The audio seconds are summed only when every clip has them, so the
-    realtime factors are total audio over total step seconds.
+    clips that have an annotation. Audio, ASR load and ASR decode seconds are summed only when every
+    clip has them, so the realtime factors are total audio over total processing seconds.
     """
     german = [r for r in results if r.de_ref]
     asr = _sum_scores([r.vocal_asr for r in results if r.vocal_asr])
@@ -602,10 +617,12 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         combine_timing([r.timing for r in results]),
         sum_translate([r.translate for r in results]),
         _vocal_section(_sum_scores([r.vocal_reference for r in results if r.vocal_reference]), asr),
-        None if any(r.audio_seconds is None for r in results) else sum(r.audio_seconds for r in results),
+        _sum_known([r.audio_seconds for r in results]),
         {key: sum(r.unmatched_cues[key] for r in results) for key in UNMATCHED_CLASSES.values()},
         {key: sum(r.asr_filter[key] for r in results) for key in FILTER_COUNTS},
         min((r.asr_batch_size_used for r in results if r.asr_batch_size_used is not None), default=None),
+        _sum_known([r.asr_load_seconds for r in results]),
+        _sum_known([r.asr_decode_seconds for r in results]),
     )
 
 
@@ -684,12 +701,12 @@ def _seconds_cell(value: float | None) -> str:
 def _speed_table(sections: dict[str, dict[str, Any]]) -> str:
     rows = [
         [
-            name, _seconds_cell(s["audio_seconds"]),
+            name, *(_seconds_cell(s[key]) for key in ("audio_seconds", "asr_load_seconds", "asr_decode_seconds")),
             *(_seconds_cell(s["realtime"][key]) for key in ("transcribe", "translate", "total")),
         ]
         for name, s in sections.items()
     ]
-    return format_table(["clip", "audio_s", "rt_transcribe", "rt_translate", "rt_total"], rows)
+    return format_table(["clip", "audio_s", "asr_load_s", "asr_decode_s", "rt_transcribe", "rt_translate", "rt_total"], rows)
 
 
 def _unmatched_table(sections: dict[str, dict[str, Any]]) -> str:
@@ -771,7 +788,7 @@ def format_report(report: dict[str, Any]) -> str:
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections)
     preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
-    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
+    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()

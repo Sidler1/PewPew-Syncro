@@ -196,12 +196,14 @@ def write_wav(path, seconds, rate=1000):
     return path
 
 
-def measure(audio, ticks):
+def measure(audio, ticks, stats=None):
     """Benchmark one fake clip; `audio` is a WAV path the fake extract_audio step reports, or None."""
 
     def build(config):
         pipeline = fake_pipeline(config)
         pipeline.steps[0] = FakeStep("extract_audio", audio_path=audio)
+        if stats:
+            pipeline.steps[1] = FakeStep("transcribe", asr_stats=stats)
         return pipeline
 
     clip = ClipInput(Path(audio).stem if audio else "none", Path("clip.mkv"), JA, DE)
@@ -221,14 +223,22 @@ def render(results):
 def test_audio_seconds_and_realtime_factors_per_clip_and_total_and_the_episode_line(tmp_path):
     pytest.importorskip("soundfile")
     # a: 10 s of audio, steps 1 + 2 + 4 s; b: 20 s of audio, steps 2 + 4 + 2 s
-    a = measure(write_wav(tmp_path / "a.wav", 10), (0, 1, 1, 3, 3, 7))
-    b = measure(write_wav(tmp_path / "b.wav", 20), (0, 2, 2, 6, 6, 8))
+    a = measure(write_wav(tmp_path / "a.wav", 10), (0, 1, 1, 3, 3, 7), AsrStats(load_seconds=1.5, decode_seconds=0.5))
+    b = measure(write_wav(tmp_path / "b.wav", 20), (0, 2, 2, 6, 6, 8), AsrStats(load_seconds=2.0, decode_seconds=2.0))
     report, block = render([a, b])
     rt = {name: (s["audio_seconds"], s["realtime"]) for name, s in {**report["clips"], "TOTAL": report["total"]}.items()}
-    assert rt["a"] == (10.0, {"transcribe": 5.0, "translate": 2.5, "total": 1.429})
-    assert rt["b"] == (20.0, {"transcribe": 5.0, "translate": 10.0, "total": 2.5})
-    assert rt["TOTAL"] == (30.0, {"transcribe": 5.0, "translate": 5.0, "total": 2.0})
-    assert "TOTAL" in block and "rt_total" in block
+    assert rt["a"] == (10.0, {"transcribe": 20.0, "translate": 2.5, "total": 1.429})
+    assert rt["b"] == (20.0, {"transcribe": 10.0, "translate": 10.0, "total": 2.5})
+    assert rt["TOTAL"] == (30.0, {"transcribe": 12.0, "translate": 5.0, "total": 2.0})
+    assert (report["total"]["asr_load_seconds"], report["total"]["asr_decode_seconds"]) == (3.5, 2.5)
+    lines = block.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("realtime factor ="))
+    assert [line.split() for line in lines[start + 1 : start + 5]] == [
+        ["clip", "audio_s", "asr_load_s", "asr_decode_s", "rt_transcribe", "rt_translate", "rt_total"],
+        ["a", "10.0", "1.5", "0.5", "20.0", "2.5", "1.4"],
+        ["b", "20.0", "2.0", "2.0", "10.0", "10.0", "2.5"],
+        ["TOTAL", "30.0", "3.5", "2.5", "12.0", "5.0", "2.0"],
+    ]
     assert "fast: minutes per 24-min episode 12.0 (derived: 24 min / measured total realtime factor 2.0)" in block
     assert "system ROCm 6.4.1" in block and "HIP 6.4.1" in block
 

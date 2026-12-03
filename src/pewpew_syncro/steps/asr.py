@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import time
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import replace
@@ -468,9 +469,12 @@ class Transcribe:
         asr = None
         try:
             device = select_device(config.device)
+            load_start = time.perf_counter()
             asr = _load_ct2(config, device) if ctranslate2 else _load_asr(config, device)
+            decode_start = time.perf_counter()
             decode = _transcribe_ct2 if ctranslate2 else _transcribe
             segments, batch_size = _decode_with_fallback(decode, asr, audio, spans, config)
+            decode_end = time.perf_counter()
         except Exception as err:
             if _is_out_of_memory(err):
                 raise _memory_error(config, decoding=asr is not None) from err
@@ -479,5 +483,8 @@ class Transcribe:
             del asr
             release_gpu_memory()
         segments, dropped, shortened = filter_hallucinations(segments)
-        stats = AsrStats(spans, empty_spans(spans, segments), dropped, shortened, batch_size)
+        stats = AsrStats(
+            spans, empty_spans(spans, segments), dropped, shortened, batch_size,
+            load_seconds=decode_start - load_start, decode_seconds=decode_end - decode_start,
+        )
         return replace(context, segments=segments, asr_stats=stats)
