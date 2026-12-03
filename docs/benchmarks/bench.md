@@ -86,6 +86,8 @@ The run ends with one report block on stdout (same start and end lines as the [r
 
 A ratio is `null` (`n/a` in the table) when there is no line of that kind. Any overlap counts, so a span that overlaps only the edge of a line already covers it. A setting with fewer lost lines usually passes more `span_seconds` on to Whisper; the sweep does not show what Whisper makes of them. The exit code is 1 when a clip fails, no clip ran or the sweep crashed.
 
+A measured grid and a proposed default, still to be confirmed by a GPU run, are in [vad-sweep.md](vad-sweep.md).
+
 ## Output
 
 ### Report block
