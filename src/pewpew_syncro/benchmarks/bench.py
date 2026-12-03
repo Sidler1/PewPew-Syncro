@@ -119,6 +119,7 @@ class ClipResult:
     audio_seconds: float | None = None
     unmatched_cues: dict[str, int] = field(default_factory=lambda: dict.fromkeys(UNMATCHED_CLASSES.values(), 0))
     asr_filter: dict[str, int] = field(default_factory=lambda: dict.fromkeys(FILTER_COUNTS, 0))
+    asr_batch_size_used: int | None = None
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -384,6 +385,7 @@ def benchmark_clip(
             "dropped": context.asr_stats.dropped_segments,
             "shortened": context.asr_stats.shortened_segments,
         },
+        asr_batch_size_used=context.asr_stats.batch_size_used,
     )
 
 
@@ -539,6 +541,7 @@ def _section(
     audio_seconds: float | None,
     unmatched_cues: dict[str, int],
     asr_filter: dict[str, int],
+    asr_batch_size_used: int | None,
 ) -> dict[str, Any]:
     seconds = {step.name: step.seconds for step in steps}
     total = sum(seconds.values())
@@ -548,6 +551,7 @@ def _section(
         "timing": timing,
         "unmatched_cues": unmatched_cues,
         "asr_filter": asr_filter,
+        "asr_batch_size_used": asr_batch_size_used,
         "translate": dataclasses.asdict(translate),
         "vocalization": vocal,
         "seconds": round(total, 3),
@@ -574,6 +578,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.audio_seconds,
         result.unmatched_cues,
         result.asr_filter,
+        result.asr_batch_size_used,
     )
 
 
@@ -600,6 +605,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         None if any(r.audio_seconds is None for r in results) else sum(r.audio_seconds for r in results),
         {key: sum(r.unmatched_cues[key] for r in results) for key in UNMATCHED_CLASSES.values()},
         {key: sum(r.asr_filter[key] for r in results) for key in FILTER_COUNTS},
+        min((r.asr_batch_size_used for r in results if r.asr_batch_size_used is not None), default=None),
     )
 
 
@@ -696,6 +702,32 @@ def _filter_table(sections: dict[str, dict[str, Any]]) -> str:
     return format_table(["clip", *FILTER_COUNTS], rows)
 
 
+def _fallback_size(report: dict[str, Any], section: dict[str, Any] | None) -> int | None:
+    """The lower ASR batch size a GPU out-of-memory forced in a section, None without a fallback."""
+    used = section["asr_batch_size_used"] if section else None
+    return used if used is not None and used < report["settings"]["asr_batch_size"] else None
+
+
+def _fallback_line(report: dict[str, Any]) -> str:
+    """Which clips were transcribed with a lower batch size than configured; empty without any."""
+    configured = report["settings"]["asr_batch_size"]
+    clips = [
+        f"{name} {configured} -> {size}"
+        for name, section in report["clips"].items()
+        if (size := _fallback_size(report, section)) is not None
+    ]
+    if not clips:
+        return ""
+    return f"ASR batch size lowered after GPU out of memory (transcribe time and VRAM include the failed attempts): {', '.join(clips)}"
+
+
+def _batch_cell(report: dict[str, Any]) -> str:
+    """The configured ASR batch size, with the smallest one used when a clip fell back."""
+    size = _fallback_size(report, report["total"])
+    configured = str(report["settings"]["asr_batch_size"])
+    return configured if size is None else f"{configured} (fallback {size})"
+
+
 def _episode_minutes(total: dict[str, Any] | None) -> float | None:
     """Minutes to process a 24-minute episode at the measured total realtime factor."""
     factor = total["realtime"]["total"] if total else None
@@ -738,7 +770,8 @@ def format_report(report: dict[str, Any]) -> str:
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections)
-    text = f"preset: {report['settings']['preset']}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
+    preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
+    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()
@@ -813,7 +846,7 @@ def _summary_tables(reports: list[dict[str, Any]]) -> str:
     models = [
         [
             r["settings"]["preset"], str(r["settings"]["asr_model"]), str(r["settings"]["translation_model"]),
-            str(r["settings"]["asr_num_beams"]), str(r["settings"]["asr_batch_size"]),
+            str(r["settings"]["asr_num_beams"]), _batch_cell(r),
         ]
         for r in reports
     ]
