@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import re
@@ -150,12 +151,15 @@ def _chat(base: str, model: str, prompt: str, batch_size: int | None = None) -> 
                 reply = _post_json(f"{base}/api/chat", payload)
             except urllib.error.HTTPError as retry:
                 raise _chat_error(model, retry, _error_body(retry)) from retry
-    except (urllib.error.URLError, TimeoutError) as err:  # outside, so that it covers the retry too
+    # Outside, so that it covers the retry too. Errors while reading the reply are not URLErrors.
+    except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as err:
         raise _connection_error(base, model, batch_size, err) from err
     return reply["message"]["content"]
 
 
-def _connection_error(base: str, model: str, batch_size: int | None, err: OSError) -> TranslationError:
+def _connection_error(
+    base: str, model: str, batch_size: int | None, err: OSError | http.client.HTTPException
+) -> TranslationError:
     reason = getattr(err, "reason", err)
     batch = f"batch of {batch_size} lines, " if batch_size else ""
     problem = (
