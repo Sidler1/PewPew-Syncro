@@ -244,8 +244,8 @@ Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the
 | `Ollama is not installed` | Install Ollama (step 3 of the install guide), then run `ollama serve`. |
 | `Ollama is installed but not reachable at ...` | Start it with `ollama serve` or `systemctl start ollama`. If it listens elsewhere, set `OLLAMA_HOST`. |
 | `Could not list Ollama models` | Restart Ollama. |
-| `'...' is neither a Whisper repository id nor a local model directory` | `--asr-model` got a size name such as `medium`, or a directory that does not exist. Pass a repository id (`openai/whisper-medium`, on `ctranslate2` `Systran/faster-whisper-medium`) and download it once (see [Models](#models)). |
-| `Whisper model '...' is not downloaded` | Run `pewpew-syncro-fetch-models`; it downloads the models of both presets. |
+| `'...' is neither a Whisper repository id nor a local model directory` | `--asr-model` got a value without `/` that is not an existing directory, such as the size name `medium`. Pass a repository id (`openai/whisper-medium`, on `ctranslate2` `Systran/faster-whisper-medium`) and download it once (see [Models](#models)). |
+| `Whisper model '...' is not downloaded` | Run `pewpew-syncro-fetch-models`; it downloads the models of both presets. Download any other `--asr-model` once as shown in [Models](#models). |
 | `Ollama model '...' is not available` | Run `ollama pull <model>` with the tag from the message. |
 | `The GPU ran out of memory in the transcribe step (model ..., preset ..., batch size ...)` | Whisper did not fit the card (CUDA and ROCm, both ASR backends). Run with `--preset fast` or `--asr-batch-size 1` (see [VRAM on 16 GB cards](#vram-on-16-gb-cards)), or close other programs that use the GPU. The web interface shows the same message on the failed job. |
 | `Ollama runs '...' partly on the CPU (... GiB of ... GiB in VRAM), so translation is slow.` | A warning, not an error: the translation model does not fit into the free VRAM. Run with `--preset fast` or close other programs that use the GPU (see [Translation model and CPU offload](#translation-model-and-cpu-offload)). |
