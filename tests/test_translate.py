@@ -1,3 +1,4 @@
+import http.client
 import io
 import logging
 import urllib.error
@@ -341,6 +342,27 @@ def test_failing_unload_is_logged_and_keeps_the_chat_error(monkeypatch, caplog):
             run_step([Segment(0, 1, "a")])
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
     assert "Could not unload 'translategemma:12b'" in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        http.client.RemoteDisconnected("Remote end closed connection without response"),
+        http.client.IncompleteRead(b""),
+        ConnectionResetError(),
+    ],
+)
+def test_dropped_connection_is_a_translation_error_naming_model_and_host(monkeypatch, error):
+    def drop(url, payload):
+        raise error
+
+    FakeOllama(monkeypatch, numbered_translation)
+    monkeypatch.setattr(translate, "_post_json", drop)  # chat and unload
+    with pytest.raises(translate.TranslationError) as raised:
+        run_step([Segment(0, 1, "a")])
+    message = str(raised.value)
+    assert "'translategemma:12b'" in message and "http://x:1" in message
+    assert raised.value.__cause__ is error
 
 
 def prompts_with_glossary(monkeypatch, tmp_path, texts, glossary_text):
