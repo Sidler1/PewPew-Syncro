@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -14,6 +12,7 @@ from pewpew_syncro import fingerprint
 from pewpew_syncro.library import Library
 from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.steps.ffmpeg import stderr_tail
 from pewpew_syncro.tools import check_ffmpeg
 
 log = logging.getLogger(__name__)
@@ -41,7 +40,7 @@ def classify(title: str) -> str | None:
 
 
 def chapter_ranges(probe: dict) -> list[SkipRange]:
-    """Skip ranges of the chapters in an ffprobe `-show_chapters` result whose title is an opening or ending."""
+    """Skip ranges of the chapters from `read_chapters` whose title is an opening or ending."""
     ranges = []
     for chapter in probe.get("chapters", []):
         kind = classify(str(chapter.get("tags", {}).get("title", "")))
@@ -55,36 +54,51 @@ def chapter_ranges(probe: dict) -> list[SkipRange]:
     return ranges
 
 
-def find_ffprobe() -> str | None:
-    """ffprobe next to the ffmpeg binary, else on the PATH."""
-    ffmpeg = Path(check_ffmpeg())
-    sibling = ffmpeg.with_name(ffmpeg.name.replace("ffmpeg", "ffprobe"))
-    if sibling != ffmpeg and sibling.is_file():
-        return str(sibling)
-    return shutil.which("ffprobe")
+def parse_chapters(metadata: str) -> dict:
+    """The [CHAPTER] blocks of ffmpeg's ffmetadata text, times in seconds."""
+    blocks: list[dict[str, str]] = []
+    block = None
+    # A backslash escapes the next character, also a newline inside a value.
+    for line in re.findall(r"(?:\\.|[^\\\n])+", metadata, re.DOTALL):
+        if line == "[CHAPTER]":
+            block = {}
+            blocks.append(block)
+        elif line == "[STREAM]":
+            block = None
+        elif block is not None:
+            key, _, value = line.partition("=")
+            block[key] = re.sub(r"\\(.)", r"\1", value, flags=re.DOTALL)
+    return {"chapters": [_chapter(block) for block in blocks]}
 
 
-def read_chapters(ffprobe: str, video: Path) -> dict:
+def _chapter(block: dict[str, str]) -> dict:
+    chapter = {"tags": {"title": block.get("title", "")}}
+    try:
+        num, den = (int(part) for part in block["TIMEBASE"].split("/"))
+        chapter["start_time"] = int(block["START"]) * num / den
+        chapter["end_time"] = int(block["END"]) * num / den
+    except (KeyError, ValueError, ZeroDivisionError):
+        pass  # chapter_ranges ignores a chapter without times
+    return chapter
+
+
+def read_chapters(ffmpeg: str, video: Path) -> dict:
     result = subprocess.run(
-        [ffprobe, "-v", "error", "-show_chapters", "-of", "json", str(video)],
-        capture_output=True, text=True, errors="replace",
+        [ffmpeg, "-v", "error", "-i", str(video), "-f", "ffmetadata", "-"],
+        capture_output=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
-        raise RuntimeError(f"ffprobe failed with exit code {result.returncode}: {result.stderr.strip()}")
-    return json.loads(result.stdout)
+        raise RuntimeError(f"ffmpeg failed with exit code {result.returncode}: {stderr_tail(result.stderr)}")
+    return parse_chapters(result.stdout)
 
 
 def detect_chapters(context: PipelineContext) -> list[SkipRange]:
     """Skip detector for the pipeline: opening and ending from the chapters of the input video.
 
-    A video that cannot be probed gives no ranges; the episode is then processed whole.
+    A video that cannot be read gives no ranges; the episode is then processed whole.
     """
     try:
-        ffprobe = find_ffprobe()
-        if ffprobe is None:
-            log.warning("Chapter detection skipped: no ffprobe found next to ffmpeg or on the PATH.")
-            return []
-        return chapter_ranges(read_chapters(ffprobe, context.config.input_video))
+        return chapter_ranges(read_chapters(check_ffmpeg(), context.config.input_video))
     except (OSError, RuntimeError, ValueError) as err:
         log.warning("Chapter detection skipped: %s", err)
         return []
