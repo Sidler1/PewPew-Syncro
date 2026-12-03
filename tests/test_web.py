@@ -129,6 +129,33 @@ def test_unknown_job_is_404(web):
     assert request(f"{base}/api/jobs/{'0' * 32}/srt")[0] == 404
 
 
+def test_only_a_finished_job_can_be_deleted_with_its_directory(web, monkeypatch):
+    base, jobs = web
+    entered, release = threading.Event(), threading.Event()
+    run = FakeWrite.run
+
+    def blocked(step, context):
+        entered.set()
+        assert release.wait(TIMEOUT)
+        return run(step, context)
+
+    monkeypatch.setattr(FakeWrite, "run", blocked)
+    running = json.loads(upload(base)[2])["id"]
+    queued = json.loads(upload(base)[2])["id"]
+    assert entered.wait(TIMEOUT)
+    for job_id in (running, queued):
+        assert request(f"{base}/api/jobs/{job_id}", method="DELETE")[0] == 409
+        assert (jobs.base_dir / job_id).is_dir()
+    release.set()
+    jobs.wait(queued, TIMEOUT)
+
+    assert request(f"{base}/api/jobs/{running}", method="DELETE")[0] == 200
+    assert not (jobs.base_dir / running).exists()
+    assert [job["id"] for job in json.loads(request(f"{base}/api/jobs")[2])] == [queued]
+    assert (jobs.base_dir / queued).is_dir()
+    assert request(f"{base}/api/jobs/{running}", method="DELETE")[0] == 404
+
+
 def test_bad_language_or_missing_body_is_rejected(web):
     base, jobs = web
     status, _, body = upload(base, target="xx")

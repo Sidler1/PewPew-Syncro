@@ -243,6 +243,24 @@ class JobQueue:
             )
         return self.get(job_id)
 
+    def delete(self, job_id: str) -> None:
+        """Remove a finished job and its directory.
+
+        Raises KeyError for an unknown job, ValueError while it is queued or running and OSError
+        when the directory cannot be removed; the job is then still listed.
+        """
+        with self._changed:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise KeyError(job_id)
+            if job.status not in _FINISHED:
+                raise ValueError(f"The job is {job.status}; delete it once it has finished.")
+            job_dir = self._removable_dir(job_id)
+            if job_dir.exists():
+                shutil.rmtree(job_dir)
+            del self._jobs[job_id]
+            self._changed.notify_all()
+
     @property
     def alive(self) -> bool:
         """Whether the worker thread is still running."""
@@ -259,6 +277,13 @@ class JobQueue:
 
     def _job_dir(self, job_id: str) -> Path:
         return self.base_dir / job_id
+
+    def _removable_dir(self, job_id: str) -> Path:
+        """The resolved job directory; OSError unless it really is the child ``job_id`` of ``base_dir``."""
+        expected = self.base_dir.resolve() / job_id
+        if not _HEX_ID.fullmatch(job_id) or self._job_dir(job_id).resolve() != expected:
+            raise OSError(f"'{self._job_dir(job_id)}' is not a directory inside the jobs directory.")
+        return expected
 
     def _load(self) -> None:
         """Restore the jobs of ``base_dir``, oldest first."""

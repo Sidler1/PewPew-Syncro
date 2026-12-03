@@ -51,9 +51,13 @@
 <progress id="bar" value="0" max="1" hidden></progress>
 <div id="message"></div>
 <table>
-  <thead><tr><th>File</th><th>Languages</th><th>Preset</th><th>Status</th><th>Step</th><th>Skipped</th><th>Result</th></tr></thead>
+  <thead><tr><th>File</th><th>Languages</th><th>Preset</th><th>Status</th><th>Step</th><th>Skipped</th><th>Result</th><th></th></tr></thead>
   <tbody id="jobs"></tbody>
 </table>
+<p id="jobs-loading" class="empty">Loading jobs…</p>
+<p id="jobs-empty" class="empty" hidden>No jobs yet. Choose a video above and click Upload.</p>
+<div id="jobs-load-msg" class="msg"></div>
+<div id="jobs-msg" class="msg"></div>
 <section>
   <h2>Series</h2>
   <form id="series-form">
@@ -161,15 +165,31 @@ function render(jobs) {
       if (job.source_srt_path) result.append(link(job, "source-srt", `.${job.source_lang}.srt`), " ");
       result.append(link(job, "mkv"));
     }
+    const actions = cell(row, null);
+    if (job.status === "done" || job.status === "failed") actions.append(button("Delete", () => deleteJob(job)));
   }
+  $("jobs-empty").hidden = jobs.length > 0;
 }
 
 async function poll() {
   try {
-    render(await (await fetch("/api/jobs")).json());
+    render(await api("GET", "/api/jobs"));
+    say("jobs-load-msg", "");
   } catch (err) {
-    show("Server not reachable.");
+    say("jobs-load-msg", `Could not load the jobs: ${err.message}`);
   }
+  $("jobs-loading").hidden = true;
+}
+
+async function deleteJob(job) {
+  if (!confirm(`Delete the job “${job.filename}” with its video and results? This cannot be undone.`)) return;
+  say("jobs-msg", "");
+  try {
+    await api("DELETE", `/api/jobs/${job.id}`);
+  } catch (err) {
+    say("jobs-msg", `Could not delete ${job.filename}: ${err.message}`);
+  }
+  await poll();
 }
 
 function finish(message) {
@@ -423,6 +443,9 @@ loadConfig().then(() => {
   for (const id of ["source", "target", "preset"]) $(id).dataset.default = $(id).value;
   poll();
   setInterval(poll, 2000);
+}).catch(() => {
+  $("jobs-loading").hidden = true;
+  say("jobs-load-msg", "Could not load the settings. Check that the server is running, then reload the page.");
 });
 </script>
 </body>

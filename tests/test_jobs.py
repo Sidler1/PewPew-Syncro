@@ -281,3 +281,19 @@ def test_jobs_survive_a_new_queue_on_the_same_directory(make_queue):
     assert (lost.filename, lost.status, lost.error) == ("lost.mp4", JobStatus.FAILED, "interrupted")
     saved = json.loads((cut_off / "job.json").read_text(encoding="utf-8"))
     assert (saved["status"], saved["error"]) == ("failed", "interrupted")
+
+
+def test_delete_never_follows_a_job_directory_out_of_the_jobs_directory(make_queue, tmp_path):
+    jobs = make_queue(lambda config: Pipeline([Finish()]))
+    job = jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"))
+    jobs.wait(job.id, TIMEOUT)
+    jobs.close()
+    outside = (jobs.base_dir / job.id).rename(tmp_path / job.id)
+    (jobs.base_dir / job.id).symlink_to(outside, target_is_directory=True)
+
+    reloaded = make_queue(lambda config: Pipeline([Finish()]))
+    with pytest.raises(OSError, match="not a directory inside"):
+        reloaded.delete(job.id)
+
+    assert (outside / "clip.mp4").read_bytes() == b"video"
+    assert reloaded.get(job.id) is not None
