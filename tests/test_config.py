@@ -15,10 +15,10 @@ def test_defaults(monkeypatch):
     assert config.ollama_host == "http://localhost:11434"
 
 
-def test_asr_memory_settings_default_to_greedy_and_small_batch():
+def test_asr_memory_settings_default_to_greedy_and_the_measured_batch():
     config = Config(input_video=Path("clip.mp4"))
     assert config.asr_num_beams == 1
-    assert 1 <= config.asr_batch_size <= 2
+    assert config.asr_batch_size == 4
 
 
 @pytest.mark.parametrize("field", ["asr_num_beams", "asr_batch_size"])
@@ -59,7 +59,7 @@ def test_cli_defaults_and_overrides():
     assert (config.asr_num_beams, config.asr_batch_size) == (5, 3)
 
 
-BEST = ("openai/whisper-large-v3", 1, 2, "qwen3.5:9b")
+BEST = ("openai/whisper-large-v3", 1, 4, "qwen3.5:9b")
 
 
 def settings(config):
@@ -75,7 +75,7 @@ def test_best_preset_is_the_default():
 
 def test_fast_preset_uses_the_turbo_and_the_small_translation_model():
     config = Config(input_video=Path("clip.mp4"), preset="fast")
-    assert settings(config) == ("openai/whisper-large-v3-turbo", 1, 2, "translategemma:4b")
+    assert settings(config) == ("openai/whisper-large-v3-turbo", 1, 8, "translategemma:4b")
 
 
 def test_translategemma_12b_is_selectable_explicitly():
@@ -86,7 +86,7 @@ def test_translategemma_12b_is_selectable_explicitly():
 
 def test_explicit_settings_override_the_preset():
     config = Config(input_video=Path("clip.mp4"), preset="fast", asr_model="m", asr_num_beams=4, translation_model="t")
-    assert settings(config) == ("m", 4, 2, "t")
+    assert settings(config) == ("m", 4, 8, "t")
 
 
 def test_unknown_preset_is_rejected():
@@ -100,7 +100,7 @@ def test_cli_preset_with_overrides_winning():
     fast = config_from_args(parser.parse_args(["clip.mp4", "--preset", "fast"]))
     assert fast.asr_model == "openai/whisper-large-v3-turbo"
     mixed = config_from_args(parser.parse_args(["clip.mp4", "--preset", "fast", "--asr-model", "m", "--asr-beams", "3"]))
-    assert (mixed.asr_model, mixed.asr_num_beams, mixed.asr_batch_size) == ("m", 3, 2)
+    assert (mixed.asr_model, mixed.asr_num_beams, mixed.asr_batch_size) == ("m", 3, 8)
     with pytest.raises(SystemExit):
         parser.parse_args(["clip.mp4", "--preset", "turbo"])
 

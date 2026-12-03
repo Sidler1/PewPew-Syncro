@@ -11,19 +11,20 @@ DEFAULT_PRESET = "best"
 # "ctranslate2" runs Whisper through faster-whisper; ROCm always uses "transformers", see steps/asr.py.
 ASR_BACKENDS = ("transformers", "ctranslate2")
 DEFAULT_ASR_BACKEND = ASR_BACKENDS[0]
-# Greedy decoding and small batches keep VRAM use low; beams multiply the decoder cache.
+# Greedy decoding keeps VRAM use low; beams multiply the decoder cache.
+# Batch sizes keep recognition below about 7 GiB, see docs/benchmarks/presets.md.
 # Both translation models fit 8 GB with their KV cache; translategemma:12b does not and is opt-in.
 PRESETS: dict[str, dict[str, str | int]] = {
     "best": {
         "asr_model": "openai/whisper-large-v3",
         "asr_num_beams": 1,
-        "asr_batch_size": 2,
+        "asr_batch_size": 4,
         "translation_model": "qwen3.5:9b",
     },
     "fast": {
         "asr_model": "openai/whisper-large-v3-turbo",
         "asr_num_beams": 1,
-        "asr_batch_size": 2,
+        "asr_batch_size": 8,
         "translation_model": "translategemma:4b",
     },
 }
