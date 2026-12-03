@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import queue
 import re
 import shutil
@@ -28,8 +30,12 @@ PipelineFactory = Callable[[Config], Pipeline]
 
 GLOSSARY_NAME = "glossary.txt"
 LIBRARY_NAME = "library.sqlite3"
+STATE_NAME = "job.json"
+_STATE_TEMP = f"{STATE_NAME}.tmp"
 _STAGING_DIR = "glossaries"
-_TOKEN = re.compile(r"[0-9a-f]{32}")
+# A uuid4 hex: job ids (also the job directory names) and glossary upload tokens.
+_HEX_ID = re.compile(r"[0-9a-f]{32}")
+_PATH_FIELDS = ("srt_path", "source_srt_path", "mkv_path")
 
 
 class JobStatus(StrEnum):
@@ -37,6 +43,9 @@ class JobStatus(StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+
+
+_FINISHED = (JobStatus.DONE, JobStatus.FAILED)
 
 
 @dataclass
@@ -67,16 +76,54 @@ class Job:
         """JSON-safe copy: the status is a plain string, paths are strings."""
         data = asdict(self)
         data["status"] = str(self.status)
-        for key in ("srt_path", "source_srt_path", "mkv_path"):
+        for key in _PATH_FIELDS:
             if data[key] is not None:
                 data[key] = str(data[key])
         return data
+
+    @classmethod
+    def from_dict(cls, data: dict, job_dir: Path) -> Job:
+        """Restore ``to_dict`` output saved in ``job_dir``; raises ValueError or TypeError if invalid."""
+        job = cls(**data)
+        if job.id != job_dir.name:
+            raise ValueError("The id does not match the directory.")
+        job.status = JobStatus(job.status)
+        job.created_at = float(job.created_at)
+        # All outputs lie in the job directory, which may have been moved since.
+        for key in _PATH_FIELDS:
+            if (value := getattr(job, key)) is not None:
+                setattr(job, key, job_dir / Path(value).name)
+        for key in ("skip_opening", "skip_ending"):
+            if (span := getattr(job, key)) is not None:
+                setattr(job, key, tuple(span))
+        return job
+
+
+def _interrupted_job(job_dir: Path) -> Job | None:
+    """The failed job of a directory without saved state; None when it holds no upload."""
+    files = [path for path in job_dir.iterdir() if path.is_file() and path.name not in (GLOSSARY_NAME, _STATE_TEMP)]
+    if not files:
+        return None
+    upload = min(files, key=lambda path: path.stat().st_mtime_ns)  # outputs are written after it
+    return Job(
+        id=job_dir.name,
+        filename=upload.name,
+        # Languages and preset were not recorded.
+        source_lang="",
+        target_lang="",
+        preset="",
+        status=JobStatus.FAILED,
+        error="interrupted",
+        created_at=upload.stat().st_mtime,
+        finished_at=time.time(),
+    )
 
 
 class JobQueue:
     """Runs submitted jobs in order on one background thread (one model on the GPU at a time).
 
     Each job gets its own directory ``base_dir/<id>/`` holding the input and all outputs.
+    Finished jobs are saved there and loaded again by the next queue on ``base_dir``.
     """
 
     def __init__(
@@ -92,6 +139,7 @@ class JobQueue:
         self._pending: queue.Queue[str | None] = queue.Queue()
         self._changed = threading.Condition()
         self._stopping = threading.Event()
+        self._load()
         # Not a daemon: a thread killed at interpreter exit can abort inside torch/HIP.
         self._worker = threading.Thread(target=self._work, name="job-worker")
         self._worker.start()
@@ -140,10 +188,12 @@ class JobQueue:
         name = Path(filename).name
         if not name:
             raise ValueError("The input filename is empty.")
+        if name in (STATE_NAME, _STATE_TEMP):
+            raise ValueError(f"The filename '{name}' is reserved; rename the file.")
         staged = None
         if glossary_token is not None:
             staged = self._staged_glossary(glossary_token)
-            if not _TOKEN.fullmatch(glossary_token) or not staged.is_file():
+            if not _HEX_ID.fullmatch(glossary_token) or not staged.is_file():
                 raise ValueError("Unknown glossary upload; upload the glossary again.")
         job = Job(
             id=uuid.uuid4().hex,
@@ -188,7 +238,7 @@ class JobQueue:
         with self._changed:
             self._changed.wait_for(
                 lambda: (job := self._jobs.get(job_id)) is None
-                or job.status in (JobStatus.DONE, JobStatus.FAILED),
+                or job.status in _FINISHED,
                 timeout,
             )
         return self.get(job_id)
@@ -210,10 +260,41 @@ class JobQueue:
     def _job_dir(self, job_id: str) -> Path:
         return self.base_dir / job_id
 
+    def _load(self) -> None:
+        """Restore the jobs of ``base_dir``, oldest first."""
+        loaded = []
+        for job_dir in self.base_dir.glob("*"):
+            if not (_HEX_ID.fullmatch(job_dir.name) and job_dir.is_dir()):
+                continue
+            try:
+                state = job_dir / STATE_NAME
+                if state.exists():
+                    job = Job.from_dict(json.loads(state.read_text(encoding="utf-8")), job_dir)
+                elif job := _interrupted_job(job_dir):
+                    self._save(job)
+            except (OSError, ValueError, TypeError) as err:
+                log.warning("Skipping job %s, it cannot be read: %s", job_dir.name, err)
+                continue
+            if job:
+                loaded.append(job)
+        self._jobs.update((job.id, job) for job in sorted(loaded, key=lambda job: job.created_at))
+
+    def _save(self, job: Job) -> None:
+        """Replace the job's state file atomically. A failure is only logged, so the worker survives it."""
+        job_dir = self._job_dir(job.id)
+        try:
+            (job_dir / _STATE_TEMP).write_text(json.dumps(job.to_dict()), encoding="utf-8")
+            os.replace(job_dir / _STATE_TEMP, job_dir / STATE_NAME)
+        except OSError as err:
+            log.warning("Could not save job %s: %s", job.id, err)
+
     def _update(self, job_id: str, **fields: object) -> None:
         with self._changed:
+            job = self._jobs[job_id]
             for key, value in fields.items():
-                setattr(self._jobs[job_id], key, value)
+                setattr(job, key, value)
+            if job.status in _FINISHED:
+                self._save(job)  # before any waiter sees the job as finished
             self._changed.notify_all()
 
     def _work(self) -> None:

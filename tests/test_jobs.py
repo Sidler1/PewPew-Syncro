@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import threading
 from dataclasses import replace
 
@@ -254,3 +255,29 @@ def test_job_uses_the_chosen_preset_and_rejects_unknown_ones(make_queue):
     with pytest.raises(ValueError, match="Unknown preset 'turbo'"):
         jobs.submit("c.mp4", "ja", "de", preset="turbo")
     assert len(jobs.list()) == 2
+
+
+def test_jobs_survive_a_new_queue_on_the_same_directory(make_queue):
+    jobs = make_queue(lambda config: Pipeline([Finish()]))
+    submitted = jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"), skip_opening=(5, 85))
+    done = jobs.wait(submitted.id, TIMEOUT)
+    jobs.close()
+    cut_off, corrupt = jobs.base_dir / ("0" * 32), jobs.base_dir / ("f" * 32)
+    cut_off.mkdir()
+    (cut_off / "lost.mp4").write_bytes(b"video")
+    os.utime(cut_off / "lost.mp4", (1, 1))  # older than the finished job
+    corrupt.mkdir()
+    (corrupt / "job.json").write_text("{", encoding="utf-8")
+
+    reloaded = make_queue(lambda config: Pipeline([Finish()]))
+
+    assert [job.id for job in reloaded.list()] == [cut_off.name, done.id]
+    restored = reloaded.get(done.id)
+    assert restored == done
+    assert restored.status is JobStatus.DONE
+    assert restored.srt_path == jobs.base_dir / done.id / "clip.de.srt"
+    assert restored.mkv_path == jobs.base_dir / done.id / "clip.de.mkv"
+    lost = reloaded.get(cut_off.name)
+    assert (lost.filename, lost.status, lost.error) == ("lost.mp4", JobStatus.FAILED, "interrupted")
+    saved = json.loads((cut_off / "job.json").read_text(encoding="utf-8"))
+    assert (saved["status"], saved["error"]) == ("failed", "interrupted")
