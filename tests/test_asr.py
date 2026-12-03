@@ -464,6 +464,25 @@ def test_filter_collapses_a_phrase_repeated_three_times_and_counts_it():
     assert (dropped, shortened) == (0, 1)
 
 
+@pytest.mark.parametrize("text", ["1000年前の話だ", "2000円", "121212", "いいいい加減にしろ", "いいいいいい", "ドドドド", "ーーー", "……"])
+def test_filter_keeps_digit_and_single_character_runs(text):
+    segments = [Segment(0.0, 2.0, text)]
+    assert asr.filter_hallucinations(segments) == (segments, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "text, collapsed",
+    [
+        ("ありがとうありがとうありがとう", "ありがとう"),
+        ("はははそうだはははそうだはははそうだ", "はははそうだ"),  # starts with a single-character run
+        ("100円100円100円", "100円"),
+    ],
+)
+def test_filter_collapses_repeated_phrases_that_contain_runs_or_digits(text, collapsed):
+    kept, _, shortened = asr.filter_hallucinations([Segment(0.0, 2.0, text)])
+    assert ([s.text for s in kept], shortened) == ([collapsed], 1)
+
+
 def test_filter_drops_the_same_text_right_after_the_previous_segment_only():
     segments = [
         Segment(0.0, 2.0, "行くぞ！"),
