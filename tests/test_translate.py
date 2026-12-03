@@ -91,8 +91,8 @@ def numbered_translation(prompt):
     return "\n".join(f"{n}. de:{text.split('. ', 1)[1]}" for n, text in enumerate(lines, 1))
 
 
-def run_step(segments):
-    config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1", translation_model="translategemma:12b")
+def run_step(segments, **settings):
+    config = Config(input_video=Path("a.mp4"), ollama_host="http://x:1", translation_model="translategemma:12b", **settings)
     return translate.Translate().run(PipelineContext(config=config, segments=segments))
 
 
@@ -114,7 +114,7 @@ def context_block(*numbers):
 
 def test_second_batch_gets_previous_translations_as_context_and_numbers_only_new_lines(monkeypatch):
     fake = FakeOllama(monkeypatch, numbered_translation)  # answers exactly the numbered lines
-    result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
+    result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)], translation_context=3)
     first, second = chat_prompts(fake)
     assert "Previous lines" not in first
     head, lines = second.split("\n\n\n")
@@ -122,6 +122,21 @@ def test_second_batch_gets_previous_translations_as_context_and_numbers_only_new
     assert lines == "1. t15\n2. t16\n3. t17\n4. t18\n5. t19"
     assert [s.text for s in result.translated_segments] == [f"de:t{i}" for i in range(20)]
     assert result.translate_stats == TranslateStats(batches=2, requests=2)
+
+
+def test_without_translation_context_no_prompt_has_previous_lines(monkeypatch):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    run_step([Segment(i, i + 1, f"t{i}") for i in range(20)], translation_context=0)
+    second = chat_prompts(fake)[1]
+    assert "Previous lines" not in second
+    assert " = de:" not in second
+
+
+def test_translation_context_limits_the_block_to_that_many_lines(monkeypatch):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    run_step([Segment(i, i + 1, f"t{i}") for i in range(20)], translation_context=2)
+    head = chat_prompts(fake)[1].split("\n\n\n")[0]
+    assert f"commentary. {context_block(13, 14)}Please translate" in head
 
 
 def test_context_is_dropped_oldest_first_and_before_glossary_entries():
@@ -217,7 +232,7 @@ def test_unparsable_batch_is_retried_in_halves_with_their_own_context(monkeypatc
 
     fake = FakeOllama(monkeypatch, reply)
     with caplog.at_level(logging.WARNING, logger=translate.log.name):
-        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
+        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)], translation_context=3)
     prompts = chat_prompts(fake)
     assert [line_count(p) for p in prompts] == [15, 8, 7, 5]
     assert context_block(5, 6, 7) in prompts[2]  # translated by the first half
@@ -234,7 +249,7 @@ def test_halves_that_fail_too_go_line_by_line(monkeypatch, caplog):
 
     fake = FakeOllama(monkeypatch, reply)
     with caplog.at_level(logging.WARNING, logger=translate.log.name):
-        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(4)])
+        result = run_step([Segment(i, i + 1, f"t{i}") for i in range(4)], translation_context=3)
     prompts = chat_prompts(fake)
     assert [line_count(p) for p in prompts] == [4, 2, 1, 1, 2, 1, 1]
     assert context_block(0, 1) in prompts[4]  # the second half

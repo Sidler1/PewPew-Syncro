@@ -48,6 +48,10 @@ def add_model_options(parser: argparse.ArgumentParser, several_presets: bool = F
     parser.add_argument("--asr-batch-size", type=int, help="speech spans decoded at once (default: from the preset)")
     parser.add_argument("--translation-model", help="Ollama model tag (default: from the preset)")
     parser.add_argument(
+        "--translation-context", type=int, default=defaults.translation_context, metavar="N",
+        help="earlier translated lines passed to the translator as context (default: %(default)s)",
+    )
+    parser.add_argument(
         "--asr-backend", choices=ASR_BACKENDS, default=defaults.asr_backend,
         help="Whisper runtime; ROCm always uses transformers (default: %(default)s)",
     )
@@ -63,6 +67,7 @@ def model_options(args: argparse.Namespace) -> dict[str, object]:
         "asr_num_beams": args.asr_beams,
         "asr_batch_size": args.asr_batch_size,
         "translation_model": args.translation_model,
+        "translation_context": args.translation_context,
         "asr_backend": args.asr_backend,
     }
 
