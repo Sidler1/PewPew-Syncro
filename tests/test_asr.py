@@ -332,6 +332,24 @@ def test_a_missing_custom_model_gets_the_manual_download(monkeypatch, backend):
         f"snapshot_download('kotoba-tech/kotoba-whisper-v2.2', allow_patterns={fetch.allow_patterns(backend)})\""
     ) in message
     assert "pewpew-syncro-fetch-models" not in message
+    assert "docs/usage.md#models" in fix_line(message)
+
+
+def fix_line(message):
+    return next(line for line in message.splitlines() if line.startswith("Fix: "))
+
+
+@pytest.mark.parametrize("model", ["./nodir", "../nodir", "~/nodir", "{tmp}/no/model", "models/whisper/nodir", "nodir/"])
+def test_a_missing_model_path_is_rejected_with_a_fix(monkeypatch, tmp_path, model):
+    monkeypatch.chdir(tmp_path)
+    model = model.format(tmp=tmp_path)
+    # The real huggingface_hub, which raises its own error for a value that is no repository id.
+    with pytest.raises(ToolError) as err:
+        asr.check_asr_model(Config(input_video=Path("a.mp4"), asr_model=model))
+    message = str(err.value)
+    assert f"'{model}'" in message and "not an existing directory" in message
+    assert "docs/usage.md#models" in fix_line(message)
+    assert "fetch-models" not in message
 
 
 @pytest.mark.parametrize(
