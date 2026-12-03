@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from pewpew_syncro import fetch
 from pewpew_syncro.config import Config
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.base import PipelineContext, Segment
@@ -316,6 +317,35 @@ def test_a_local_model_directory_without_a_slash_is_accepted(monkeypatch, tmp_pa
     (tmp_path / "medium").mkdir()
     asr.check_asr_model(Config(input_video=Path("a.mp4"), asr_backend="ctranslate2", asr_model="medium"))
     assert asked == []
+
+
+@pytest.mark.parametrize("backend", ["transformers", "ctranslate2"])
+def test_a_missing_custom_model_gets_the_manual_download(monkeypatch, backend):
+    fake_empty_cache(monkeypatch)
+    fake_torch_version(monkeypatch, hip=None)
+    config = Config(input_video=Path("a.mp4"), asr_backend=backend, asr_model="kotoba-tech/kotoba-whisper-v2.2")
+    with pytest.raises(ToolError) as err:
+        asr.check_asr_model(config)
+    message = str(err.value)
+    assert (
+        'uv run --extra <extra> python -c "from huggingface_hub import snapshot_download; '
+        f"snapshot_download('kotoba-tech/kotoba-whisper-v2.2', allow_patterns={fetch.allow_patterns(backend)})\""
+    ) in message
+    assert "pewpew-syncro-fetch-models" not in message
+
+
+@pytest.mark.parametrize(
+    ("backend", "model"),
+    [("transformers", None), ("ctranslate2", None), ("ctranslate2", "Systran/faster-whisper-large-v3")],
+)
+def test_a_missing_preset_model_gets_the_fetch_command(monkeypatch, backend, model):
+    fake_empty_cache(monkeypatch)
+    fake_torch_version(monkeypatch, hip=None)
+    with pytest.raises(ToolError) as err:
+        asr.check_asr_model(Config(input_video=Path("a.mp4"), asr_backend=backend, asr_model=model))
+    message = str(err.value)
+    assert "run `pewpew-syncro-fetch-models`" in message
+    assert "snapshot_download" not in message
 
 
 def fake_faster_whisper(monkeypatch, found):

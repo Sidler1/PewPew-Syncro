@@ -213,11 +213,19 @@ def check_asr_model(config: Config) -> None:
 
     from pewpew_syncro.fetch import allow_patterns  # here, because fetch imports this module
 
+    patterns = allow_patterns(backend)
     try:
         # Without the patterns, a snapshot that lacks the skipped files counts as incomplete.
-        snapshot_download(repo, local_files_only=True, allow_patterns=allow_patterns(backend))
+        snapshot_download(repo, local_files_only=True, allow_patterns=patterns)
     except FileNotFoundError as err:  # LocalEntryNotFoundError: not in the local cache
-        raise _fail(f"Whisper model '{repo}' is not downloaded.", "run `pewpew-syncro-fetch-models`.") from err
+        if (backend, repo) in asr_models([backend]):
+            fix = "run `pewpew-syncro-fetch-models`."
+        else:  # the fetch command only downloads the preset models
+            fix = (
+                'download it once with `uv run --extra <extra> python -c "'
+                f'from huggingface_hub import snapshot_download; snapshot_download({repo!r}, allow_patterns={patterns})"`.'
+            )
+        raise _fail(f"Whisper model '{repo}' is not downloaded.", fix) from err
 
 
 def release_gpu_memory() -> None:
