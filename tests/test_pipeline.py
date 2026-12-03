@@ -5,6 +5,7 @@ import pytest
 
 from pewpew_syncro import cli
 from pewpew_syncro.config import Config
+from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import ToolError
@@ -68,9 +69,25 @@ def test_failing_check_stops_before_any_step():
     assert calls == []
 
 
-def test_default_pipeline_step_order():
-    names = [step.name for step in default_pipeline(Config(input_video=Path("clip.mp4"))).steps]
-    assert names == ["extract_audio", "transcribe", "write_source_srt", "translate", "write_srt", "mux_subtitles"]
+@pytest.mark.parametrize(
+    ("series_id", "after_translate"),
+    [(None, ["write_srt", "mux_subtitles"]), (1, ["suggest", "write_srt", "mux_subtitles"])],
+)
+def test_default_pipeline_step_order(series_id, after_translate):
+    config = Config(input_video=Path("clip.mp4"), series_id=series_id, library_path=Path("library.sqlite3"))
+    names = [step.name for step in default_pipeline(config).steps]
+    assert names == ["extract_audio", "transcribe", "write_source_srt", "translate", *after_translate]
+
+
+def test_series_run_unloads_the_model_once_after_the_suggestions(monkeypatch, tmp_path):
+    fake = FakeOllama(monkeypatch, lambda prompt: "[]" if "JSON list" in prompt else numbered_translation(prompt))
+    library = tmp_path / "library.sqlite3"
+    config = Config(input_video=Path("clip.mp4"), series_id=Library(library).create_series("Show"), library_path=library)
+    steps = [step for step in default_pipeline(config).steps if step.name in ("translate", "suggest")]
+    Pipeline(steps).run(PipelineContext(config, segments=[Segment(0, 1, "行こう")]))
+
+    assert [url.rsplit("/", 1)[1] for url, _ in fake.calls] == ["chat", "chat", "generate"]
+    assert fake.calls[-1][1]["keep_alive"] == 0
 
 
 def test_run_writes_the_transcript_and_the_translation(monkeypatch, tmp_path):

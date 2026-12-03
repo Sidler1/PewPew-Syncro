@@ -8,7 +8,7 @@ uv run --extra rocm pewpew-syncro video.mkv     # RDNA3: --extra rocm-gfx110x, N
 
 Always pass the extra (`rocm`, `rocm-gfx110x` or `cuda`; see the [GPU table](install-rocm.md#2-uv-and-the-python-packages)): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra <extra>`. The examples below use `rocm`; replace it with your extra.
 
-The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt`, `mux_subtitles`. With `--series` a seventh step, `suggest`, follows. Before the first step it checks ffmpeg and Ollama.
+The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt`, `mux_subtitles`. With `--series` a seventh step, `suggest`, runs right after `translate`; the translation model stays loaded in between. Before the first step it checks ffmpeg and Ollama.
 
 ## Options
 

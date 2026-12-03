@@ -268,6 +268,21 @@ def test_unloads_model_when_translation_fails(monkeypatch):
     assert fake.calls[-1][1] == {"model": "translategemma:12b", "keep_alive": 0}
 
 
+def test_keep_loaded_skips_the_unload_after_a_successful_translation(monkeypatch):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    config = Config(input_video=Path("a.mp4"))
+    translate.Translate(keep_loaded=True).run(PipelineContext(config, segments=[Segment(0, 1, "a")]))
+    assert [url.rsplit("/", 1)[1] for url, _ in fake.calls] == ["chat"]
+
+
+def test_keep_loaded_still_unloads_when_translation_fails(monkeypatch):
+    fake = FakeOllama(monkeypatch, lambda prompt: "")
+    config = Config(input_video=Path("a.mp4"))
+    with pytest.raises(translate.TranslationError):
+        translate.Translate(keep_loaded=True).run(PipelineContext(config, segments=[Segment(0, 1, "a")]))
+    assert fake.calls[-1][1] == {"model": config.translation_model, "keep_alive": 0}
+
+
 def test_retries_without_think_when_model_has_no_thinking_mode(monkeypatch):
     seen = []
 
