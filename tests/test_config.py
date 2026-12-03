@@ -119,6 +119,19 @@ def test_unknown_asr_backend_is_rejected():
         Config(input_video=Path("clip.mp4"), asr_backend="onnx")
 
 
+@pytest.mark.parametrize("preset", ["best", "fast"])
+def test_translation_context_is_off_by_default_and_set_by_cli(preset):
+    parser = build_parser()
+    assert Config(input_video=Path("clip.mp4"), preset=preset).translation_context == 0
+    args = parser.parse_args(["clip.mp4", "--preset", preset, "--translation-context", "2"])
+    assert config_from_args(args).translation_context == 2
+
+
+def test_negative_translation_context_is_rejected():
+    with pytest.raises(ValueError, match="translation_context"):
+        Config(input_video=Path("clip.mp4"), translation_context=-1)
+
+
 def test_vad_settings_default_to_the_silero_defaults():
     config = Config(input_video=Path("clip.mp4"))
     assert (config.vad_threshold, config.vad_pad_ms) == (0.5, 30)

@@ -25,7 +25,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | Option | Meaning |
 | --- | --- |
 | `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
-| `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
+| `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--translation-context`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
 | `--vad-threshold X` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold` |
 | `--vad-pad-ms N` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms` |
 | `--clips NAME ...` | Benchmark only these clips |
@@ -87,7 +87,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | Key | Content |
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `asr_backend`, `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `translation_context`, `asr_backend`, `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
 | `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block). `rocm` is the system ROCm from `/opt/rocm/.info/version`, `unknown` when that file is missing; it is independent of `torch_hip` |
 | `crash` | Only after an unexpected error: `preset`, `clip`, `step`, `trace` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |

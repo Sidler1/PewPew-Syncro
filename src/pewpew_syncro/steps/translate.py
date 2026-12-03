@@ -25,7 +25,8 @@ from pewpew_syncro.tools import (
 from pewpew_syncro.vocalization import SPEECH
 
 BATCH_SIZE = 15
-CONTEXT_SEGMENTS = 3
+# Preceding lines searched for glossary and register entries, at least.
+TERM_LOOKBACK = 3
 NUM_CTX = 4096
 REQUEST_TIMEOUT_S = 600
 ERROR_TEXT_CHARS = 300
@@ -212,17 +213,19 @@ class _Translator:
         terms: Mapping[str, str],
         stats: TranslateStats,
         register: Sequence[Mapping[str, str]] = (),
+        context_lines: int = 0,
     ) -> None:
         self.base, self.model, self.source, self.target = base, model, source, target
         self.sources, self.terms, self.stats, self.register = sources, terms, stats, register
+        self.context_lines = context_lines
         self.translations: dict[int, str] = {}
 
     def _ask(self, start: int, end: int) -> str:
         texts = self.sources[start:end]
-        earlier = range(max(0, start - CONTEXT_SEGMENTS), start)
+        earlier = range(max(0, start - self.context_lines), start)
         previous = [(self.sources[i], self.translations[i]) for i in earlier if i in self.translations]
         # Entries are also selected for terms in the preceding lines.
-        nearby = self.sources[earlier.start : end]
+        nearby = self.sources[max(0, start - max(self.context_lines, TERM_LOOKBACK)) : end]
         names = [glossary.format_register(entry) for entry in glossary.select_register(self.register, nearby)]
         prompt = build_prompt(
             texts, self.model, self.source, self.target, glossary.select(self.terms, nearby), names, previous
@@ -320,7 +323,8 @@ class Translate:
         sources = [segment.text for segment in spoken]
         stats = TranslateStats()
         translator = _Translator(
-            base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats, register
+            base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats, register,
+            config.translation_context,
         )
         translated: list[str] = []
         try:

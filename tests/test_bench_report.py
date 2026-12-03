@@ -345,3 +345,9 @@ def test_run_writes_a_folder_per_preset_next_to_the_json_and_names_it_in_the_blo
     for preset in ("fast", "best"):
         assert f"Subtitles: {tmp_path / f'out-{preset}'}/" in block
         assert {p.name for p in (tmp_path / f"out-{preset}").iterdir()} == {"a.ja.srt", "a.de.srt", "b.ja.srt", "b.de.srt"}
+
+
+def test_translation_context_option_reaches_the_report(tmp_path, monkeypatch, capsys):
+    code, out = run_bench(tmp_path, monkeypatch, capsys, ["--translation-context", "2"])
+    assert code == 0
+    assert compact_json(the_block(out))["settings"]["translation_context"] == 2
