@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gc
 import logging
-import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
@@ -74,7 +73,31 @@ _OUTRO_HALLUCINATIONS = {
     )
 }
 DUPLICATE_GAP_SECONDS = 2.5  # same text this close after the previous segment is a repeat
-_REPEATED_PHRASE = re.compile(r"(.+?)\1{2,}", re.DOTALL)
+
+
+def _collapse_repeats(text: str) -> str:
+    """Collapse a phrase repeated 3+ times in a row to one copy, shortest phrase first.
+
+    A phrase needs 2+ characters, a non-digit and two different characters, so numbers and drawn-out sounds stay.
+    """
+    parts: list[str] = []
+    start = 0
+    while start < len(text):
+        for size in range(2, (len(text) - start) // 3 + 1):
+            phrase = text[start : start + size]
+            if phrase.isdigit() or len(set(phrase)) == 1:
+                continue
+            end = start + size
+            while text.startswith(phrase, end):
+                end += size
+            if end - start >= 3 * size:
+                parts.append(phrase)
+                start = end
+                break
+        else:
+            parts.append(text[start])
+            start += 1
+    return "".join(parts)
 
 
 def filter_hallucinations(segments: list[Segment]) -> tuple[list[Segment], int, int]:
@@ -86,7 +109,7 @@ def filter_hallucinations(segments: list[Segment]) -> tuple[list[Segment], int, 
     dropped = shortened = 0
     for segment in segments:
         if segment.kind != vocalization.VOCALIZATION:
-            text = _REPEATED_PHRASE.sub(r"\1", segment.text)
+            text = _collapse_repeats(segment.text)
             key = _normalise(text)
             repeat = bool(kept) and key == _normalise(kept[-1].text) and segment.start - kept[-1].end <= DUPLICATE_GAP_SECONDS
             if key in _OUTRO_HALLUCINATIONS or repeat:
