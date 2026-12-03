@@ -26,8 +26,9 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | --- | --- |
 | `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
 | `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--translation-context`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
-| `--vad-threshold X` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold` |
-| `--vad-pad-ms N` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms` |
+| `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
+| `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
+| `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only` |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
@@ -51,6 +52,41 @@ To compare the ASR backends on an NVIDIA GPU, add `--asr-backend ctranslate2`. W
 The measured quality and runtime of both presets are in [presets.md](presets.md).
 
 Every run writes its own file in `benchmarks/results/` (git-ignored; the name is the UTC start time, so files sort by date). Compare the files by the same keys, for example `total.cer`, `total.chrf`, `total.seconds` and `total.steps.<step>.vram_gib`. `settings` and `backend` in each file say what produced the numbers, so two files are only comparable when they ran on the same clips and the same machine.
+
+## VAD-only sweep
+
+`--vad-only` measures how many reference lines the VAD loses before Whisper sees them. It extracts the audio of each clip once and runs only Silero VAD on the CPU, for every combination of the `--vad-threshold` and `--vad-pad-ms` values, so many settings can be compared in minutes. It needs ffmpeg and the fetched clips, but no GPU, Whisper model or Ollama.
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --vad-only --vad-threshold 0.2 0.35 0.5 --vad-pad-ms 30 200   # or --extra rocm-gfx110x, --extra cuda
+```
+
+Both options take one or more values (defaults `0.5` and `30`). `--clips`, `--media` and `--output` apply as in a normal run, and clips are skipped by the same rules ([Run](#run)). The preset and model options, `--glossary`, `--vram-limit-gb` and `--fail-over-limit` have no effect.
+
+The run ends with one report block on stdout (same start and end lines as the [report block](#report-block)) and writes one JSON file. The JSON holds `timestamp`, `mode` (`vad_only`), `system`, `clips`, `total`, `skipped`, `failed` and, only after an unexpected error, `crash`. Each entry of `clips` and `total` is a list with one row per setting; `total` sums the counts over the clips that ran.
+
+| JSON key | Column | Meaning |
+| --- | --- | --- |
+| `vad_threshold`, `vad_pad_ms` | `threshold`, `pad ms` | The setting of the row |
+| `cues` | `cues` | `ja.srt` cues |
+| `cues_without_span` | `cues without span` | Cues no speech span overlaps |
+| `spans` | `spans` | Number of speech spans |
+| `span_seconds` | `span s` | Summed length of the spans in seconds |
+
+`annotation` is `null` for a clip without a [`vocalizations.tsv`](vocalizations.md). Otherwise it fills a second table, `annotated lines without a span`, and in `total` it covers only the annotated clips:
+
+| JSON key in `annotation` | Column | Meaning |
+| --- | --- | --- |
+| `speech` | `speech` | Annotated speech lines |
+| `speech_without_span` | `no span` (first) | Speech lines no span overlaps |
+| `speech_false_drop_ratio` | `false-drop` | `speech_without_span` / `speech`; lower is better |
+| `vocalizations` | `vocalizations` | Annotated vocalizations |
+| `vocalizations_without_span` | `no span` (second) | Vocalizations no span overlaps |
+| `vocalization_drop_ratio` | `drop ratio` | `vocalizations_without_span` / `vocalizations` |
+
+A ratio is `null` (`n/a` in the table) when there is no line of that kind. Any overlap counts, so a span that overlaps only the edge of a line already covers it. A setting with fewer lost lines usually passes more `span_seconds` on to Whisper; the sweep does not show what Whisper makes of them. The exit code is 1 when a clip fails, no clip ran or the sweep crashed.
+
+A measured grid and a proposed default, still to be confirmed by a GPU run, are in [vad-sweep.md](vad-sweep.md).
 
 ## Output
 
