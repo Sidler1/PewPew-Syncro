@@ -618,3 +618,85 @@ def test_transcribe_filters_segments_and_records_the_counts(monkeypatch):
     result = step().run(context)
     assert result.segments == [Segment(1.0, 2.0, "行くぞ")]
     assert (result.asr_stats.dropped_segments, result.asr_stats.shortened_segments) == (2, 1)
+
+
+def run_with_fake_whisper(monkeypatch, backend, batch_size, fits):
+    """Transcribe with a fake model that runs out of GPU memory above batch size `fits`.
+
+    Returns the context to run and a log of model loads, decoded batch sizes and emptied caches.
+    """
+    events = fake_torch(monkeypatch, available=True)
+    sys.modules["torch"].version = types.SimpleNamespace(hip=None)
+
+    def decode(size):
+        events.append(size)
+        if size > fits:
+            raise OutOfMemoryError("CUDA out of memory")
+
+    def transformers_model(inputs, batch_size, **kwargs):
+        decode(batch_size)
+        return [{"chunks": [{"timestamp": (0.0, 1.0), "text": "a"}]} for _ in inputs]
+
+    def load(config, device):
+        events.append("load")
+        return transformers_model
+
+    seen = fake_batched_pipeline(monkeypatch, [(1.0, 2.0, "a")])
+    batched = sys.modules["faster_whisper"].BatchedInferencePipeline
+    model = sys.modules["faster_whisper"].WhisperModel
+    in_batches, span_loop = batched.transcribe, model.transcribe
+
+    def transcribe_batched(self, audio, **kwargs):
+        decode(kwargs["batch_size"])
+        return in_batches(self, audio, **kwargs)
+
+    def transcribe_span(self, audio, **kwargs):
+        decode(1)
+        return span_loop(self, audio, **kwargs)
+
+    monkeypatch.setattr(batched, "transcribe", transcribe_batched)
+    monkeypatch.setattr(model, "transcribe", transcribe_span)
+    monkeypatch.setattr(asr, "_load_asr", load)
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * asr.SAMPLE_RATE * 5)
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0)])
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cuda")
+    config = Config(input_video=Path("a.mp4"), asr_backend=backend, asr_batch_size=batch_size)
+    return PipelineContext(config=config, audio_path=Path("a.wav")), events, seen
+
+
+def test_decoding_out_of_memory_halves_the_batch_size_and_keeps_the_model(monkeypatch, caplog):
+    context, events, _ = run_with_fake_whisper(monkeypatch, "transformers", batch_size=8, fits=2)
+    result = asr.Transcribe().run(context)
+    assert events == ["load", 8, "empty", 4, "empty", 2, "empty"]
+    assert result.segments == [Segment(1.0, 2.0, "a")]
+    assert result.asr_stats.batch_size_used == 2
+    (warning,) = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert "batch size 2" in warning.getMessage()
+
+
+def test_ct2_out_of_memory_falls_back_from_the_batched_pipeline_to_the_span_loop(monkeypatch):
+    context, events, seen = run_with_fake_whisper(monkeypatch, "ctranslate2", batch_size=4, fits=1)
+    result = asr.Transcribe().run(context)
+    assert [e for e in events if e != "empty"] == [4, 2, 1]
+    assert len(seen["calls"]) == 1  # the span loop ran
+    assert result.asr_stats.batch_size_used == 1
+
+
+def test_out_of_memory_at_batch_size_one_raises_the_memory_error(monkeypatch):
+    context, events, _ = run_with_fake_whisper(monkeypatch, "transformers", batch_size=4, fits=0)
+    with pytest.raises(GpuMemoryError, match="batch size 4"):
+        asr.Transcribe().run(context)
+    assert [e for e in events if e != "empty"] == ["load", 4, 2, 1]
+
+
+def test_out_of_memory_while_loading_is_not_retried(monkeypatch):
+    context, events, _ = run_with_fake_whisper(monkeypatch, "transformers", batch_size=8, fits=8)
+
+    def load(config, device):
+        events.append("load")
+        raise OutOfMemoryError("CUDA out of memory")
+
+    monkeypatch.setattr(asr, "_load_asr", load)
+    with pytest.raises(GpuMemoryError, match="batch size 8"):
+        asr.Transcribe().run(context)
+    assert events == ["load", "empty"]
