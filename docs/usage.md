@@ -179,14 +179,14 @@ The ranges come from three sources; per kind (opening, ending) only the best sou
 uv run --extra rocm pewpew-syncro video.mkv --opening 0:05-1:35 --ending 22:10-23:40
 ```
 
-**Chapter.** The chapters are read with `ffprobe` (next to the ffmpeg binary or on the PATH). A chapter is an opening or ending when its whole title, case-insensitive and with an optional number (`OP1`, `Ending 2`), is one of:
+**Chapter.** The chapters are read with the ffmpeg from the uv install. A chapter is an opening or ending when its whole title, case-insensitive and with an optional number (`OP1`, `Ending 2`), is one of:
 
 | Kind | Titles |
 | --- | --- |
 | opening | `OP`, `Opening`, `Intro`, `Introduction`, `Opening Theme`, `Opening Credits`, `オープニング` |
 | ending | `ED`, `Ending`, `Outro`, `Credits`, `End Credits`, `Ending Theme`, `Ending Credits`, `Closing`, `エンディング` |
 
-Other titles such as `Prologue`, `Part A` or `Preview` are ignored. Without `ffprobe` or without chapters nothing is detected and a warning is logged.
+Other titles such as `Prologue`, `Part A` or `Preview` are ignored. Without chapters nothing is detected; if ffmpeg cannot read the video, a warning is logged.
 
 **Auto.** It needs `--series` ([Series](#series)) and at least two episodes of the same series, because it looks for music that occurs in more than one of them. The first and last 4 minutes of each episode's audio get a compact fingerprint (numpy only, no extra package) that is stored in the series library. Music of 55 to 120 s that also occurs in the same part of one of the last 4 other episodes becomes the opening (start of the episode) or ending (end). The first episode of a series finds nothing; the fingerprints are stored for every episode, also when a manual or chapter range is used, and episodes shorter than 8 minutes are not analysed.
 

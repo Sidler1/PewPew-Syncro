@@ -8,10 +8,11 @@ from pewpew_syncro.pipeline import Pipeline
 from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps import sections
 from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.tools import ToolError
 
 
 def probe(*chapters):
-    """ffprobe `-show_chapters -of json` output for (title, start, end) chapters."""
+    """Read chapters for (title, start, end) tuples."""
     return {
         "chapters": [
             {"id": i, "start_time": f"{start:.6f}", "end_time": f"{end:.6f}", "tags": {"title": title}}
@@ -56,8 +57,29 @@ def test_chapters_without_usable_times_are_ignored():
     assert sections.chapter_ranges(broken) == []
 
 
-def fake_ffprobe(monkeypatch, stdout="", returncode=0):
-    monkeypatch.setattr(sections, "find_ffprobe", lambda: "ffprobe")
+METADATA = """;FFMETADATA1
+title=Episode 1
+encoder=Lavf61.7.100
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=60000
+title=Prologue \\; part \\#1
+[CHAPTER]
+TIMEBASE=1/1000
+START=60000
+END=150500
+title=OP
+[CHAPTER]
+TIMEBASE=1/1000000000
+START=1300000000000
+END=1390000000000
+title=ED
+"""
+
+
+def fake_ffmpeg(monkeypatch, stdout="", returncode=0):
+    monkeypatch.setattr(sections, "check_ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr(
         sections.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=stdout, stderr="boom", returncode=returncode)
     )
@@ -67,19 +89,36 @@ def context(**config):
     return PipelineContext(Config(input_video=Path("a.mkv"), **config))
 
 
-def test_detector_reads_the_ffprobe_json(monkeypatch):
-    fake_ffprobe(monkeypatch, '{"chapters": [{"start_time": "0.0", "end_time": "90.0", "tags": {"title": "OP"}}]}')
-    assert sections.detect_chapters(context()) == [SkipRange(0, 90, "opening", "chapter")]
+def test_detector_reads_opening_and_ending_from_ffmetadata(monkeypatch):
+    fake_ffmpeg(monkeypatch, METADATA)
+    assert sections.detect_chapters(context()) == [
+        SkipRange(60, 150.5, "opening", "chapter"),
+        SkipRange(1300, 1390, "ending", "chapter"),
+    ]
 
 
-@pytest.mark.parametrize("stdout, returncode", [("", 1), ("not json", 0)])
-def test_detector_gives_no_ranges_when_ffprobe_fails(monkeypatch, stdout, returncode):
-    fake_ffprobe(monkeypatch, stdout, returncode)
+def test_escaped_titles_are_unescaped():
+    metadata = ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND=9\ntitle=a\\=b\\;c\\\\d\\\ne\n"
+    assert sections.parse_chapters(metadata)["chapters"][0]["tags"]["title"] == "a=b;c\\d\ne"
+
+
+def test_detector_gives_no_ranges_and_no_warning_without_chapters(monkeypatch, caplog):
+    fake_ffmpeg(monkeypatch, ";FFMETADATA1\ntitle=Episode 1\n")
+    assert sections.detect_chapters(context()) == []
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("stdout, returncode", [("", 1), ("not ffmetadata", 0)])
+def test_detector_gives_no_ranges_when_ffmpeg_fails(monkeypatch, stdout, returncode):
+    fake_ffmpeg(monkeypatch, stdout, returncode)
     assert sections.detect_chapters(context()) == []
 
 
-def test_detector_gives_no_ranges_without_ffprobe(monkeypatch):
-    monkeypatch.setattr(sections, "find_ffprobe", lambda: None)
+def test_detector_gives_no_ranges_without_ffmpeg(monkeypatch):
+    def missing():
+        raise ToolError("No ffmpeg binary found")
+
+    monkeypatch.setattr(sections, "check_ffmpeg", missing)
     assert sections.detect_chapters(context()) == []
 
 
@@ -91,10 +130,6 @@ class Probe:
 
 
 def test_manual_range_wins_over_chapters_in_the_pipeline(monkeypatch):
-    fake_ffprobe(
-        monkeypatch,
-        '{"chapters": [{"start_time": "0", "end_time": "90", "tags": {"title": "OP"}},'
-        ' {"start_time": "1300", "end_time": "1390", "tags": {"title": "ED"}}]}',
-    )
+    fake_ffmpeg(monkeypatch, METADATA)
     result = Pipeline([Probe()], detectors=[sections.detect_chapters]).run(context(skip_opening=(5, 85)))
     assert result.skip_ranges == [SkipRange(5, 85, "opening", "manual"), SkipRange(1300, 1390, "ending", "chapter")]
