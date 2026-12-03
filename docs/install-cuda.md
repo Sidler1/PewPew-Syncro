@@ -23,7 +23,10 @@ These hosts must be reachable while you set up (allow them in a firewall, proxy 
 | Python packages | `pypi.org`, `files.pythonhosted.org` | `uv sync` |
 | PyTorch wheels | `download.pytorch.org` (index), `download-r2.pytorch.org` (the wheel files) | `uv sync` |
 | Hugging Face weights | `huggingface.co`, `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co` (the weights are redirected to the last two) | `pewpew-syncro-fetch-models` |
+| Hugging Face Xet downloads | `cas-server.xethub.hf.co`, `transfer.xethub.hf.co` (EU: `cas-server.xethub-eu.hf.co`, `transfer.xethub-eu.hf.co`) | `pewpew-syncro-fetch-models` |
 | Ollama models | `ollama.com`, `registry.ollama.ai`, `*.r2.cloudflarestorage.com` (the model blobs) | Ollama install, `ollama pull`, `pewpew-syncro-fetch-models` |
+
+If your network denies the Xet hosts, set `HF_HUB_DISABLE_XET=1` for `pewpew-syncro-fetch-models`. It then downloads over plain HTTP from `huggingface.co`, which still redirects the weights to a CDN host such as `us.aws.cdn.hf.co`. The CDN hosts depend on the region; Hugging Face keeps the [current list](https://huggingface.co/docs/hub/models-downloading#downloading-behind-a-proxy-or-firewall).
 
 After step 6 runs need no Hugging Face access: Whisper loads from the local cache. Ollama runs locally and needs no internet. If a firewall or sandbox blocks a host, the matching step fails, and `pewpew-syncro-fetch-models` names the model that failed.
 
