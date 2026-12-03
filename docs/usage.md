@@ -206,9 +206,17 @@ For `video.mkv` and the defaults, in `output/`:
 | --- | --- |
 | `video.wav` | 16 kHz mono audio used for recognition |
 | `video.de.srt` | Translated subtitles (at most 2 lines of 42 characters) |
-| `video.de.mkv` | Video and audio copied, subtitles added as a track tagged with the target language |
+| `video.de.mkv` | The source streams, copied, plus the new subtitles as a track tagged with the target language |
 
 The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
+
+The `.mkv` keeps every video, audio and subtitle track of the source and its attachments (such as the fonts of ASS subtitles), copied without re-encoding. The new track is the first subtitle track and the only one flagged as default; other flags such as `forced` stay. Matroska cannot hold every subtitle format:
+
+- `mov_text` (the usual `.mp4` subtitles) is converted to SRT.
+- ASS/SSA, SRT, WebVTT, PGS, VobSub, DVB, HDMV text and ARIB subtitles are copied.
+- Any other format (for example TTML) is left out with a warning.
+
+Cover art attached to the source ends up as an extra video track.
 
 Cue timing is checked after translation: a cue is at least 1 s long, cues never overlap, and a cue that would be read faster than 17 characters per second is extended into the gap before the next cue. The extension keeps 0.08 s before the next cue, never makes a cue longer than 7 s and never shortens or moves one. The benchmark metrics use the raw recognised segments and are not affected.
 

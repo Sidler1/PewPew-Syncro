@@ -50,7 +50,7 @@ The job table below refreshes every 2 seconds, newest job first:
 
 A glossary with a malformed line fails the job before any step runs; the message names `glossary.txt` and the line. Fix the file and upload again. Error messages are the ones from the command line, for example a missing Ollama model; see [Troubleshooting](usage.md#troubleshooting). The ffmpeg and Ollama checks run when a job starts, so a missing tool shows up as a failed job.
 
-Download the `.srt` (subtitles) or the `.mkv` (video and audio copied, subtitles added as a track tagged with the target language).
+Download the `.srt` (subtitles) or the `.mkv` (the source streams plus the new subtitles as the default track, see [usage.md](usage.md#outputs)).
 
 ## Series library
 
