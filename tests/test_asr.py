@@ -685,6 +685,24 @@ def test_ct2_out_of_memory_falls_back_from_the_batched_pipeline_to_the_span_loop
     assert result.asr_stats.batch_size_used == 1
 
 
+@pytest.mark.parametrize("backend", ["transformers", "ctranslate2"])
+def test_transcribe_times_load_and_decode_with_retries_separately(monkeypatch, backend):
+    context, _, _ = run_with_fake_whisper(monkeypatch, backend, batch_size=4, fits=1)
+    now = [0.0]
+    monkeypatch.setattr(asr, "time", types.SimpleNamespace(perf_counter=lambda: now[0]))
+    # Each call moves the clock; the decoder runs three times (batch sizes 4, 2, 1).
+    costs = {"_speech_spans": 100, "_load_asr": 5, "_load_ct2": 5, "_transcribe": 2, "_transcribe_ct2": 2, "release_gpu_memory": 100}
+    for name, cost in costs.items():
+
+        def timed(*args, real=getattr(asr, name), cost=cost):
+            now[0] += cost
+            return real(*args)
+
+        monkeypatch.setattr(asr, name, timed)
+    stats = asr.Transcribe().run(context).asr_stats
+    assert (stats.load_seconds, stats.decode_seconds) == (5, 6)
+
+
 def test_out_of_memory_at_batch_size_one_raises_the_memory_error(monkeypatch):
     context, events, _ = run_with_fake_whisper(monkeypatch, "transformers", batch_size=4, fits=0)
     with pytest.raises(GpuMemoryError, match="batch size 4"):
