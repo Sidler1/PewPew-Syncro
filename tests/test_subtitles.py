@@ -4,7 +4,7 @@ import pytest
 
 from pewpew_syncro.config import Config
 from pewpew_syncro.steps.base import PipelineContext, Segment
-from pewpew_syncro.steps.subtitles import WriteSrt, build_cues, format_timestamp, render_srt
+from pewpew_syncro.steps.subtitles import WriteSourceSrt, WriteSrt, build_cues, format_timestamp, render_srt
 
 
 @pytest.mark.parametrize(
@@ -99,3 +99,21 @@ def test_extension_stops_before_the_next_cue():
 def test_readable_cue_is_not_changed():
     cues = build_cues([Segment(0.0, 3.0, "Hallo Welt")])
     assert (cues[0].start, cues[0].end) == (0.0, 3.0)
+
+
+def write_source_srt(tmp_path, text):
+    config = Config(input_video=Path("clip.mp4"), output_dir=tmp_path)
+    WriteSourceSrt().run(PipelineContext(config=config, segments=[Segment(0.0, 1.0, text)]))
+    return config.source_srt_path.read_text(encoding="utf-8")
+
+
+def test_japanese_lines_have_at_most_16_chars_and_break_after_marks(tmp_path):
+    # 11 characters up to the mark, then 18 without any: a break after the mark, then a hard cut at 16.
+    first, second, third = "今日はいい天気ですね。", "あ" * 16, "い" * 2
+    blocks = write_source_srt(tmp_path, first + second + third).strip().split("\n\n")
+    assert [block.split("\n")[2:] for block in blocks] == [[first, second], [third]]
+
+
+def test_japanese_cue_is_extended_to_7_chars_per_second(tmp_path):
+    srt = write_source_srt(tmp_path, "あ" * 21)
+    assert srt == "1\n00:00:00,000 --> 00:00:03,000\n" + "あ" * 16 + "\n" + "あ" * 5 + "\n"
