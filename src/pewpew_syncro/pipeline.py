@@ -81,11 +81,14 @@ class Pipeline:
 def default_pipeline(config: Config) -> Pipeline:
     """Extract audio, transcribe, write the transcript, translate, write the .srt and mux it into an .mkv.
 
-    With a series, name and term suggestions are collected at the end.
+    With a series, name and term suggestions are collected right after the translation, while the model is
+    still loaded.
     """
-    steps: list[Step] = [ExtractAudio(), Transcribe(), WriteSourceSrt(), Translate(), WriteSrt(), MuxSubtitles()]
-    if config.series_id is not None:
+    suggest = config.series_id is not None
+    steps: list[Step] = [ExtractAudio(), Transcribe(), WriteSourceSrt(), Translate(keep_loaded=suggest)]
+    if suggest:
         steps.append(Suggest())
+    steps += [WriteSrt(), MuxSubtitles()]
     return Pipeline(
         steps,
         detectors=[detect_chapters, detect_recurring],

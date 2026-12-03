@@ -134,4 +134,5 @@ def test_pipeline_has_the_suggest_step_only_with_a_series(tmp_path):
     series = Config(input_video=Path("a.mp4"), series_id=1, library_path=tmp_path / "l.sqlite3")
     with_series = [step.name for step in default_pipeline(series).steps]
     assert "suggest" not in plain
-    assert with_series == plain + ["suggest"]
+    after = plain.index("translate") + 1
+    assert with_series == plain[:after] + ["suggest"] + plain[after:]

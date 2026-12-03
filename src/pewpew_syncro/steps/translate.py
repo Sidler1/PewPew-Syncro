@@ -301,9 +301,15 @@ def _warn_if_offloaded(base: str, model: str) -> None:
 
 
 class Translate:
-    """Translate the segments 1:1 into the target language."""
+    """Translate the segments 1:1 into the target language, then unload the model.
+
+    With `keep_loaded` it stays loaded after a successful translation, for a following step that unloads it.
+    """
 
     name = "translate"
+
+    def __init__(self, keep_loaded: bool = False) -> None:
+        self.keep_loaded = keep_loaded
 
     def run(self, context: PipelineContext) -> PipelineContext:
         config = context.config
@@ -327,20 +333,23 @@ class Translate:
             config.translation_context,
         )
         translated: list[str] = []
+        succeeded = False
         try:
             for start in range(0, len(sources), BATCH_SIZE):
                 stats.batches += 1
                 translated += translator.batch(start, min(start + BATCH_SIZE, len(sources)))
                 if start == 0:
                     _warn_if_offloaded(base, config.translation_model)
+            succeeded = True
         finally:
-            try:
-                unload_model(base, config.translation_model)
-            except Exception as err:  # noqa: BLE001 - must not replace the first error
-                log.warning(
-                    "Could not unload '%s' from Ollama (%s); run `ollama stop %s`.",
-                    config.translation_model, err, config.translation_model,
-                )
+            if not (succeeded and self.keep_loaded):
+                try:
+                    unload_model(base, config.translation_model)
+                except Exception as err:  # noqa: BLE001 - must not replace the first error
+                    log.warning(
+                        "Could not unload '%s' from Ollama (%s); run `ollama stop %s`.",
+                        config.translation_model, err, config.translation_model,
+                    )
         translated_segments = [
             Segment(segment.start, segment.end, text) for segment, text in zip(spoken, translated, strict=True)
         ]
