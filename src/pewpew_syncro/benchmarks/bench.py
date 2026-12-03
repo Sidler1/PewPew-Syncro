@@ -1,4 +1,4 @@
-"""Run stage 1 (extract audio, transcribe, translate) on the fetched clips and measure it."""
+"""Run stage 1 (extract audio, transcribe, translate) on the fetched clips and measure it, or sweep the VAD alone."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pewpew_syncro import skip
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
 from pewpew_syncro.benchmarks.sysinfo import collect_system_info
@@ -31,7 +32,9 @@ from pewpew_syncro.benchmarks.vocal import (
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
+from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Step, TranslateStats
+from pewpew_syncro.steps.ffmpeg import ExtractAudio
 from pewpew_syncro.steps.subtitles import render_srt
 from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
 from pewpew_syncro.vocalization import SPEECH
@@ -382,6 +385,69 @@ def benchmark_clip(
             "shortened": context.asr_stats.shortened_segments,
         },
     )
+
+
+@dataclass(frozen=True)
+class VadResult:
+    """What the speech spans of one VAD setting cover of a clip's references.
+
+    In `annotation` a line is dropped when no span overlaps it.
+    """
+
+    cues: int
+    cues_without_span: int
+    spans: int
+    span_seconds: float
+    annotation: VocalScore | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        score = self.annotation
+        return {
+            "cues": self.cues,
+            "cues_without_span": self.cues_without_span,
+            "spans": self.spans,
+            "span_seconds": round(self.span_seconds, 3),
+            "annotation": None if score is None else {
+                "speech": score.speech,
+                "speech_without_span": score.speech_without_text,
+                "speech_false_drop_ratio": score.as_dict()["speech_false_drop_rate"],
+                "vocalizations": score.vocalizations,
+                "vocalizations_without_span": score.vocalizations_without_text,
+                "vocalization_drop_ratio": score.as_dict()["vocalization_recall"],
+            },
+        }
+
+
+def score_spans(clip: ClipInput, spans: list[tuple[float, float]]) -> VadResult:
+    """Compare speech spans with the ja cues and, when there is one, the annotation of a clip."""
+    unmatched = classify_unmatched(clip.ja, [], AsrStats(vad_spans=spans))
+    segments = [Segment(start, end, "") for start, end in spans]
+    return VadResult(
+        cues=len(clip.ja),
+        cues_without_span=unmatched["no_vad_span"],
+        spans=len(spans),
+        span_seconds=sum(end - start for start, end in spans),
+        annotation=score_segments(clip.annotation, segments) if clip.annotation else None,
+    )
+
+
+def sum_vad(parts: list[VadResult]) -> VadResult:
+    return VadResult(
+        cues=sum(p.cues for p in parts),
+        cues_without_span=sum(p.cues_without_span for p in parts),
+        spans=sum(p.spans for p in parts),
+        span_seconds=sum(p.span_seconds for p in parts),
+        annotation=_sum_scores([p.annotation for p in parts if p.annotation]),
+    )
+
+
+def sweep_clip(clip: ClipInput, configs: list[Config]) -> list[VadResult]:
+    """One result per config: the audio is extracted once, then only the VAD runs, on the CPU."""
+    with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
+        extract = dataclasses.replace(configs[0], input_video=clip.video, output_dir=Path(scratch))
+        context = Pipeline([ExtractAudio()]).run(PipelineContext(extract))
+        audio = asr._read_audio(context.audio_path)
+        return [score_spans(clip, skip.clip_spans(asr._speech_spans(audio, config), context.skip_ranges)) for config in configs]
 
 
 def combine_timing(parts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -831,6 +897,85 @@ def render_report(
     return "\n".join(lines)
 
 
+def build_vad_report(
+    configs: list[Config],
+    results: dict[str, list[VadResult]],
+    skipped: dict[str, str],
+    failed: dict[str, str],
+    timestamp: datetime,
+    system: dict[str, str],
+) -> dict[str, Any]:
+    """The result of a VAD sweep; every list of settings is in the order of `configs`."""
+
+    def rows(parts: list[VadResult]) -> list[dict[str, Any]]:
+        return [
+            {"vad_threshold": c.vad_threshold, "vad_pad_ms": c.vad_pad_ms, **part.as_dict()}
+            for c, part in zip(configs, parts, strict=True)
+        ]
+
+    return {
+        "timestamp": timestamp.isoformat(timespec="seconds"),
+        "mode": "vad_only",
+        "system": system,
+        "clips": {name: rows(parts) for name, parts in results.items()},
+        "total": rows([sum_vad(list(parts)) for parts in zip(*results.values())]) if results else [],
+        "skipped": skipped,
+        "failed": failed,
+    }
+
+
+def render_vad_report(
+    report: dict[str, Any], files: list[Path] = (), notes: list[str] = (), crash: Crash | None = None
+) -> str:
+    """The one block a VAD sweep ends with: machine, result tables, skipped and failed clips, JSON."""
+    system = report["system"]
+
+    def info(key: str) -> str:
+        return system.get(key) or "unknown"
+
+    sections = {**report["clips"], **({"TOTAL": report["total"]} if report["total"] else {})}
+    rows, annotated = [], []
+    for name, settings in sections.items():
+        for values in settings:
+            key = [name, f"{values['vad_threshold']:g}", str(values["vad_pad_ms"])]
+            rows.append([
+                *key, str(values["cues"]), str(values["cues_without_span"]), str(values["spans"]),
+                f"{values['span_seconds']:.1f}",
+            ])
+            score = values["annotation"]
+            if score:
+                annotated.append([
+                    *key, str(score["speech"]), str(score["speech_without_span"]), _rate(score["speech_false_drop_ratio"]),
+                    str(score["vocalizations"]), str(score["vocalizations_without_span"]), _rate(score["vocalization_drop_ratio"]),
+                ])
+    status = "CRASHED" if crash else "completed with failed clips" if report["failed"] else "ok"
+    lines = [
+        BLOCK_START,
+        f"status: {status}",
+        "mode: VAD only (CPU, no ASR, no translation)",
+        f"commit: {info('commit')}",
+        f"date: {info('date')}",
+        f"CPU: {info('cpu_model')}, cores {info('cpu_cores')}, RAM {info('ram_total')}",
+        f"OS: {info('os')}",
+    ]
+    if rows:
+        header = ["clip", "threshold", "pad ms", "cues", "cues without span", "spans", "span s"]
+        lines += ["", format_table(header, rows)]
+    if annotated:
+        header = ["clip", "threshold", "pad ms", "speech", "no span", "false-drop", "vocalizations", "no span", "drop ratio"]
+        lines += ["", "annotated lines without a span", format_table(header, annotated)]
+    problems = [f"skipped {clip}: {why}" for clip, why in report["skipped"].items()]
+    problems += [f"failed {clip}: {why}" for clip, why in report["failed"].items()]
+    if problems:
+        lines += ["", *problems]
+    if crash:
+        lines += ["", f"CRASH in clip {crash.clip}; results above are partial.", crash.trace.rstrip()]
+    lines += ["", *notes, *(f"Results: {path}" for path in files), "", "result JSON (one line):"]
+    lines.append(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
+    lines.append(BLOCK_END)
+    return "\n".join(lines)
+
+
 def _clip_video(folder: Path, media_dir: Path) -> Path:
     """The fetched cut of a clip, else the one video file kept in the clip's own folder."""
     cut = media_dir / folder.name / "clip.mkv"
@@ -885,8 +1030,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_model_options(parser, several_presets=True)
     parser.set_defaults(presets=None)
     defaults = Config(input_video=Path())
-    parser.add_argument("--vad-threshold", type=float, default=defaults.vad_threshold, help="Silero VAD speech threshold, 0 to 1 exclusive (default: %(default)s)")
-    parser.add_argument("--vad-pad-ms", type=int, default=defaults.vad_pad_ms, help="padding around each speech span in ms (default: %(default)s)")
+    parser.add_argument(
+        "--vad-threshold", type=float, nargs="+", default=[defaults.vad_threshold], metavar="P",
+        help=f"Silero VAD speech threshold, 0 to 1 exclusive; several with --vad-only (default: {defaults.vad_threshold})",
+    )
+    parser.add_argument(
+        "--vad-pad-ms", type=int, nargs="+", default=[defaults.vad_pad_ms], metavar="MS",
+        help=f"padding around each speech span in ms; several with --vad-only (default: {defaults.vad_pad_ms})",
+    )
     parser.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
     parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="JSON result file (default: benchmarks/results/<timestamp>.json)")
@@ -894,9 +1045,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--glossary", action=argparse.BooleanOptionalAction, default=False,
         help="use each clip's glossary.txt in the translation prompt (default: off)",
     )
-    parser.add_argument(
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument(
         "--translate-only", action="store_true",
         help="skip audio and ASR; translate each clip's ja.srt cues (no fetched media needed)",
+    )
+    only.add_argument(
+        "--vad-only", action="store_true",
+        help="run only the VAD on the CPU, for every combination of --vad-threshold and --vad-pad-ms",
     )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit or Ollama offloads to the CPU")
@@ -950,16 +1106,63 @@ def _write_results(reports: list[dict[str, Any]], output: Path | None, now: date
     return files
 
 
+def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
+    """Sweep the VAD settings over the clips; expected errors fail a clip, anything else ends the sweep."""
+    now = datetime.now(timezone.utc)
+    results: dict[str, list[VadResult]] = {}
+    skipped: dict[str, str] = {}
+    failed: dict[str, str] = {}
+    notes: list[str] = []
+    crash, name = None, "-"
+    try:
+        clips, found_skipped = find_clips(CLIPS_DIR, args.media, args.clips)
+        skipped.update(found_skipped)
+        if not clips:
+            notes.append("No clip to benchmark.")
+        for clip in clips:
+            name = clip.name
+            print(f"vad: {name}", file=sys.stderr, flush=True)
+            try:
+                results[name] = sweep_clip(clip, configs)
+            except EXPECTED_ERRORS as err:
+                failed[name] = str(err)
+                print(f"Error in {name}: {err}", file=sys.stderr)
+    except (Exception, KeyboardInterrupt):
+        crash = Crash("-", name, "vad", traceback.format_exc())
+    report = build_vad_report(configs, results, skipped, failed, now, collect_system_info(ollama=False))
+    if crash:
+        report["crash"] = dataclasses.asdict(crash)
+    files = _write_results([report], args.output, now, notes)
+    print(render_vad_report(report, files, notes, crash), flush=True)
+    return 1 if crash or failed or not results else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the benchmark; stdout gets exactly one report block, also after an unexpected error."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    if not args.vad_only and max(len(args.vad_threshold), len(args.vad_pad_ms)) > 1:
+        parser.error("several --vad-threshold or --vad-pad-ms values need --vad-only")
+    names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
+    unknown = set(args.clips or ()) - set(names)
+    if unknown:
+        parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
+    if args.vad_only:
+        try:
+            configs = [
+                Config(input_video=Path(), vad_threshold=threshold, vad_pad_ms=pad)
+                for threshold in dict.fromkeys(args.vad_threshold)
+                for pad in dict.fromkeys(args.vad_pad_ms)
+            ]
+        except ValueError as err:
+            parser.error(str(err))
+        return _vad_only(args, configs)
     runs = []
     for preset in dict.fromkeys(args.presets or [args.preset]):
         try:
             runs.append(PresetRun(Config(
                     input_video=Path(),
-                    **{**model_options(args), "preset": preset, "vad_threshold": args.vad_threshold, "vad_pad_ms": args.vad_pad_ms},
+                    **{**model_options(args), "preset": preset, "vad_threshold": args.vad_threshold[0], "vad_pad_ms": args.vad_pad_ms[0]},
                 )))
         except ValueError as err:
             parser.error(str(err))
@@ -967,10 +1170,6 @@ def main(argv: list[str] | None = None) -> int:
     base = _result_base(args.output, now)
     for run in runs:
         run.srt_dir = base.with_name(f"{base.stem}-{run.config.preset}")
-    names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
-    unknown = set(args.clips or ()) - set(names)
-    if unknown:
-        parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
 
     skipped: dict[str, str] = {}
     notes: list[str] = []
