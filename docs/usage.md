@@ -86,7 +86,7 @@ The defaults are Silero's own, so the pipeline behaves as before unless you chan
 
 After recognition, on both backends, the transcribe step cleans the segments before translation:
 
-- A phrase repeated three or more times in a row inside a segment is collapsed to one copy. The phrase must be at least two characters long, contain a non-digit and not be a single repeated character, so numbers (`2000`) and drawn-out sounds (`ドドドド`, `ーーー`) stay.
+- A phrase repeated three or more times in a row inside a segment is collapsed to one copy. The phrase must be at least two characters long, contain something other than digits and number separators (`,` `.` `，` `．`) and not be a single repeated character, so numbers (`2000`, `1,000,000,000`) and drawn-out sounds (`ドドドド`, `ーーー`) stay.
 - A segment with the same text as the previous kept segment, starting within 2.5 s of its end, is dropped.
 - A segment that only holds a known Whisper outro hallucination (`ご視聴ありがとうございました`, `チャンネル登録` and a few similar) is dropped.
 
