@@ -114,6 +114,7 @@ def test_progress_and_outputs(make_queue):
     assert (job_dir / "clip.mp4").read_bytes() == b"video"
     assert done.srt_path == job_dir / "clip.de.srt"
     assert done.mkv_path == job_dir / "clip.de.mkv"
+    assert done.source_srt_path is None  # no step wrote a transcript, so none is offered
     snapshot = json.loads(json.dumps(done.to_dict()))
     assert snapshot["status"] == "done"
     assert snapshot["srt_path"].endswith("clip.de.srt")
