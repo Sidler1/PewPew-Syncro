@@ -22,6 +22,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--asr-beams` | preset | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | preset | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | preset | Ollama model tag |
+| `--translation-context` | `0` | Earlier translated lines passed to the translator as context, see [Translation context](#translation-context) |
 | `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
@@ -113,6 +114,12 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ollama pull qwen3:14b
 uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 ```
+
+### Translation context
+
+`--translation-context N` (`Config.translation_context`, also a [benchmark](benchmarks/bench.md) option) passes the N lines before a request, with their translations, to the translation model. The default is `0` for both presets: no earlier lines are sent. N must not be negative. The web interface always uses the default.
+
+It is off because the measurement of 2026-12-03 with 3 lines lowered the total chrF (`best` 56.82 → 54.61, `fast` 51.65 → 51.40), and `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). Set N above 0 to measure it again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
 
 ### Larger translation model
 
