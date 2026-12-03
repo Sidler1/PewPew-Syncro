@@ -73,19 +73,22 @@ _OUTRO_HALLUCINATIONS = {
     )
 }
 DUPLICATE_GAP_SECONDS = 2.5  # same text this close after the previous segment is a repeat
+_NUMBER_SEPARATORS = frozenset(",.，．")
 
 
 def _collapse_repeats(text: str) -> str:
     """Collapse a phrase repeated 3+ times in a row to one copy, shortest phrase first.
 
-    A phrase needs 2+ characters, a non-digit and two different characters, so numbers and drawn-out sounds stay.
+    A phrase needs 2+ characters, two of them different, and more than digits and number separators,
+    so numbers and drawn-out sounds stay.
     """
     parts: list[str] = []
     start = 0
     while start < len(text):
         for size in range(2, (len(text) - start) // 3 + 1):
             phrase = text[start : start + size]
-            if phrase.isdigit() or len(set(phrase)) == 1:
+            numeric = all(char.isdigit() or char in _NUMBER_SEPARATORS for char in phrase)
+            if numeric or len(set(phrase)) == 1:
                 continue
             end = start + size
             while text.startswith(phrase, end):
