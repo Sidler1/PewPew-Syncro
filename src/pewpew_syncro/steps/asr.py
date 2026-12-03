@@ -5,7 +5,7 @@ from __future__ import annotations
 import gc
 import logging
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -238,16 +238,22 @@ def check_asr_model(config: Config) -> None:
         raise _fail(f"Whisper model '{repo}' is not downloaded.", fix) from err
 
 
-def release_gpu_memory() -> None:
-    """Free cached GPU memory (CUDA and ROCm builds); a no-op without torch."""
+def _empty_gpu_cache(log_peak: bool = False) -> None:
+    """Free cached GPU memory (CUDA and ROCm builds); a no-op without torch or a GPU."""
     gc.collect()
     try:
         import torch
     except ImportError:
         return
     if torch.cuda.is_available():
-        log.info("Peak GPU memory allocated: %.2f GiB", torch.cuda.max_memory_allocated() / 2**30)
+        if log_peak:
+            log.info("Peak GPU memory allocated: %.2f GiB", torch.cuda.max_memory_allocated() / 2**30)
         torch.cuda.empty_cache()
+
+
+def release_gpu_memory() -> None:
+    """Log the peak and free the cached GPU memory once the model is dropped."""
+    _empty_gpu_cache(log_peak=True)
 
 
 def _read_audio(path: Any) -> Any:
@@ -417,6 +423,32 @@ def _memory_error(config: Config) -> GpuMemoryError:
     )
 
 
+def _decode_with_fallback(
+    transcribe: Callable[..., list[Segment]], model: Any, audio: Any, spans: list[tuple[float, float]], config: Config
+) -> tuple[list[Segment], int]:
+    """Decode all spans, starting over with half the batch size after a GPU out-of-memory, down to 1.
+
+    Returns the segments and the batch size that worked.
+    """
+    attempt = config
+    while True:
+        try:
+            segments = transcribe(model, audio, spans, attempt)
+        except Exception as err:
+            if attempt.asr_batch_size == 1 or not _is_out_of_memory(err):
+                raise
+        else:
+            break
+        _empty_gpu_cache()  # outside the except block, where the traceback no longer holds the failed batch
+        attempt = replace(attempt, asr_batch_size=attempt.asr_batch_size // 2)
+    if attempt.asr_batch_size != config.asr_batch_size:
+        log.warning(
+            "The GPU ran out of memory at ASR batch size %d, transcribed with batch size %d.",
+            config.asr_batch_size, attempt.asr_batch_size,
+        )
+    return segments, attempt.asr_batch_size
+
+
 class Transcribe:
     """Transcribe the extracted audio into timed segments."""
 
@@ -433,12 +465,9 @@ class Transcribe:
         asr = None
         try:
             device = select_device(config.device)
-            if ctranslate2:
-                asr = _load_ct2(config, device)
-                segments = _transcribe_ct2(asr, audio, spans, config)
-            else:
-                asr = _load_asr(config, device)
-                segments = _transcribe(asr, audio, spans, config)
+            asr = _load_ct2(config, device) if ctranslate2 else _load_asr(config, device)
+            decode = _transcribe_ct2 if ctranslate2 else _transcribe
+            segments, batch_size = _decode_with_fallback(decode, asr, audio, spans, config)
         except Exception as err:
             if _is_out_of_memory(err):
                 raise _memory_error(config) from err
@@ -447,5 +476,5 @@ class Transcribe:
             del asr
             release_gpu_memory()
         segments, dropped, shortened = filter_hallucinations(segments)
-        stats = AsrStats(spans, empty_spans(spans, segments), dropped, shortened)
+        stats = AsrStats(spans, empty_spans(spans, segments), dropped, shortened, batch_size)
         return replace(context, segments=segments, asr_stats=stats)

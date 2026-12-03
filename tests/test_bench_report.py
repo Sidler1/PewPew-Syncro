@@ -351,3 +351,25 @@ def test_translation_context_option_reaches_the_report(tmp_path, monkeypatch, ca
     code, out = run_bench(tmp_path, monkeypatch, capsys, ["--translation-context", "2"])
     assert code == 0
     assert compact_json(the_block(out))["settings"]["translation_context"] == 2
+
+
+@pytest.mark.parametrize(("used", "fallback"), [((2, 8), True), ((8, 8), False)])
+def test_an_asr_batch_size_fallback_is_shown_in_the_block_and_the_json(used, fallback):
+    config = Config(input_video=Path("clip.mkv"), preset="fast")  # batch size 8
+    results = []
+    for name, size in zip(("a", "b"), used):
+
+        def build(config, size=size):
+            pipeline = fake_pipeline(config)
+            pipeline.steps[1] = FakeStep("transcribe", asr_stats=AsrStats(batch_size_used=size))
+            return pipeline
+
+        clip = ClipInput(name, Path("clip.mkv"), JA, DE)
+        results.append(bench.benchmark_clip(clip, config, LIMIT, build_pipeline=build, meter=fake_meter({})))
+    report = bench.build_report(config, 8.0, results, {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc))
+    block = bench.render_report(SYSTEM, [report])
+    assert [report["clips"][name]["asr_batch_size_used"] for name in ("a", "b")] == list(used)
+    assert report["total"]["asr_batch_size_used"] == min(used)
+    assert ("8 (fallback 2)" in block) is fallback
+    assert ("a 8 -> 2" in block) is fallback
+    assert "b 8 ->" not in block
