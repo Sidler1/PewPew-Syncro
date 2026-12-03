@@ -19,6 +19,13 @@ MIN_SQUEEZED_DURATION = 0.2
 READING_CPS = 17
 MAX_DURATION = 7.0
 MIN_GAP = 0.08
+# Japanese: full-width characters per line, reading speed, and the marks a line is preferably cut after.
+JA_LINE_CHARS = 16
+JA_READING_CPS = 7
+JA_BREAK_AFTER = "。、！？!?」』）】〕］｝〉》)]}"
+# Layout per language of the file as (max_line_chars, reading_cps, by_chars); others use DEFAULT_LAYOUT.
+DEFAULT_LAYOUT = (MAX_LINE_CHARS, READING_CPS, False)
+LAYOUTS = {"ja": (JA_LINE_CHARS, JA_READING_CPS, True)}
 
 
 def format_timestamp(seconds: float) -> str:
@@ -30,14 +37,31 @@ def format_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
 
 
-def wrap_lines(text: str) -> list[str]:
-    return textwrap.wrap(text, MAX_LINE_CHARS)
+def cut_chars(text: str, max_line_chars: int) -> list[str]:
+    """Pieces of at most `max_line_chars` that add up to `text`, cut after a break mark where possible."""
+    pieces = []
+    while len(text) > max_line_chars:
+        cut = next((i for i in range(max_line_chars, 0, -1) if text[i - 1] in JA_BREAK_AFTER), max_line_chars)
+        pieces.append(text[:cut])
+        text = text[cut:]
+    return [*pieces, text] if text else pieces
 
 
-def split_long(segment: Segment) -> list[Segment]:
+def wrap_lines(text: str, max_line_chars: int, by_chars: bool) -> list[str]:
+    """Wrap at spaces, or `by_chars` for text written without them."""
+    if by_chars:
+        return [piece.strip() for piece in cut_chars(text, max_line_chars)]
+    return textwrap.wrap(text, max_line_chars)
+
+
+def split_long(segment: Segment, max_line_chars: int, by_chars: bool) -> list[Segment]:
     """Split a segment needing more than MAX_LINES lines; time is shared by text length."""
-    lines = wrap_lines(segment.text)
-    groups = [" ".join(lines[i : i + MAX_LINES]) for i in range(0, len(lines), MAX_LINES)]
+    # Uncut pieces keep the spaces inside a cue when joining by characters.
+    if by_chars:
+        lines, joiner = cut_chars(segment.text, max_line_chars), ""
+    else:
+        lines, joiner = textwrap.wrap(segment.text, max_line_chars), " "
+    groups = [joiner.join(lines[i : i + MAX_LINES]).strip() for i in range(0, len(lines), MAX_LINES)]
     total = sum(len(group) for group in groups)
     parts, start = [], segment.start
     for group in groups:
@@ -47,17 +71,22 @@ def split_long(segment: Segment) -> list[Segment]:
     return parts
 
 
-def build_cues(segments: list[Segment]) -> list[Segment]:
+def build_cues(
+    segments: list[Segment],
+    max_line_chars: int = MAX_LINE_CHARS,
+    reading_cps: float = READING_CPS,
+    by_chars: bool = False,
+) -> list[Segment]:
     """Drop empty texts and vocalizations, split long ones, enforce minimum duration and no overlap.
 
-    A cue that is read faster than READING_CPS is extended into the gap before the next cue, never
+    A cue that is read faster than reading_cps is extended into the gap before the next cue, never
     past MIN_GAP before it and never to more than MAX_DURATION. Starts stay; no cue gets shorter.
     """
     cues = []
     for segment in sorted(segments, key=lambda s: s.start):
         text = " ".join(segment.text.split())
         if text and segment.kind == SPEECH:
-            cues.extend(split_long(replace(segment, text=text)))
+            cues.extend(split_long(replace(segment, text=text), max_line_chars, by_chars))
 
     result, previous_end = [], 0.0
     for i, cue in enumerate(cues):
@@ -65,7 +94,7 @@ def build_cues(segments: list[Segment]) -> list[Segment]:
         end = max(cue.end, start + MIN_DURATION)
         if i + 1 < len(cues):
             end = min(end, max(cues[i + 1].start, start + MIN_SQUEEZED_DURATION))
-        wanted = start + min(len(cue.text) / READING_CPS, MAX_DURATION)
+        wanted = start + min(len(cue.text) / reading_cps, MAX_DURATION)
         if i + 1 < len(cues):
             wanted = min(wanted, cues[i + 1].start - MIN_GAP)
         end = max(end, wanted)
@@ -74,19 +103,21 @@ def build_cues(segments: list[Segment]) -> list[Segment]:
     return result
 
 
-def render_srt(cues: list[Segment]) -> str:
+def render_srt(cues: list[Segment], max_line_chars: int = MAX_LINE_CHARS, by_chars: bool = False) -> str:
     blocks = []
     for number, cue in enumerate(cues, 1):
-        text = "\n".join(wrap_lines(cue.text))
+        text = "\n".join(wrap_lines(cue.text, max_line_chars, by_chars))
         blocks.append(
             f"{number}\n{format_timestamp(cue.start)} --> {format_timestamp(cue.end)}\n{text}\n"
         )
     return "\n".join(blocks)
 
 
-def _write_srt(path: Path, segments: list[Segment]) -> None:
+def _write_srt(path: Path, segments: list[Segment], language: str) -> None:
+    max_line_chars, reading_cps, by_chars = LAYOUTS.get(language, DEFAULT_LAYOUT)
+    cues = build_cues(segments, max_line_chars, reading_cps, by_chars)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_srt(build_cues(segments)), encoding="utf-8")
+    path.write_text(render_srt(cues, max_line_chars, by_chars), encoding="utf-8")
 
 
 class WriteSourceSrt:
@@ -95,7 +126,9 @@ class WriteSourceSrt:
     name = "write_source_srt"
 
     def run(self, context: PipelineContext) -> PipelineContext:
-        _write_srt(context.config.source_srt_path, skip.drop_segments(context.segments, context.skip_ranges))
+        config = context.config
+        segments = skip.drop_segments(context.segments, context.skip_ranges)
+        _write_srt(config.source_srt_path, segments, config.source_lang)
         return context
 
 
@@ -106,5 +139,5 @@ class WriteSrt:
 
     def run(self, context: PipelineContext) -> PipelineContext:
         path = context.config.srt_path
-        _write_srt(path, context.translated_segments)
+        _write_srt(path, context.translated_segments, context.config.target_lang)
         return replace(context, srt_path=path)

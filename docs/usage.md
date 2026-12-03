@@ -205,8 +205,8 @@ For `video.mkv` and the defaults, in `output/`:
 | File | Content |
 | --- | --- |
 | `video.wav` | 16 kHz mono audio used for recognition |
-| `video.ja.srt` | Japanese transcript, without vocalizations and skip ranges, named after `--source-lang`; written before the translation, so it is there even if that fails |
-| `video.de.srt` | Translated subtitles (at most 2 lines of 42 characters) |
+| `video.ja.srt` | Japanese transcript (at most 2 lines of 16 characters, read at 7 characters per second), without vocalizations and skip ranges, named after `--source-lang`; written before the translation, so it is there even if that fails |
+| `video.de.srt` | Translated subtitles (at most 2 lines of 42 characters, read at 17 characters per second) |
 | `video.de.mkv` | The source streams, copied, plus the new subtitles as a track tagged with the target language |
 
 The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
@@ -219,7 +219,7 @@ The `.mkv` keeps every video, audio and subtitle track of the source and its att
 
 Cover art attached to the source ends up as an extra video track.
 
-Cue timing is checked after translation: a cue is at least 1 s long, cues never overlap, and a cue that would be read faster than 17 characters per second is extended into the gap before the next cue. The extension keeps 0.08 s before the next cue, never makes a cue longer than 7 s and never shortens or moves one. The benchmark metrics use the raw recognised segments and are not affected.
+The line length and reading speed follow the language of each file: 16 characters and 7 characters per second for `ja`, 42 and 17 for any other language. Japanese is wrapped by character count, preferably after `。、！？!?` or a closing bracket. In both `.srt` files a cue is at least 1 s long, cues never overlap, and a cue that would be read faster than its reading speed is extended into the gap before the next cue. The extension keeps 0.08 s before the next cue, never makes a cue longer than 7 s and never shortens or moves one. The benchmark metrics use the raw recognised segments and are not affected.
 
 ## Web interface
 
