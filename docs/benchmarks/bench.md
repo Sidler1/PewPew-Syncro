@@ -113,10 +113,10 @@ The block shows the preset, then five aligned tables, each with a `TOTAL` row (a
 2. Per clip, under the heading `unmatched cues by cause`: the unmatched reference cues of table 1 split by where the text got lost, in the columns `no VAD span`, `span, empty text` and `text, unmatched` (see [Unmatched cues by cause](#unmatched-cues-by-cause)).
 3. Per clip, under the heading `ASR filter`: the segments the [hallucination filter](../usage.md#hallucination-filter) dropped and shortened (`dropped`, `shortened`; JSON key `asr_filter`).
 4. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`), a translate step that Ollama partly ran on the CPU is marked `!! offload <n>GiB on CPU` (see [Ollama CPU offload](#ollama-cpu-offload)).
-5. Per clip: `audio_s` (length of the extracted audio in seconds) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
+5. Per clip: `audio_s` (length of the extracted audio in seconds), `asr_load_s` and `asr_decode_s` (Whisper model load and decode seconds, see [Runtime](#runtime)) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
 6. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
-In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts are summed, runtime is summed per step, the audio length is summed (see [Realtime factor](#realtime-factor)), and VRAM is the maximum over the clips.
+In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts are summed, runtime is summed per step, the audio length and the ASR load and decode seconds are summed (`unknown` unless every clip has the value), and VRAM is the maximum over the clips.
 
 ### JSON
 
@@ -134,7 +134,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `over_limit` | `true` when any step of any clip is above the limit |
 | `offload` | `true` when Ollama ran the translation model partly on the CPU in any clip |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `unmatched_cues` (`no_vad_span`, `empty_span`, `text_unmatched`; together they add up to `timing.unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `asr_filter` (`dropped`, `shortened`), `asr_batch_size_used` (see [ASR batch size fallback](#asr-batch-size-fallback)), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes`, `over_limit`, `ollama_size_bytes`, `ollama_size_vram_bytes`, `cpu_bytes`, `cpu_gib` and `offload`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured. `clips` entries and `total` also hold `offload` (any step); the last five step keys are explained in [Ollama CPU offload](#ollama-cpu-offload).
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `unmatched_cues` (`no_vad_span`, `empty_span`, `text_unmatched`; together they add up to `timing.unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `asr_filter` (`dropped`, `shortened`), `asr_batch_size_used` (see [ASR batch size fallback](#asr-batch-size-fallback)), `asr_load_seconds` and `asr_decode_seconds` (rounded to 3 decimals, `null` when unknown, see [Runtime](#runtime)), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown, `realtime.transcribe` also when `asr_decode_seconds` is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes`, `over_limit`, `ollama_size_bytes`, `ollama_size_vram_bytes`, `cpu_bytes`, `cpu_gib` and `offload`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured. `clips` entries and `total` also hold `offload` (any step); the last five step keys are explained in [Ollama CPU offload](#ollama-cpu-offload).
 
 ## Glossary comparison
 
@@ -215,9 +215,28 @@ When decoding runs out of GPU memory, the transcribe step retries with half the 
 
 Seconds measured with `time.perf_counter` around each step, including model loading. The models are loaded again for every clip. `seconds` of a clip and of `total` is the sum of the three steps, not the wall time of the run.
 
+The `transcribe` step also times two of its parts, for both ASR backends:
+
+| JSON key | Column | Meaning |
+| --- | --- | --- |
+| `asr_load_seconds` | `asr_load_s` | Loading the Whisper model. The first load of a run also includes importing the ASR library |
+| `asr_decode_seconds` | `asr_decode_s` | Decoding the VAD spans, including [batch size fallback](#asr-batch-size-fallback) retries |
+
+They do not add up to the `transcribe` step seconds, which also cover reading the audio, the VAD and the cleanup. In `total` each is the sum over the clips, and `null` unless every clip has it. Both are unknown with `--translate-only`.
+
 ### Realtime factor
 
-The bench reads the length of the extracted audio of each clip (`audio_seconds`, with `soundfile`, rounded to 3 decimals) and measures the factor as audio seconds divided by step seconds, for `transcribe`, `translate` and for the clip's `seconds` (`total`; it includes `extract_audio`). 10 means the step needs a tenth of the audio length. In the `TOTAL` row the audio seconds of all clips are divided by the summed step seconds. A factor is `null` (`unknown` in the block) when the audio length is unknown, for example with `--translate-only` (no audio is extracted) or when the file cannot be read, or when the step time is 0. `TOTAL` has no audio length unless every clip has one.
+The bench reads the length of the extracted audio of each clip (`audio_seconds`, with `soundfile`, rounded to 3 decimals) and measures each factor as audio seconds divided by processing seconds. 10 means the processing needs a tenth of the audio length.
+
+| JSON key in `realtime` | Column | Divided by |
+| --- | --- | --- |
+| `transcribe` | `rt_transcribe` | `asr_decode_seconds` |
+| `translate` | `rt_translate` | Seconds of the `translate` step |
+| `total` | `rt_total` | `seconds` of the clip (all three steps, model loading included) |
+
+The ASR factor leaves out the model load because the bench loads the model for every clip: on short clips the load is a large and varying share of the step time, while an episode loads it only once. A `transcribe` factor from a result file without `asr_decode_seconds` was computed on the step seconds, so do not compare the two.
+
+In the `TOTAL` row the audio seconds of all clips are divided by the summed processing seconds. A factor is `null` (`unknown` in the block) when the audio length is unknown, for example with `--translate-only` (no audio is extracted) or when the file cannot be read, or when the divisor is unknown or 0. `TOTAL` has no audio length unless every clip has one.
 
 Each preset also gets one derived line in the summary: `minutes per 24-min episode` is 24 minutes divided by the measured `total` realtime factor, in minutes. It is derived from the clips of this run, not measured on an episode. The clip times include loading the models for every clip (see [Runtime](#runtime)), so it is an upper-side estimate for a longer file.
 
