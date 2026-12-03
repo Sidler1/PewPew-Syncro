@@ -107,11 +107,37 @@ def test_translates_one_to_one_and_unloads_model(monkeypatch):
     assert payload == {"model": "translategemma:12b", "keep_alive": 0}
 
 
-def test_second_batch_gets_previous_segments_as_context(monkeypatch):
-    fake = FakeOllama(monkeypatch, numbered_translation)
-    run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
-    second = fake.calls[1][1]["messages"][0]["content"]
-    assert "1. t12\n2. t13\n3. t14\n4. t15" in second
+def context_block(*numbers):
+    lines = "".join(f"t{i} = de:t{i}\n" for i in numbers)
+    return f"Previous lines (already translated, do not repeat):\n{lines}"
+
+
+def test_second_batch_gets_previous_translations_as_context_and_numbers_only_new_lines(monkeypatch):
+    fake = FakeOllama(monkeypatch, numbered_translation)  # answers exactly the numbered lines
+    result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
+    first, second = chat_prompts(fake)
+    assert "Previous lines" not in first
+    head, lines = second.split("\n\n\n")
+    assert f"commentary. {context_block(12, 13, 14)}Please translate" in head
+    assert lines == "1. t15\n2. t16\n3. t17\n4. t18\n5. t19"
+    assert [s.text for s in result.translated_segments] == [f"de:t{i}" for i in range(20)]
+    assert result.translate_stats == TranslateStats(batches=2, requests=2)
+
+
+def test_context_is_dropped_oldest_first_and_before_glossary_entries():
+    previous = [(name, name[0] * 600) for name in ("old", "mid", "new")]
+
+    def prompt(terms=()):
+        result = translate.build_prompt(["a"], "translategemma:12b", "ja", "de", terms, previous=previous)
+        assert len(result) <= translate.INPUT_LIMIT_CHARS
+        return result
+
+    without_terms = prompt()
+    assert "old = " not in without_terms
+    assert without_terms.index("mid = ") < without_terms.index("new = ")
+    with_term = prompt([("term", "x" * 1200)])
+    assert "term = " in with_term
+    assert "Previous lines" not in with_term
 
 
 def test_falls_back_to_single_segments_on_mismatch(monkeypatch):
@@ -193,8 +219,8 @@ def test_unparsable_batch_is_retried_in_halves_with_their_own_context(monkeypatc
     with caplog.at_level(logging.WARNING, logger=translate.log.name):
         result = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)])
     prompts = chat_prompts(fake)
-    assert [line_count(p) for p in prompts] == [15, 8, 10, 8]
-    assert "1. t5\n2. t6\n3. t7\n4. t8" in prompts[2]
+    assert [line_count(p) for p in prompts] == [15, 8, 7, 5]
+    assert context_block(5, 6, 7) in prompts[2]  # translated by the first half
     assert [s.text for s in result.translated_segments] == [f"de:t{i}" for i in range(20)]
     assert result.translate_stats == TranslateStats(batches=2, half_retries=1, requests=4)
     assert len(caplog.records) == 1
@@ -209,7 +235,10 @@ def test_halves_that_fail_too_go_line_by_line(monkeypatch, caplog):
     fake = FakeOllama(monkeypatch, reply)
     with caplog.at_level(logging.WARNING, logger=translate.log.name):
         result = run_step([Segment(i, i + 1, f"t{i}") for i in range(4)])
-    assert [line_count(p) for p in chat_prompts(fake)] == [4, 2, 1, 1, 4, 1, 1]
+    prompts = chat_prompts(fake)
+    assert [line_count(p) for p in prompts] == [4, 2, 1, 1, 2, 1, 1]
+    assert context_block(0, 1) in prompts[4]  # the second half
+    assert context_block(0, 1, 2) in prompts[-1]  # a single line
     assert [s.text for s in result.translated_segments] == [f"de:t{i}" for i in range(4)]
     assert result.translate_stats == TranslateStats(batches=1, half_retries=1, line_fallbacks=2, requests=7)
     stages = ["half-size" in r.getMessage() for r in caplog.records]
@@ -379,7 +408,7 @@ def test_glossary_block_only_for_batches_with_matching_terms(monkeypatch, tmp_pa
     texts = ["鬼が来た"] + [f"t{i}" for i in range(1, 20)]
     first, second = prompts_with_glossary(monkeypatch, tmp_path, texts, "鬼 = Oni\n犬 = Hund\n")
     assert "鬼 = Oni" in first and "犬" not in first
-    assert "=" not in second.split("\n\n\n", 1)[0]
+    assert translate.GLOSSARY_TITLE not in second
 
 
 def test_glossary_term_in_context_segments_is_included(monkeypatch, tmp_path):
