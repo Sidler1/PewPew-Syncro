@@ -10,7 +10,7 @@ import pytest
 from pewpew_syncro.config import Config
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.base import PipelineContext, Segment
-from pewpew_syncro.tools import GpuMemoryError
+from pewpew_syncro.tools import GpuMemoryError, ToolError
 
 
 def fake_torch(monkeypatch, available):
@@ -264,6 +264,58 @@ def test_ctranslate2_falls_back_to_transformers_on_rocm(monkeypatch, caplog):
 )
 def test_ct2_compute_type_follows_the_preset(preset, device, expected):
     assert asr.ct2_compute_type(Config(input_video=Path("a.mp4"), preset=preset), device) == expected
+
+
+def fake_empty_cache(monkeypatch):
+    """A huggingface_hub that has no model cached; returns the repositories asked for."""
+    asked = []
+
+    def snapshot_download(repo, **kwargs):
+        asked.append(repo)
+        raise FileNotFoundError(repo)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=snapshot_download))
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("backend", "model", "example"),
+    [
+        ("ctranslate2", "medium", "Systran/faster-whisper-medium"),
+        ("transformers", "medium", "openai/whisper-medium"),
+        ("transformers", "large-v3", "openai/whisper-medium"),
+    ],
+)
+def test_a_size_name_as_asr_model_asks_for_a_repository_id(monkeypatch, backend, model, example):
+    asked = fake_empty_cache(monkeypatch)
+    fake_torch_version(monkeypatch, hip=None)
+    with pytest.raises(ToolError) as err:
+        asr.check_asr_model(Config(input_video=Path("a.mp4"), asr_backend=backend, asr_model=model))
+    message = str(err.value)
+    assert f"'{model}'" in message and "repository id" in message and example in message
+    assert "fetch-models" not in message
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    ("model", "repo"),
+    [("large-v3", "Systran/faster-whisper-large-v3"), ("large-v3-turbo", "mobiuslabsgmbh/faster-whisper-large-v3-turbo")],
+)
+def test_the_preset_size_names_still_select_their_ctranslate2_repository(monkeypatch, model, repo):
+    asked = fake_empty_cache(monkeypatch)
+    fake_torch_version(monkeypatch, hip=None)
+    with pytest.raises(ToolError, match="is not downloaded"):
+        asr.check_asr_model(Config(input_video=Path("a.mp4"), asr_backend="ctranslate2", asr_model=model))
+    assert asked == [repo]
+
+
+def test_a_local_model_directory_without_a_slash_is_accepted(monkeypatch, tmp_path):
+    asked = fake_empty_cache(monkeypatch)
+    fake_torch_version(monkeypatch, hip=None)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "medium").mkdir()
+    asr.check_asr_model(Config(input_video=Path("a.mp4"), asr_backend="ctranslate2", asr_model="medium"))
+    assert asked == []
 
 
 def fake_faster_whisper(monkeypatch, found):

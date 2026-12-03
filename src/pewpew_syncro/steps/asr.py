@@ -34,7 +34,7 @@ HALLUCINATION_GUARDS = {
 _CT2_GUARD_NAMES = {"condition_on_prev_tokens": "condition_on_previous_text", "logprob_threshold": "log_prob_threshold"}
 # transformers takes the ratio over token ids (1.35), faster-whisper over UTF-8 text (its default 2.4).
 _CT2_GUARD_VALUES = {"compression_ratio_threshold": 2.4}
-# Other model ids are passed on unchanged (a faster-whisper size name or a CTranslate2 repository).
+# Other model ids are passed on unchanged (a CTranslate2 repository or local directory).
 _CT2_MODELS = {"openai/whisper-large-v3": "large-v3", "openai/whisper-large-v3-turbo": "large-v3-turbo"}
 # The Hugging Face repositories behind those faster-whisper names.
 _CT2_REPOS = {"large-v3": "Systran/faster-whisper-large-v3", "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo"}
@@ -178,11 +178,18 @@ def resolve_backend(config: Config) -> str:
 
 
 def model_repo(backend: str, model: str) -> str:
-    """The Hugging Face repository that holds `model` for the backend."""
-    if backend != "ctranslate2":
-        return model
-    name = _CT2_MODELS.get(model, model)
-    return _CT2_REPOS.get(name, name)
+    """The Hugging Face repository or local directory that holds `model` for the backend."""
+    repo = model
+    if backend == "ctranslate2":
+        name = _CT2_MODELS.get(model, model)
+        repo = _CT2_REPOS.get(name, name)
+    if "/" not in repo and not Path(repo).is_dir():
+        example = "Systran/faster-whisper-medium" if backend == "ctranslate2" else "openai/whisper-medium"
+        raise _fail(
+            f"'{model}' is neither a Whisper repository id nor a local model directory.",
+            f"pass a Hugging Face repository id to --asr-model, for example '{example}'.",
+        )
+    return repo
 
 
 def asr_models(backends: Iterable[str] = ASR_BACKENDS) -> list[tuple[str, str]]:
