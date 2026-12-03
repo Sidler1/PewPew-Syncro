@@ -131,17 +131,19 @@ class OutOfMemoryError(RuntimeError):
     """Stands in for torch.OutOfMemoryError, which the code recognises by name."""
 
 
-def test_transcribe_turns_a_torch_out_of_memory_into_a_project_error(monkeypatch):
+@pytest.mark.parametrize(("beams", "suggested"), [(1, False), (5, True)])
+def test_transcribe_turns_a_torch_out_of_memory_into_a_project_error(monkeypatch, beams, suggested):
     def oom(*args):
         raise OutOfMemoryError("CUDA out of memory. Tried to allocate 2.00 GiB")
 
     step, context, released = run_transcribe(monkeypatch, oom)
     with pytest.raises(GpuMemoryError) as caught:
-        step().run(replace(context, config=Config(input_video=Path("a.mp4"), asr_batch_size=3)))
+        step().run(replace(context, config=Config(input_video=Path("a.mp4"), asr_batch_size=1, asr_num_beams=beams)))
     message = str(caught.value)
     assert "transcribe step" in message and "openai/whisper-large-v3" in message
-    assert "preset best" in message and "batch size 3" in message
-    assert "--preset fast" in message and "--asr-beams 1" in message
+    assert "preset best" in message and "batch size 1" in message
+    assert "--preset fast" in message and "free GPU memory" in message
+    assert ("--asr-beams 1" in message) is suggested and ("--asr-beams" in message) is suggested
     assert "--asr-batch-size" not in message
     assert isinstance(caught.value.__cause__, OutOfMemoryError)
     assert released == [True]

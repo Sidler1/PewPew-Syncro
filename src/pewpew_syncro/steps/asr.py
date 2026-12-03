@@ -416,7 +416,7 @@ def _is_out_of_memory(err: Exception) -> bool:
 
 def _memory_error(config: Config, decoding: bool) -> GpuMemoryError:
     options = ["--preset fast"] if config.preset != "fast" else []
-    if decoding:
+    if decoding and config.asr_num_beams > 1:
         options.append("--asr-beams 1")
     run_with = f"run with {' or '.join(options)}, or " if options else ""
     return _fail(
