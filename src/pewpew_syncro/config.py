@@ -88,5 +88,9 @@ class Config:
         return self.output_dir / f"{self.input_video.stem}.{self.target_lang}.srt"
 
     @property
+    def source_srt_path(self) -> Path:
+        return self.output_dir / f"{self.input_video.stem}.{self.source_lang}.srt"
+
+    @property
     def output_video(self) -> Path:
         return self.output_dir / f"{self.input_video.stem}.{self.target_lang}{self.input_video.suffix}"
