@@ -18,7 +18,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--source-lang` | `ja` | Spoken language (Whisper language code) |
 | `--target-lang` | `de` | Subtitle language |
 | `--preset` | `best` | `best` or `fast`, see [Presets](#presets); the four options below override it |
-| `--asr-model` | preset | Hugging Face Whisper checkpoint |
+| `--asr-model` | preset | Whisper model: a Hugging Face repository id or a local directory, see [Models](#models) |
 | `--asr-beams` | preset | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | preset | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | preset | Ollama model tag |
@@ -50,7 +50,7 @@ A setting given on the command line replaces the value of the preset; the others
 | `transformers` (default) | Hugging Face transformers on torch | NVIDIA, AMD and CPU |
 | `ctranslate2` | faster-whisper on CTranslate2 | NVIDIA (the `cuda` extra) and CPU |
 
-ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs a warning and falls back. The `ctranslate2` backend uses `float16` for `best`, `int8_float16` for `fast` and `int8` on the CPU. `openai/whisper-large-v3` and `openai/whisper-large-v3-turbo` map to the faster-whisper models `large-v3` and `large-v3-turbo`; any other `--asr-model` is passed on unchanged and must be a faster-whisper name or a CTranslate2 repository. The web interface always uses the default.
+ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs a warning and falls back. The `ctranslate2` backend uses `float16` for `best`, `int8_float16` for `fast` and `int8` on the CPU. `openai/whisper-large-v3` and `openai/whisper-large-v3-turbo` map to the faster-whisper models `large-v3` and `large-v3-turbo`, and these two names are accepted too; any other `--asr-model` must be the repository id of a CTranslate2 model (for example `Systran/faster-whisper-medium`) or a local directory. The web interface always uses the default.
 
 #### Batch size on ctranslate2
 
@@ -106,7 +106,7 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 
 `pewpew-syncro-fetch-models` downloads the Whisper models of both presets for every installed ASR backend (the ctranslate2 ones only with the `cuda` extra) and runs `ollama pull` for both translation models. It prints one line per model, keeps going when one fails and exits with 1 then. Silero VAD ships inside the `silero-vad` package. After it, runs are offline for Whisper: the pipeline and the benchmark load it from the local Hugging Face cache and never download. When a model is missing they fail before any work with `Whisper model '<id>' is not downloaded` and the fix `run pewpew-syncro-fetch-models`. The hosts the download needs are listed in the install guides ([CUDA](install-cuda.md#network-access-during-setup), [ROCm](install-rocm.md#network-access-during-setup)).
 
-- **ASR:** any Hugging Face Whisper checkpoint, for example `openai/whisper-large-v3-turbo` (about 1.6x faster, slightly worse) or `kotoba-tech/kotoba-whisper-v2.2`. The presets' models come from `pewpew-syncro-fetch-models`; any other checkpoint must be downloaded once with `uv run --extra <extra> python -c "from huggingface_hub import snapshot_download; snapshot_download('<id>', allow_patterns=['*.json', '*.txt', 'model.safetensors', 'model-*.safetensors'])"`, because runs do not download. The patterns skip the other weight formats of a repository; leave them out for a checkpoint without safetensors weights. For a CTranslate2 repository (`--asr-backend ctranslate2`) use `['config.json', 'preprocessor_config.json', 'model.bin', 'tokenizer.json', 'vocabulary.*']`.
+- **ASR:** any Hugging Face Whisper checkpoint, for example `openai/whisper-large-v3-turbo` (about 1.6x faster, slightly worse) or `kotoba-tech/kotoba-whisper-v2.2`. `--asr-model` takes the repository id (with the `/`) or a local model directory; a size name such as `medium` is rejected, and only the [`ctranslate2` backend](#asr-backend) also knows `large-v3` and `large-v3-turbo`. The presets' models come from `pewpew-syncro-fetch-models`; any other checkpoint must be downloaded once with `uv run --extra <extra> python -c "from huggingface_hub import snapshot_download; snapshot_download('<id>', allow_patterns=['*.json', '*.txt', 'model.safetensors', 'model-*.safetensors'])"`, because runs do not download. The patterns skip the other weight formats of a repository; leave them out for a checkpoint without safetensors weights. For a CTranslate2 repository (`--asr-backend ctranslate2`) use `['config.json', 'preprocessor_config.json', 'model.bin', 'tokenizer.json', 'vocabulary.*']`.
 - **Translation:** any Ollama tag you pulled, for example `gemma4:12b` or `qwen3:14b`. Run `ollama pull <tag>` first. `qwen3.5:9b` (`best`) and `translategemma:4b` (`fast`) are the defaults; models other than `translategemma` get a prompt that asks for numbered lines. When the model does not return the expected numbered lines for a batch, the batch is retried once as two halves, then line by line; each step logs a warning. The counts are in the [benchmark report](benchmarks/bench.md#translation-counts).
 
 ```bash
@@ -244,7 +244,8 @@ Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the
 | `Ollama is not installed` | Install Ollama (step 3 of the install guide), then run `ollama serve`. |
 | `Ollama is installed but not reachable at ...` | Start it with `ollama serve` or `systemctl start ollama`. If it listens elsewhere, set `OLLAMA_HOST`. |
 | `Could not list Ollama models` | Restart Ollama. |
-| `Whisper model '...' is not downloaded` | Run `pewpew-syncro-fetch-models`; it downloads the models of both presets. |
+| `'...' is neither a Whisper repository id nor a local model directory` | `--asr-model` got a value without `/` that is not an existing directory, such as the size name `medium`. Pass a repository id (`openai/whisper-medium`, on `ctranslate2` `Systran/faster-whisper-medium`) and download it once (see [Models](#models)). |
+| `Whisper model '...' is not downloaded` | Run `pewpew-syncro-fetch-models`; it downloads the models of both presets. Download any other `--asr-model` once as shown in [Models](#models). |
 | `Ollama model '...' is not available` | Run `ollama pull <model>` with the tag from the message. |
 | `The GPU ran out of memory in the transcribe step (model ..., preset ..., batch size ...)` | Whisper did not fit the card (CUDA and ROCm, both ASR backends). Run with `--preset fast` or `--asr-batch-size 1` (see [VRAM on 16 GB cards](#vram-on-16-gb-cards)), or close other programs that use the GPU. The web interface shows the same message on the failed job. |
 | `Ollama runs '...' partly on the CPU (... GiB of ... GiB in VRAM), so translation is slow.` | A warning, not an error: the translation model does not fit into the free VRAM. Run with `--preset fast` or close other programs that use the GPU (see [Translation model and CPU offload](#translation-model-and-cpu-offload)). |
