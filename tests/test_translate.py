@@ -313,6 +313,36 @@ def test_other_http_error_keeps_its_text_without_a_memory_hint(monkeypatch):
     assert "--preset fast" not in str(raised.value)
 
 
+def refuse_connection(*args):
+    raise urllib.error.URLError(ConnectionRefusedError())
+
+
+def time_out(*args):
+    raise TimeoutError("timed out")
+
+
+@pytest.mark.parametrize("chat", [refuse_connection, time_out])
+def test_unanswered_chat_names_model_host_batch_timeout_and_fix(monkeypatch, chat):
+    FakeOllama(monkeypatch, chat)
+    with pytest.raises(translate.TranslationError) as raised:
+        run_step([Segment(0, 1, "a"), Segment(1, 2, "b")])
+    message = str(raised.value)
+    assert "'translategemma:12b'" in message and "http://x:1" in message
+    assert "batch of 2 lines" in message and "timeout 600 s" in message
+    assert "`ollama serve`" in message and "--preset fast" in message
+    assert isinstance(raised.value.__cause__, (urllib.error.URLError, TimeoutError))
+
+
+def test_failing_unload_is_logged_and_keeps_the_chat_error(monkeypatch, caplog):
+    FakeOllama(monkeypatch, numbered_translation)
+    monkeypatch.setattr(translate, "_post_json", refuse_connection)  # chat and unload
+    with caplog.at_level(logging.WARNING, logger=translate.log.name):
+        with pytest.raises(translate.TranslationError, match="batch of 1 lines"):
+            run_step([Segment(0, 1, "a")])
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+    assert "Could not unload 'translategemma:12b'" in caplog.records[0].getMessage()
+
+
 def prompts_with_glossary(monkeypatch, tmp_path, texts, glossary_text):
     path = tmp_path / "g.txt"
     path.write_text(glossary_text, encoding="utf-8")

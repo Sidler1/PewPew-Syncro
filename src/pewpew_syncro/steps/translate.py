@@ -128,7 +128,8 @@ def _post_json(url: str, payload: dict) -> dict:
         return json.load(response)
 
 
-def _chat(base: str, model: str, prompt: str) -> str:
+def _chat(base: str, model: str, prompt: str, batch_size: int | None = None) -> str:
+    """The model's reply; `batch_size` is the number of subtitle lines in the prompt, for errors."""
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -137,18 +138,32 @@ def _chat(base: str, model: str, prompt: str) -> str:
         "options": {"temperature": 0, "num_ctx": NUM_CTX},
     }
     try:
-        reply = _post_json(f"{base}/api/chat", payload)
-    except urllib.error.HTTPError as err:
-        body = _error_body(err)
-        # Models without a thinking mode reject the `think` field.
-        if err.code != 400 or "think" not in body:
-            raise _chat_error(model, err, body) from err
-        del payload["think"]
         try:
             reply = _post_json(f"{base}/api/chat", payload)
-        except urllib.error.HTTPError as retry:
-            raise _chat_error(model, retry, _error_body(retry)) from retry
+        except urllib.error.HTTPError as err:
+            body = _error_body(err)
+            # Models without a thinking mode reject the `think` field.
+            if err.code != 400 or "think" not in body:
+                raise _chat_error(model, err, body) from err
+            del payload["think"]
+            try:
+                reply = _post_json(f"{base}/api/chat", payload)
+            except urllib.error.HTTPError as retry:
+                raise _chat_error(model, retry, _error_body(retry)) from retry
+    except (urllib.error.URLError, TimeoutError) as err:  # outside, so that it covers the retry too
+        raise _connection_error(base, model, batch_size, err) from err
     return reply["message"]["content"]
+
+
+def _connection_error(base: str, model: str, batch_size: int | None, err: OSError) -> TranslationError:
+    reason = getattr(err, "reason", err)
+    batch = f"batch of {batch_size} lines, " if batch_size else ""
+    problem = (
+        f"Ollama at {base} did not answer the request for '{model}' "
+        f"({batch}timeout {REQUEST_TIMEOUT_S} s): {str(reason) or type(reason).__name__}"
+    )
+    fix = "check that `ollama serve` is running; with --preset fast the model answers faster."
+    return TranslationError(fail_message(problem, fix))
 
 
 def _error_body(err: urllib.error.HTTPError) -> str:
@@ -191,7 +206,7 @@ class _Translator:
             texts, self.model, self.source, self.target, glossary.select(self.terms, texts), names
         )
         self.stats.requests += 1
-        return _chat(self.base, self.model, prompt)
+        return _chat(self.base, self.model, prompt, len(texts))
 
     def batch(self, start: int, end: int, halve: bool = True) -> list[str]:
         """Translate `sources[start:end]`; the preceding context lines go along but are dropped."""
@@ -293,7 +308,13 @@ class Translate:
                 if start == 0:
                     _warn_if_offloaded(base, config.translation_model)
         finally:
-            unload_model(base, config.translation_model)
+            try:
+                unload_model(base, config.translation_model)
+            except Exception as err:  # noqa: BLE001 - must not replace the first error
+                log.warning(
+                    "Could not unload '%s' from Ollama (%s); run `ollama stop %s`.",
+                    config.translation_model, err, config.translation_model,
+                )
         translated_segments = [
             Segment(segment.start, segment.end, text) for segment, text in zip(spoken, translated, strict=True)
         ]
