@@ -13,6 +13,8 @@ from pewpew_syncro.tools import ToolError
 
 TRANSFORMERS = ["openai/whisper-large-v3", "openai/whisper-large-v3-turbo"]
 CTRANSLATE2 = ["Systran/faster-whisper-large-v3", "mobiuslabsgmbh/faster-whisper-large-v3-turbo"]
+TRANSFORMERS_FILES = ["*.json", "*.txt", "model.safetensors", "model-*.safetensors"]
+CTRANSLATE2_FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
 
 
 def fake_hub(monkeypatch, fail=()):
@@ -51,7 +53,9 @@ def test_fetch_downloads_all_models_and_pulls_ollama(monkeypatch, capsys):
     hub = fake_hub(monkeypatch)
     pulls = fake_ollama(monkeypatch)
     assert fetch.main([]) == 0
-    assert [repo for repo, _ in hub] == TRANSFORMERS + CTRANSLATE2
+    assert hub == [(repo, {"allow_patterns": TRANSFORMERS_FILES}) for repo in TRANSFORMERS] + [
+        (repo, {"allow_patterns": CTRANSLATE2_FILES}) for repo in CTRANSLATE2
+    ]
     assert pulls == [["ollama", "pull", "qwen3.5:9b"], ["ollama", "pull", "translategemma:4b"]]
     assert "[6/6]" in capsys.readouterr().out
 
@@ -87,14 +91,15 @@ def test_missing_model_names_the_model_and_the_fetch_command(monkeypatch):
         asr.check_asr_model(Config(input_video=Path("a.mp4"), preset="fast"))
     assert "openai/whisper-large-v3-turbo" in str(err.value)
     assert "pewpew-syncro-fetch-models" in str(err.value)
-    assert hub == [("openai/whisper-large-v3-turbo", {"local_files_only": True})]
+    assert hub == [("openai/whisper-large-v3-turbo", {"local_files_only": True, "allow_patterns": TRANSFORMERS_FILES})]
 
 
 def test_ctranslate2_check_names_the_ctranslate2_repository(monkeypatch):
-    fake_hub(monkeypatch, fail=CTRANSLATE2)
+    hub = fake_hub(monkeypatch, fail=CTRANSLATE2)
     monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(version=types.SimpleNamespace(hip=None)))
     with pytest.raises(ToolError, match="Systran/faster-whisper-large-v3"):
         asr.check_asr_model(Config(input_video=Path("a.mp4"), asr_backend="ctranslate2"))
+    assert hub == [(CTRANSLATE2[0], {"local_files_only": True, "allow_patterns": CTRANSLATE2_FILES})]
 
 
 def test_downloaded_model_passes_the_check(monkeypatch):

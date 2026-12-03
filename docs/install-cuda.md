@@ -83,7 +83,7 @@ The first command must print a CUDA version, `True` and your GPU name. `ollama l
 uv run --extra cuda pewpew-syncro-fetch-models
 ```
 
-This downloads the Whisper models of both presets for both ASR backends (transformers and ctranslate2) from Hugging Face (about 3 GB each) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
+This downloads the Whisper models of both presets for both ASR backends (transformers and ctranslate2) from Hugging Face (whisper-large-v3: about 3.1 GB, whisper-large-v3-turbo: about 1.6 GB, and the same again for their ctranslate2 conversions) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
 
 ## ASR backend (ctranslate2)
 
