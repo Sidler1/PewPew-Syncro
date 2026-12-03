@@ -119,7 +119,7 @@ uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 
 `--translation-context N` (`Config.translation_context`, also a [benchmark](benchmarks/bench.md) option) passes the N lines before a request, with their translations, to the translation model. The default is `0` for both presets: no earlier lines are sent. N must not be negative. The web interface always uses the default.
 
-It is off because the measurement of 2026-12-03 with 3 lines lowered the total chrF (`best` 56.82 → 54.61, `fast` 51.65 → 51.40), and `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). Set N above 0 to measure it again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
+It is off because in the measurements of 2026-12-03 3 lines scored a lower total chrF than off (`best` 54.61 against 55.90, `fast` 51.40 against 51.90), and with them `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). Off does not reach the 56.82 of `best` with the earlier code, which sent only the preceding Japanese lines. Set N above 0 to measure it again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
 
 ### Larger translation model
 
