@@ -112,8 +112,11 @@ def _probe(fn: Callable[[], str]) -> str:
         return UNKNOWN
 
 
-def collect_system_info(ollama_host: str | None = None) -> dict[str, str]:
-    """Collect the facts a bench report needs; never raises, undetectable values are "unknown"."""
+def collect_system_info(ollama_host: str | None = None, ollama: bool = True) -> dict[str, str]:
+    """Collect the facts a bench report needs; never raises, undetectable values are "unknown".
+
+    With `ollama` False the server is not asked for its version.
+    """
     host = ollama_host or os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST
     try:
         gpu = _gpu()
@@ -133,5 +136,5 @@ def collect_system_info(ollama_host: str | None = None) -> dict[str, str]:
         "cpu_cores": _probe(_cpu_cores),
         "ram_total": _probe(_ram_total),
         "os": _probe(lambda: f"{platform.system()} {platform.release()}"),
-        "ollama": _probe(lambda: tools.ollama_version(host)),
+        "ollama": _probe(lambda: tools.ollama_version(host)) if ollama else UNKNOWN,
     }
