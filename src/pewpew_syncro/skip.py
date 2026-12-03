@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 KINDS = ("opening", "ending")
 # Where a range comes from, best first: a range of a better source replaces those of the others.
 SOURCES = ("manual", "chapter", "auto")
+# Shortest speech piece kept after a cut (Silero's default min_speech_duration_ms); Whisper hallucinates on less.
+MIN_PIECE_SECONDS = 0.25
 
 
 @dataclass(frozen=True)
@@ -84,7 +86,7 @@ def resolve(found: Iterable[SkipRange]) -> list[SkipRange]:
 
 
 def clip_spans(spans: Iterable[tuple[float, float]], ranges: Sequence[SkipRange]) -> list[tuple[float, float]]:
-    """The parts of the speech spans outside the ranges; times stay absolute."""
+    """The parts of the speech spans outside the ranges, without tiny leftovers of a cut; times stay absolute."""
     clipped: list[tuple[float, float]] = []
     for span in spans:
         pieces = [span]
@@ -106,7 +108,7 @@ def _outside(start: float, end: float, skip: SkipRange) -> list[tuple[float, flo
         parts.append((start, skip.start))
     if skip.end < end:
         parts.append((skip.end, end))
-    return parts
+    return [(first, last) for first, last in parts if last - first >= MIN_PIECE_SECONDS]
 
 
 def drop_segments(segments: Iterable[Segment], ranges: Sequence[SkipRange]) -> list[Segment]:

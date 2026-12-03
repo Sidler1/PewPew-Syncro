@@ -60,6 +60,10 @@ def test_clip_spans_keeps_both_sides_of_a_range_inside_one_span():
     assert skip.clip_spans([(0.0, 30.0)], [SkipRange(10, 20, "opening", "auto")]) == [(0.0, 10), (20, 30.0)]
 
 
+def test_clip_spans_drops_tiny_pieces_of_a_cut_but_keeps_short_uncut_spans():
+    assert skip.clip_spans([(9.9, 40.0), (50.0, 50.1)], [OPENING]) == [(50.0, 50.1)]
+
+
 def test_drop_segments_inside_a_range_only():
     segments = [Segment(5, 8, "before"), Segment(12, 15, "inside"), Segment(38, 50, "mostly after"), Segment(41, 44, "after")]
     assert [s.text for s in skip.drop_segments(segments, [OPENING])] == ["before", "mostly after", "after"]
