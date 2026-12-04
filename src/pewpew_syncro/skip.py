@@ -15,7 +15,8 @@ if TYPE_CHECKING:
 KINDS = ("opening", "ending")
 # Where a range comes from, best first: a range of a better source replaces those of the others.
 SOURCES = ("manual", "chapter", "auto")
-# Shortest speech piece kept after a cut (Silero's default min_speech_duration_ms); Whisper hallucinates on less.
+# Shortest piece kept after a cut or at the end of fixed windows (Silero's default min_speech_duration_ms);
+# Whisper hallucinates on less.
 MIN_PIECE_SECONDS = 0.25
 
 
