@@ -54,7 +54,7 @@ class Config:
     vad_threshold: float = 0.5
     vad_pad_ms: int = 30
     # Speech spans at most this many seconds apart are decoded as one window, 0 = off.
-    vad_merge_gap_s: float = 0.0
+    vad_merge_gap_s: float = 1.0
     ollama_host: str = field(default_factory=_default_ollama_host)
     # "cuda" also selects the ROCm build of PyTorch.
     device: str = "cuda"
