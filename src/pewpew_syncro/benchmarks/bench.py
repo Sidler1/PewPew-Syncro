@@ -1,4 +1,4 @@
-"""Run stage 1 (extract audio, transcribe, translate) on the fetched clips and measure it, or sweep the VAD alone."""
+"""Run stage 1 (extract audio, transcribe, translate) or only its ASR on the fetched clips and measure it, or sweep the VAD."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -33,11 +34,12 @@ from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.steps import asr
+from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Step, TranslateStats
 from pewpew_syncro.steps.ffmpeg import ExtractAudio
 from pewpew_syncro.steps.subtitles import render_srt
 from pewpew_syncro.steps.translate import TIMING_FIELDS
-from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
+from pewpew_syncro.tools import _base_url, _get_json, _normalize_model, check_ffmpeg
 from pewpew_syncro.vocalization import SPEECH
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
@@ -46,7 +48,8 @@ OWN_VIDEO_SUFFIXES = (".mp4", ".mkv", ".webm")
 GIB = 2**30
 DEFAULT_VRAM_LIMIT_GB = 8.0
 TRANSLATE_COLUMNS = {"batch": "batches", "half": "half_retries", "fb": "line_fallbacks", "req": "requests"}
-STAGE_ONE = ("extract_audio", "transcribe", "translate")
+ASR_STEPS = ("extract_audio", "transcribe")
+STAGE_ONE = (*ASR_STEPS, "translate")
 UNMATCHED_CLASSES = {"no VAD span": "no_vad_span", "span, empty text": "empty_span", "text, unmatched": "text_unmatched"}
 FILTER_COUNTS = ("dropped", "shortened")  # segments the post-ASR hallucination filter removed or collapsed
 TORCH_STEPS = frozenset({"transcribe"})
@@ -331,30 +334,38 @@ def classify_unmatched(ref_cues: list[Segment], hyp_segments: list[Segment], sta
     return counts
 
 
+def asr_pipeline(config: Config) -> Pipeline:
+    """The ASR steps with only their own checks, so Ollama is never asked."""
+    return Pipeline([ExtractAudio(), Transcribe()], checks=[check_ffmpeg, partial(check_asr_model, config)])
+
+
 def benchmark_clip(
     clip: ClipInput,
     config: Config,
     limit_bytes: int,
-    build_pipeline: PipelineFactory = default_pipeline,
+    build_pipeline: PipelineFactory | None = None,
     meter: MeterFactory = vram_meter,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[int, int, str], None] | None = None,
     translate_only: bool = False,
     srt_dir: Path | None = None,
+    asr_only: bool = False,
 ) -> ClipResult:
     """Run the stage 1 steps of the pipeline on one clip and compare with its references.
 
     With `translate_only` only the translate step runs, on the clip's ja.srt cues; CER and timing
     then compare the reference with itself, and the vocalization score of the ASR is left out.
+    With `asr_only` only the ASR steps run, by default those of `asr_pipeline`, and chrF is left out.
     With `srt_dir` the timed ja and de hypothesis is written there, also when a step fails.
     """
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
         clip_config = dataclasses.replace(
             config, input_video=clip.video, output_dir=Path(scratch), glossary_path=clip.glossary
         )
-        pipeline = build_pipeline(clip_config)
+        build = build_pipeline or (asr_pipeline if asr_only else default_pipeline)
+        pipeline = build(clip_config)
         steps: list[StepResult] = []
-        wanted = ("translate",) if translate_only else STAGE_ONE
+        wanted = ("translate",) if translate_only else ASR_STEPS if asr_only else STAGE_ONE
         latest: list[PipelineContext] = []
         measured = [
             MeasuredStep(step, steps, meter, limit_bytes, clock, latest.append)
@@ -376,7 +387,7 @@ def benchmark_clip(
         steps=steps,
         ja_ref=_join(clip.ja),
         ja_hyp=_join(context.segments),
-        de_ref=_join(clip.de),
+        de_ref="" if asr_only else _join(clip.de),  # without a reference chrF is n/a
         de_hyp=_join(context.translated_segments),
         timing=timing_deviation(clip.ja, context.segments),
         translate=context.translate_stats,
@@ -666,14 +677,17 @@ def build_report(
     glossary: bool = False,
     translate_only: bool = False,
     system: dict[str, str] | None = None,
+    asr_only: bool = False,
 ) -> dict[str, Any]:
     settings = dataclasses.asdict(config)
     for per_clip in ("input_video", "output_dir", "glossary_path", "series_id", "library_path"):
         del settings[per_clip]
     total = total_section(results) if results else None
+    # Without a GPU in torch, speech recognition falls back to the CPU whatever `device` asks for.
+    asr_device = None if translate_only else config.device if backend.get("gpu") else "cpu"
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
-        "settings": {**settings, "glossary": glossary, "translate_only": translate_only, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
+        "settings": {**settings, "asr_device": asr_device, "glossary": glossary, "translate_only": translate_only, "asr_only": asr_only, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
         "backend": backend,
         "system": system or {},
         "clips": {result.name: clip_section(result) for result in results},
@@ -710,11 +724,13 @@ def _seconds_cell(value: float | None) -> str:
     return "unknown" if value is None else f"{value:.1f}"
 
 
-def _speed_table(sections: dict[str, dict[str, Any]]) -> str:
+def _speed_table(sections: dict[str, dict[str, Any]], asr_only: bool) -> str:
     rows = [
         [
             name, *(_seconds_cell(s[key]) for key in ("audio_seconds", "asr_load_seconds", "asr_decode_seconds")),
-            *(_seconds_cell(s["realtime"][key]) for key in ("transcribe", "translate", "total")),
+            _seconds_cell(s["realtime"]["transcribe"]),
+            "n/a" if asr_only else _seconds_cell(s["realtime"]["translate"]),
+            _seconds_cell(s["realtime"]["total"]),
         ]
         for name, s in sections.items()
     ]
@@ -725,7 +741,10 @@ def _count_cell(value: int | None) -> str:
     return "unknown" if value is None else str(value)
 
 
-def _timing_table(sections: dict[str, dict[str, Any]]) -> str:
+def _timing_table(sections: dict[str, dict[str, Any]], asr_only: bool) -> str:
+    header = ["clip", "translate_s", "load_s", "prompt_tok", "prompt_s", "output_tok", "output_s", "output_tok/s"]
+    if asr_only:
+        return format_table(header, [[name, *["n/a"] * (len(header) - 1)] for name in sections])
     rows = []
     for name, section in sections.items():
         timing = section["translate_timing"]
@@ -735,7 +754,6 @@ def _timing_table(sections: dict[str, dict[str, Any]]) -> str:
             _count_cell(timing["output_tokens"]), _seconds_cell(timing["output_seconds"]),
             _seconds_cell(timing["output_tokens_per_second"]),
         ])
-    header = ["clip", "translate_s", "load_s", "prompt_tok", "prompt_s", "output_tok", "output_s", "output_tok/s"]
     return format_table(header, rows)
 
 
@@ -794,12 +812,13 @@ def format_report(report: dict[str, Any]) -> str:
     if report["total"]:
         sections["TOTAL"] = report["total"]
     flag = f"!! >{report['settings']['vram_limit_gb']:g}GB"
+    asr_only = report["settings"]["asr_only"]
     metric_rows = [
         [
             name, f"{s['cer']:.3f}", "n/a" if s["chrf"] is None else f"{s['chrf']:.1f}",
             _pair(s["timing"], "mean_start", "max_start"), _pair(s["timing"], "mean_end", "max_end"),
             str(s["timing"]["unmatched"]), f"{s['seconds']:.1f}",
-            *(str(s["translate"][key]) for key in TRANSLATE_COLUMNS.values()),
+            *("n/a" if asr_only else str(s["translate"][key]) for key in TRANSLATE_COLUMNS.values()),
         ]
         for name, s in sections.items()
     ]
@@ -816,9 +835,9 @@ def format_report(report: dict[str, Any]) -> str:
         metric_rows,
     )
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
-    speed = _speed_table(sections)
+    speed = _speed_table(sections, asr_only)
     preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
-    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nOllama timings of translation, summed over its chat requests\n{_timing_table(sections)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
+    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nOllama timings of translation, summed over its chat requests\n{_timing_table(sections, asr_only)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()
@@ -885,14 +904,16 @@ def _episode_line(report: dict[str, Any]) -> str:
     factor = report["total"]["realtime"]["total"]
     value = "unknown" if minutes is None else f"{minutes:.1f}"
     basis = "unknown" if factor is None else f"{factor:.1f}"
-    return f"{report['settings']['preset']}: minutes per 24-min episode {value} (derived: 24 min / measured total realtime factor {basis})"
+    scope = ", ASR only" if report["settings"]["asr_only"] else ""
+    return f"{report['settings']['preset']}: minutes per 24-min episode {value} (derived: 24 min / measured total realtime factor {basis}{scope})"
 
 
 def _summary_tables(reports: list[dict[str, Any]]) -> str:
     """Models and results tables with the columns of docs/benchmarks/presets.md."""
     models = [
         [
-            r["settings"]["preset"], str(r["settings"]["asr_model"]), str(r["settings"]["translation_model"]),
+            r["settings"]["preset"], str(r["settings"]["asr_model"]),
+            "n/a" if r["settings"]["asr_only"] else str(r["settings"]["translation_model"]),
             str(r["settings"]["asr_num_beams"]), _batch_cell(r),
         ]
         for r in reports
@@ -953,6 +974,7 @@ def render_report(
         f"date: {info('date')}",
         f"presets: {', '.join(r['settings']['preset'] for r in reports) or 'unknown'}",
         _vad_line(reports[0]["settings"]) if reports else "VAD: unknown",
+        *(["mode: ASR only (no translation, no Ollama)"] if reports and reports[0]["settings"]["asr_only"] else []),
         f"GPU: {info('gpu')}, VRAM {info('vram_total')}",
         f"torch: {info('torch')} (HIP {info('torch_hip')}, CUDA {info('torch_cuda')}), system ROCm {info('rocm')} (/opt/rocm, not the torch HIP)",
         f"env: {info('env')}",
@@ -1073,12 +1095,13 @@ def find_clips(
     only: list[str] | None = None,
     use_glossary: bool = False,
     translate_only: bool = False,
+    asr_only: bool = False,
 ) -> tuple[list[ClipInput], dict[str, str]]:
     """Clips with a video and a non-empty ja.srt, and why the others are skipped.
 
-    A clip needs de.srt too, unless it has a `vocalizations.tsv` annotation (then chrF is n/a). With
-    `use_glossary` a clip's glossary.txt is attached when it exists. With `translate_only` the video
-    is not needed.
+    A clip needs de.srt too, unless `asr_only` or it has a `vocalizations.tsv` annotation (then chrF
+    is n/a). With `use_glossary` a clip's glossary.txt is attached when it exists. With
+    `translate_only` the video is not needed.
     """
     found, skipped = [], {}
     for metadata in sorted(clips_dir.glob("*/metadata.json")):
@@ -1092,7 +1115,7 @@ def find_clips(
             refs[lang] = parse_srt(path.read_text(encoding="utf-8")) if path.is_file() else []
         annotation_path = metadata.parent / ANNOTATION_NAME
         annotation = parse_annotation(annotation_path.read_text(encoding="utf-8")) if annotation_path.is_file() else []
-        needed = ("ja",) if annotation else ("ja", "de")
+        needed = ("ja",) if annotation or asr_only else ("ja", "de")
         if not translate_only and not video.is_file():
             skipped[name] = f"not fetched ({video} missing); run pewpew-syncro-fetch-clips"
         elif any(not refs[lang] for lang in needed):
@@ -1135,6 +1158,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip audio and ASR; translate each clip's ja.srt cues (no fetched media needed)",
     )
     only.add_argument(
+        "--asr-only", action="store_true",
+        help="run only audio extraction and ASR; Ollama is neither needed nor asked",
+    )
+    only.add_argument(
         "--vad-only", action="store_true",
         help="run only the VAD on the CPU, for every combination of --vad-threshold and --vad-pad-ms",
     )
@@ -1145,7 +1172,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str], notes: list[str], where: Position) -> int:
     """Benchmark every preset on every clip; expected errors fail a clip, anything else propagates."""
-    clips, found_skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary, args.translate_only)
+    clips, found_skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary, args.translate_only, args.asr_only)
     skipped.update(found_skipped)
     if not clips:
         notes.append("No clip to benchmark.")
@@ -1160,8 +1187,9 @@ def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str
             try:
                 run.results.append(
                     benchmark_clip(
-                        clip, run.config, limit_bytes, build_pipeline=default_pipeline, meter=vram_meter,
-                        progress=where, translate_only=args.translate_only, srt_dir=run.srt_dir,
+                        clip, run.config, limit_bytes,
+                        build_pipeline=asr_pipeline if args.asr_only else default_pipeline, meter=vram_meter,
+                        progress=where, translate_only=args.translate_only, srt_dir=run.srt_dir, asr_only=args.asr_only,
                     )
                 )
             except EXPECTED_ERRORS as err:
@@ -1267,12 +1295,12 @@ def main(argv: list[str] | None = None) -> int:
         crash = Crash(where.preset, where.clip, where.step, traceback.format_exc())
         code = 1
 
-    system = collect_system_info(runs[0].config.ollama_host)
+    system = collect_system_info(ollama=False) if args.asr_only else collect_system_info(runs[0].config.ollama_host)
     reports = []
     for run in [r for r in runs if r.started] or runs:
         report = build_report(
             run.config, args.vram_limit_gb, run.results, skipped, run.failed, backend_info(run.config), now,
-            args.glossary, args.translate_only, system,
+            args.glossary, args.translate_only, system, args.asr_only,
         )
         if crash and crash.preset == run.config.preset:
             report["crash"] = dataclasses.asdict(crash)

@@ -1,17 +1,19 @@
 import json
 import re
 import wave
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from test_bench import DE, JA, LIMIT, FakeStep, fake_clock, fake_meter, fake_pipeline, offload_meter, write_clip
 
+from pewpew_syncro import pipeline as pipeline_module
 from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.benchmarks.bench import ClipInput
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
-from pewpew_syncro.steps import asr
+from pewpew_syncro.steps import asr, translate
 from pewpew_syncro.steps.base import AsrStats, Segment, TranslateStats
 
 PRESETS_DOC = Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "presets.md"
@@ -303,6 +305,92 @@ def test_asr_filter_counts_are_in_the_block_and_the_json_per_clip_and_total():
     assert report["clips"]["a"]["asr_filter"] == {"dropped": 3, "shortened": 1}
     assert report["total"]["asr_filter"] == {"dropped": 6, "shortened": 2}
     assert "ASR filter" in block and "dropped  shortened" in block
+
+
+TWO_CUES = "1\n00:00:00,000 --> 00:00:01,000\nあ\n\n2\n00:00:20,000 --> 00:00:21,000\nい\n"
+ANNOTATED = "start_s\tend_s\tkind\ttext\n0\t1\tspeech\tあ\n20\t21\tvocalization\tうわあ\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "vad", "cause"),
+    [
+        # Fixed windows cover the second cue, the one speech span of the VAD does not.
+        (["--no-vad"], (False, 0.5, 30), "text_unmatched"),
+        (["--vad-threshold", "0.3", "--vad-pad-ms", "100"], (True, 0.3, 100), "no_vad_span"),
+    ],
+)
+def test_asr_only_scores_the_transcript_without_calling_ollama(tmp_path, monkeypatch, capsys, args, vad, cause):
+    clips, media = tmp_path / "clips", tmp_path / "media"
+    write_clip(clips, media, "a", ja=TWO_CUES)
+    (clips / "a" / "vocalizations.tsv").write_text(ANNOTATED, encoding="utf-8")
+    write_clip(clips, media, "b", de=None)  # no German reference is needed
+    audio = write_wav(tmp_path / "audio.wav", 30)
+    ollama_calls = []
+
+    def ollama(*args, **kwargs):
+        ollama_calls.append(args)
+        raise OSError("Ollama must not be asked")
+
+    monkeypatch.setattr("urllib.request.urlopen", ollama)
+    monkeypatch.setattr(pipeline_module, "check_ollama", ollama)
+    monkeypatch.setattr(pipeline_module, "free_ollama_vram", ollama)
+    monkeypatch.setattr(translate.Translate, "run", ollama)
+    monkeypatch.setattr(bench, "CLIPS_DIR", clips)
+    monkeypatch.setattr(bench, "vram_meter", fake_meter({}))
+    monkeypatch.setattr(bench, "check_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(bench, "check_asr_model", lambda config: None)
+    monkeypatch.setattr(bench.ExtractAudio, "run", lambda self, context: replace(context, audio_path=audio))
+    monkeypatch.setattr(asr, "_read_audio", lambda path: range(30 * asr.SAMPLE_RATE))
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(0.0, 5.0)])
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: object())
+    monkeypatch.setattr(asr, "_transcribe", lambda *args: [Segment(0.0, 1.0, "あ")])
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+
+    code = bench.main(["--asr-only", *args, "--media", str(media), "--output", str(tmp_path / "out.json")])
+    block = the_block(capsys.readouterr().out)
+
+    assert code == 0
+    assert ollama_calls == []
+    report = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    settings = report["settings"]
+    assert (settings["asr_only"], settings["device"]) == (True, "cuda")
+    assert (settings["vad"], settings["vad_threshold"], settings["vad_pad_ms"]) == vad
+    a = report["clips"]["a"]
+    assert set(report["clips"]) == {"a", "b"} and set(a["steps"]) == {"extract_audio", "transcribe"}
+    assert (a["cer"], a["chrf"], report["total"]["chrf"]) == (0.5, None, None)
+    assert a["unmatched_cues"] == {"no_vad_span": 0, "empty_span": 0, "text_unmatched": 0, cause: 1}
+    assert a["vocalization"]["asr"]["vocalization_recall"] == 1.0
+    assert a["vocalization"]["asr"]["speech_false_drop_rate"] == 0.0
+    assert a["asr_load_seconds"] is not None and a["asr_decode_seconds"] is not None
+    assert [path.name for path in sorted((tmp_path / "out-best").iterdir())] == ["a.ja.srt", "b.ja.srt"]
+    assert "あ" in (tmp_path / "out-best" / "a.ja.srt").read_text(encoding="utf-8")
+
+    lines = [line.split() for line in block.splitlines()]
+    metrics = lines[next(i for i, line in enumerate(lines) if line[:3] == ["clip", "CER", "chrF"]) + 1]
+    assert (metrics[0], metrics[2], metrics[-4:]) == ("a", "n/a", ["n/a"] * 4)
+    assert next(line for line in lines if line[:1] == ["best"])[2] == "n/a"  # translation model
+    assert timing_rows(block)[1] == ["a", *["n/a"] * 7]
+    speed = lines[next(i for i, line in enumerate(lines) if "rt_translate" in line and line[0] == "clip") + 1]
+    assert speed[-2] == "n/a"
+
+
+@pytest.mark.parametrize("other", ["--translate-only", "--vad-only"])
+def test_asr_only_excludes_the_other_partial_modes(other, capsys):
+    with pytest.raises(SystemExit):
+        bench.main(["--asr-only", other])
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("gpu", "translate_only", "device"), [(None, False, "cpu"), ("RX 9070", False, "cuda"), (None, True, None)]
+)
+def test_settings_record_the_device_speech_recognition_runs_on(gpu, translate_only, device):
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    report = bench.build_report(
+        Config(input_video=Path()), 8.0, [], {}, {}, {"gpu": gpu}, now, translate_only=translate_only
+    )
+    assert report["settings"]["asr_device"] == device
 
 
 def measure_translation(name, stats, seconds):
