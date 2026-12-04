@@ -46,6 +46,8 @@ class Config:
     asr_batch_size: int | None = None
     translation_model: str | None = None
     asr_backend: str = DEFAULT_ASR_BACKEND
+    # Batched ctranslate2 only: decode spans that fail a guard again, span by span.
+    asr_redecode: bool = False
     # Earlier translated lines passed to the translator as context, 0 = none.
     translation_context: int = 0
     # False decodes fixed windows over the whole audio instead of the speech spans of the VAD.
