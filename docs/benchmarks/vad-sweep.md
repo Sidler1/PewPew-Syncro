@@ -100,7 +100,7 @@ Run the CPU sweep above on `dbz-goku-vs-vegeta` as well: it has more cues (24) a
 
 ## CPU int8: ASR with and without VAD
 
-**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. At the batch size 8 of the `fast` preset, `ctranslate2` then ran without the hallucination guards and the temperature fallback; it now [applies them](../usage.md#batch-size-on-ctranslate2), and the runs of this section were not repeated ([before and after](#cpu-int8-guards-on-the-batched-path)). Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
+**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. At the batch size 8 of the `fast` preset, `ctranslate2` then ran without the hallucination guards and the temperature fallback; it now [drops silence, and applies the other guards and the fallback with `--asr-redecode`](../usage.md#batch-size-on-ctranslate2), and the runs of this section were not repeated ([before and after](#cpu-int8-guards-on-the-batched-path)). Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
 
 | | |
 | --- | --- |
@@ -444,7 +444,7 @@ Limits of this evidence:
 - The timing deviation is worse than with merging off: at 1 s also [with snapped segment edges](#with-snapped-segment-edges), at 3 and 30 s as measured [before snapping](#before-snapping), and not re-measured since. The rule does not include it.
 - At 1 s the CER of the fight clip is higher than off (1.403 against 1.323), and one more cue has no segment in total. In the re-run the fight clip is again higher in both paired runs, while the number of cues without segment is the same off and at 1 s.
 - The references and the one annotation are unchecked machine drafts ([clips.md](clips.md#open-points)), on five clips of old film sound.
-- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [applies them](../usage.md#batch-size-on-ctranslate2). With the guards, only off and 1 s have been [measured](#with-snapped-segment-edges), 3 and 30 s not. Without them, its decode time followed the number of windows (about 4.4 to 4.9 s per window); the gain on a GPU or with `transformers` may differ.
+- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [drops silence, and applies the other guards with `--asr-redecode`](../usage.md#batch-size-on-ctranslate2). With all guards, only off and 1 s have been [measured](#with-snapped-segment-edges), 3 and 30 s not. Without them, its decode time followed the number of windows (about 4.4 to 4.9 s per window); the gain on a GPU or with `transformers` may differ.
 
 ### Confirm on a GPU
 

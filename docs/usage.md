@@ -111,7 +111,7 @@ After the merged windows are decoded, `snap_to_spans` (`steps/asr.py`) snaps seg
 The cost:
 
 - Silence, music and noise are decoded too, so there are more seconds to decode and speech recognition takes longer.
-- Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that (on the batched `ctranslate2` path they are [applied after the batch](#batch-size-on-ctranslate2)).
+- Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that (the batched `ctranslate2` path [drops silence after the batch](#batch-size-on-ctranslate2) and applies the others only with `--asr-redecode`).
 
 **The default stays VAD on.** The web interface always uses the default. A GPU comparison of both modes is still to be run: [benchmarks/bench.md](benchmarks/bench.md#vad-on-and-off-gpu-comparison).
 
