@@ -1,6 +1,7 @@
 """A cheap rule that tells vocalizations (shouts, gasps, laughs) from speech by the recognised text.
 
-Conservative: only short, kana-only text qualifies; everything else, and any question mark, stays speech.
+Conservative: only known kana interjections and single-character runs qualify, at any length; everything else,
+and any question mark, stays speech.
 """
 
 from __future__ import annotations
@@ -8,7 +9,6 @@ from __future__ import annotations
 SPEECH = "speech"
 VOCALIZATION = "vocalization"
 
-MAX_KANA = 10
 _PUNCTUATION = set("…・、。！!〜~？?　 .,")
 _STRETCH = set("ーっッ")
 # A repeated base character counts when it is a vowel (あー, おお) or occurs this often (ははは).
@@ -49,7 +49,7 @@ def _is_kana(char: str) -> bool:
 
 
 def classify(text: str) -> str:
-    """`VOCALIZATION` for a short kana-only shout, gasp or laugh, else `SPEECH`.
+    """`VOCALIZATION` for a kana-only shout, gasp or laugh, else `SPEECH`.
 
     Vocalizations are known interjections (くっ, うわ, ぐあ, はぁ, きゃあ ...), stretched or repeated
     vowels (あー, ああっ) and a repeated laugh (ははは). Kanji, other scripts, a question mark ("はぁ？" is
@@ -57,15 +57,11 @@ def classify(text: str) -> str:
     """
     text = text.strip()
     kana = "".join(char for char in text if char not in _PUNCTUATION)
-    if not kana or len(kana) > MAX_KANA:
+    if len(kana) < 2 or any(char in "？?" for char in text) or not all(_is_kana(char) for char in kana):
         return SPEECH
-    if any(char in "？?" for char in text) or not all(_is_kana(char) for char in kana):
-        return SPEECH
-    if len(kana) >= 2 and _key(kana) in _KEYS:
-        return VOCALIZATION
     base = {char for char in _hiragana(kana) if char not in _STRETCH}
-    if len(kana) >= 2 and len(base) == 1:
+    if len(base) == 1:
         (char,) = base
         if char in _VOWELS or _hiragana(kana).count(char) >= _MIN_REPEATS:
             return VOCALIZATION
-    return SPEECH
+    return VOCALIZATION if _key(kana) in _KEYS else SPEECH

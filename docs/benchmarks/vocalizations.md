@@ -73,4 +73,4 @@ No number in this page is invented: the tests (`tests/test_bench_vocal.py`) chec
 
 - The annotation of the clip is pre-annotated with Whisper and SenseVoice and **not checked** by a person yet (`annotation_status: unchecked`). Numbers based on it show agreement with that draft, not the true rate. Say so when quoting them.
 - The clip is copyrighted and kept for local testing only; do not publish it or results that quote it at length.
-- The rule is conservative (short, kana-only text; a question mark stays speech), so a low recall on longer shouts or on shouts with kanji is expected. The speech false-drop rate is what must stay near 0.
+- The rule is conservative (only kana interjections and single-character runs; a question mark stays speech), so a low recall on mixed shouts or on shouts with kanji is expected. The speech false-drop rate is what must stay near 0.
