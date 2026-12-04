@@ -24,6 +24,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--translation-model` | preset | Ollama model tag |
 | `--translation-context` | `0` | Earlier translated lines passed to the translator as context, see [Translation context](#translation-context) |
 | `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
+| `--asr-redecode` | off | `ctranslate2` with batch size 2 or more: decode spans that fail a hallucination guard again, see [Batch size on ctranslate2](#batch-size-on-ctranslate2) |
 | `--no-vad` | VAD on | Recognise the whole audio in fixed windows instead of the speech Silero VAD finds, see [Voice activity detection](#voice-activity-detection) |
 | `--vad-merge-gap-s` | `1` | Recognise speech spans at most this many seconds apart as one window of up to 30 s; `0` is off; no effect with `--no-vad`. See [Merging spans](#merging-spans) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
@@ -67,9 +68,11 @@ ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs 
 faster-whisper's batched pipeline accepts the guards but ignores them: it decodes every span once, at temperature 0. The program therefore applies them to its output, once the batched decode is done:
 
 1. A segment with `no_speech_prob` above `no_speech_threshold` and `avg_logprob` below `log_prob_threshold` is silence and is dropped.
-2. A span where another segment has a `compression_ratio` above `compression_ratio_threshold` or an `avg_logprob` below `log_prob_threshold` is decoded again by the span loop, one span at a time, with all guards and the temperature fallback. The result replaces the span's batched segments.
+2. Only with `--asr-redecode` (`Config.asr_redecode`, off by default): a span where another segment has a `compression_ratio` above `compression_ratio_threshold` or an `avg_logprob` below `log_prob_threshold` is decoded again by the span loop, one span at a time, with all guards and the temperature fallback. The result replaces the span's batched segments. Without the flag the span keeps its batched segments.
 
-Decode time rises only by the spans decoded again: each costs one more `transcribe` call, which may try several temperatures. The [bench report](benchmarks/bench.md) counts under `asr_guards` the spans that lost all their segments as silence (`silence_dropped`) and the spans decoded again (`redecoded`).
+With `--asr-redecode`, decode time rises by the spans decoded again: each costs one more `transcribe` call, which may try several temperatures. The [bench report](benchmarks/bench.md) counts under `asr_guards` the spans that lost all their segments as silence (`silence_dropped`) and the spans decoded again (`redecoded`). The `transformers` backend ignores the flag.
+
+**Re-decoding is off by default** because it did not pay off in a [CPU int8 measurement](benchmarks/vad-sweep.md#cpu-int8-guards-on-the-batched-path) (`fast`, batch 8, VAD): total speech-only CER was about 0.440 with the guards and re-decoding against 0.423 without, and decoding took markedly longer. The 0.423 run predates the guards, so it had no silence drop either. A [GPU confirmation](benchmarks/vad-sweep.md#confirm-the-re-decode-default-on-a-gpu) is pending.
 
 The batched path is still not equivalent to the loop:
 
@@ -108,7 +111,7 @@ After the merged windows are decoded, `snap_to_spans` (`steps/asr.py`) snaps seg
 The cost:
 
 - Silence, music and noise are decoded too, so there are more seconds to decode and speech recognition takes longer.
-- Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that (on the batched `ctranslate2` path they are [applied after the batch](#batch-size-on-ctranslate2)).
+- Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that (the batched `ctranslate2` path [drops silence after the batch](#batch-size-on-ctranslate2) and applies the others only with `--asr-redecode`).
 
 **The default stays VAD on.** The web interface always uses the default. A GPU comparison of both modes is still to be run: [benchmarks/bench.md](benchmarks/bench.md#vad-on-and-off-gpu-comparison).
 

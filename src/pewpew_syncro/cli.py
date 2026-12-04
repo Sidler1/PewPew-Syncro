@@ -56,6 +56,10 @@ def add_model_options(parser: argparse.ArgumentParser, several_presets: bool = F
         help="Whisper runtime; ROCm always uses transformers (default: %(default)s)",
     )
     parser.add_argument(
+        "--asr-redecode", action="store_true",
+        help="ctranslate2 with batch size above 1: decode spans that fail a hallucination guard again one by one",
+    )
+    parser.add_argument(
         "--no-vad", dest="vad", action="store_false",
         help="recognize the whole audio in fixed 30 s windows instead of the speech Silero VAD finds",
     )
@@ -73,6 +77,7 @@ def model_options(args: argparse.Namespace) -> dict[str, object]:
         "translation_model": args.translation_model,
         "translation_context": args.translation_context,
         "asr_backend": args.asr_backend,
+        "asr_redecode": args.asr_redecode,
         "vad": args.vad,
     }
 

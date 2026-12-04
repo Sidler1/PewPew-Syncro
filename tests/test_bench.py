@@ -449,6 +449,14 @@ def test_main_rejects_unknown_clip():
         bench.main(["--clips", "no-such-clip"])
 
 
+@pytest.mark.parametrize("args, redecode", [([], False), (["--asr-redecode"], True)])
+def test_bench_settings_record_asr_redecode(args, redecode):
+    options = bench.model_options(bench.build_parser().parse_args(args))
+    config = Config(input_video=VIDEO, **options)
+    report = bench.build_report(config, 8.0, [], {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc))
+    assert report["settings"]["asr_redecode"] is redecode
+
+
 def test_bench_parser_takes_the_preset_and_has_no_label():
     parser = bench.build_parser()
     args = parser.parse_args(["--preset", "fast", "--asr-beams", "3"])

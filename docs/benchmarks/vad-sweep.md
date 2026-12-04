@@ -100,7 +100,7 @@ Run the CPU sweep above on `dbz-goku-vs-vegeta` as well: it has more cues (24) a
 
 ## CPU int8: ASR with and without VAD
 
-**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. At the batch size 8 of the `fast` preset, `ctranslate2` then ran without the hallucination guards and the temperature fallback; it now [applies them](../usage.md#batch-size-on-ctranslate2), and the runs of this section were not repeated ([before and after](#cpu-int8-guards-on-the-batched-path)). Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
+**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. At the batch size 8 of the `fast` preset, `ctranslate2` then ran without the hallucination guards and the temperature fallback; it now [drops silence, and applies the other guards and the fallback with `--asr-redecode`](../usage.md#batch-size-on-ctranslate2), and the runs of this section were not repeated ([before and after](#cpu-int8-guards-on-the-batched-path)). Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
 
 | | |
 | --- | --- |
@@ -444,7 +444,7 @@ Limits of this evidence:
 - The timing deviation is worse than with merging off: at 1 s also [with snapped segment edges](#with-snapped-segment-edges), at 3 and 30 s as measured [before snapping](#before-snapping), and not re-measured since. The rule does not include it.
 - At 1 s the CER of the fight clip is higher than off (1.403 against 1.323), and one more cue has no segment in total. In the re-run the fight clip is again higher in both paired runs, while the number of cues without segment is the same off and at 1 s.
 - The references and the one annotation are unchecked machine drafts ([clips.md](clips.md#open-points)), on five clips of old film sound.
-- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [applies them](../usage.md#batch-size-on-ctranslate2). With the guards, only off and 1 s have been [measured](#with-snapped-segment-edges), 3 and 30 s not. Without them, its decode time followed the number of windows (about 4.4 to 4.9 s per window); the gain on a GPU or with `transformers` may differ.
+- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [drops silence, and applies the other guards with `--asr-redecode`](../usage.md#batch-size-on-ctranslate2). With all guards, only off and 1 s have been [measured](#with-snapped-segment-edges), 3 and 30 s not. Without them, its decode time followed the number of windows (about 4.4 to 4.9 s per window); the gain on a GPU or with `transformers` may differ.
 
 ### Confirm on a GPU
 
@@ -459,9 +459,13 @@ done
 
 Keep 1 s only if `total.cer` and `total.vocalization.asr.speech_false_drop_rate` are not worse than with 0, `total.asr_decode_seconds` falls, and the subtitles are still timed well enough (`total.timing`, long cues).
 
+The same GPU session should include `--asr-redecode`, see [below](#confirm-the-re-decode-default-on-a-gpu).
+
 ## CPU int8: guards on the batched path
 
 Batch size 8 without the [guards](../usage.md#batch-size-on-ctranslate2) (before, `1979844`), batch size 1, and batch size 8 with them (after, `cbfa3df`). **CPU int8 numbers, not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)). CER is the [speech-only](bench.md#cer) CER. All values are run 1 / run 2.
+
+The guards measured here, and in the [run with snapped segment edges](#with-snapped-segment-edges), always decoded flagged spans again. That now needs `--asr-redecode`; add it to repeat these runs on current code.
 
 Measured on 2026-12-04: machine, model, clips (cut from an earlier download of their sources, checksums verified) and threads as in the merge section, Python 3.14.10 (a temporary virtual environment), torch 2.15.0+cpu, faster-whisper 1.2.1, ctranslate2 4.9.1, silero-vad 6.3, transformers 5.24.1, ffmpeg 9.0.2 from imageio-ffmpeg 0.8.2. The second pass ran in reverse order. The machine was shared: load average about 3 to 7 in the first pass and 5 to 18 in the second.
 
@@ -539,3 +543,18 @@ Five windows. Speech segments, their characters and the longest segment come fro
 - **Results with the guards vary between runs.** Both runs before wrote identical subtitle files; those at batch 1 and after did not. The likely cause is the temperature fallback, which samples.
 - **With `--no-vad`, batch 1 and batch 8 after have no 30 s segment but a higher CER:** more text counts as speech, and the unchecked reference leaves out unreadable passages. With one clip, five windows and this spread between runs, it says little about accuracy.
 - Not measured here: a GPU, peak memory, and the merge gaps 0, 3 and 30 s with the guards. These runs alone therefore neither confirm nor overturn the [merge-gap decision](#decision-the-default-is-vad_merge_gap_s--1); merging off was run with the guards [later](#with-snapped-segment-edges).
+
+### Confirm the re-decode default on a GPU
+
+`--asr-redecode` is off by default because of the VAD runs above: total CER 0.423 without re-decoding (before) against 0.439 / 0.440 with it (after), and total decode time 245.2 / 274.3 s against 339.8 / 454.6 s (second pass inflated by other load). The "before" code had no silence drop either; in the "after" runs that drop emptied no span. The present default, silence drop without re-decoding, was not measured itself.
+
+Still open: the pending GPU run should include `--asr-redecode`. Only the batched `ctranslate2` path reads it, so this needs an NVIDIA GPU:
+
+```bash
+uv run --extra cuda pewpew-syncro-bench --asr-only --asr-backend ctranslate2 --preset fast \
+  --output benchmarks/results/redecode-off.json
+uv run --extra cuda pewpew-syncro-bench --asr-only --asr-backend ctranslate2 --preset fast --asr-redecode \
+  --output benchmarks/results/redecode-on.json
+```
+
+Keep it off unless re-decoding lowers `total.cer` by enough to justify the extra `total.asr_decode_seconds`; `total.asr_guards.redecoded` shows how many spans it decoded again.

@@ -11,7 +11,7 @@ from pewpew_syncro import fetch
 from pewpew_syncro.config import Config
 from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps import asr
-from pewpew_syncro.steps.base import PipelineContext, Segment, Word
+from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Word
 from pewpew_syncro.tools import GpuMemoryError, ToolError
 
 
@@ -473,7 +473,7 @@ def test_ct2_guards_drop_silence_and_decode_suspicious_spans_again(monkeypatch):
     monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: spans)
     monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
     monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
-    config = Config(input_video=Path("a.mp4"), asr_backend="ctranslate2", asr_batch_size=4)
+    config = Config(input_video=Path("a.mp4"), asr_backend="ctranslate2", asr_batch_size=4, asr_redecode=True)
     result = asr.Transcribe().run(PipelineContext(config=config, audio_path=Path("a.wav")))
     assert result.segments == [
         Segment(0.0, 2.0, "kept"),
@@ -488,13 +488,32 @@ def test_ct2_guards_drop_silence_and_decode_suspicious_spans_again(monkeypatch):
     assert result.asr_stats.empty_spans == [(10.0, 15.0)]
 
 
+def test_ct2_without_redecode_keeps_flagged_spans_and_still_drops_silence(monkeypatch):
+    seen = fake_batched_pipeline(
+        monkeypatch,
+        [
+            (0.0, 2.0, "repetitive", {"compression_ratio": 3.0}),
+            (10.0, 11.0, "silence", {"no_speech_prob": 0.9, "avg_logprob": -1.5}),
+            (11.0, 12.0, "unsure", {"avg_logprob": -1.5}),
+            (20.0, 22.0, "quiet", {"no_speech_prob": 0.9, "avg_logprob": -1.5}),
+        ],
+    )
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4)
+    spans = [(0.0, 5.0), (10.0, 15.0), (20.0, 24.0)]
+    stats = AsrStats()
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 30, spans, config, stats)
+    assert segments == [Segment(0.0, 2.0, "repetitive"), Segment(11.0, 12.0, "unsure")]
+    assert seen["calls"] == []
+    assert (stats.silence_dropped_spans, stats.redecoded_spans) == (1, 0)
+
+
 def test_ct2_segment_rounded_to_just_before_its_span_stays_in_that_span(monkeypatch):
     """The batched pipeline rounds times to 3 decimals; a span cut at a skip range can start between them."""
     seen = fake_batched_pipeline(
         monkeypatch,
         [(80.0, 82.0, "first"), (90.123, 92.0, "second"), (100.123, 102.0, "unsure", {"avg_logprob": -1.5})],
     )
-    config = Config(input_video=Path("a.mp4"), asr_batch_size=4)
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4, asr_redecode=True)
     spans = [(80.0, 85.0), (90.12345, 95.0), (100.12345, 104.0)]
     segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 105, spans, config)
     assert [(s.text, s.start) for s in segments] == [("first", 80.0), ("second", 90.12345), ("loop", 100.12345)]
