@@ -411,17 +411,25 @@ def test_ct2_uses_the_guards_and_language_of_the_config(monkeypatch):
 
 
 def fake_batched_pipeline(monkeypatch, found):
-    """faster_whisper with a batched pipeline that returns `found` (start, end, text) in video time."""
+    """faster_whisper with a batched pipeline that returns `found` (start, end, text) in video time.
+
+    A fourth item overrides the decoding scores of a segment, which pass every guard otherwise.
+    """
     seen = fake_faster_whisper(monkeypatch, [(0.0, 1.0, "loop")])
     seen["batched"] = []
+    passing = {"no_speech_prob": 0.0, "avg_logprob": -0.2, "compression_ratio": 1.0}
 
     class BatchedInferencePipeline:
         def __init__(self, model):
-            seen["wrapped"] = model
+            self.model = seen["wrapped"] = model
 
         def transcribe(self, audio, **kwargs):
             seen["batched"].append((len(audio), kwargs))
-            return iter([types.SimpleNamespace(start=s, end=e, text=t) for s, e, t in found]), None
+            segments = [
+                types.SimpleNamespace(start=s, end=e, text=t, **{**passing, **(scores[0] if scores else {})})
+                for s, e, t, *scores in found
+            ]
+            return iter(segments), None
 
     sys.modules["faster_whisper"].BatchedInferencePipeline = BatchedInferencePipeline
     return seen
@@ -443,6 +451,40 @@ def test_ct2_batches_the_vad_spans_when_the_batch_size_is_above_one(monkeypatch)
     assert kwargs["compression_ratio_threshold"] == 2.4
     assert kwargs["log_prob_threshold"] == -1.0
     assert kwargs["no_speech_threshold"] == 0.6
+
+
+def test_ct2_guards_drop_silence_and_decode_suspicious_spans_again(monkeypatch):
+    silence = {"no_speech_prob": 0.9, "avg_logprob": -1.5}
+    seen = fake_batched_pipeline(
+        monkeypatch,
+        [
+            (0.0, 2.0, "kept", {"compression_ratio": 2.0}),  # above the transformers ratio only
+            (10.0, 12.0, "silence", silence),
+            (20.0, 21.0, "fine"),
+            (21.0, 22.0, "repetitive", {"compression_ratio": 3.0}),
+            (30.0, 32.0, "unsure", {"avg_logprob": -1.5}),
+            (40.0, 42.0, "confident", {"no_speech_prob": 0.9}),
+        ],
+    )
+    fake_torch_version(monkeypatch, hip=None)
+    spans = [(0.0, 5.0), (10.0, 15.0), (20.0, 24.0), (30.0, 33.0), (40.0, 45.0)]
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * asr.SAMPLE_RATE * 45)
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: spans)
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+    config = Config(input_video=Path("a.mp4"), asr_backend="ctranslate2", asr_batch_size=4)
+    result = asr.Transcribe().run(PipelineContext(config=config, audio_path=Path("a.wav")))
+    assert result.segments == [
+        Segment(0.0, 2.0, "kept"),
+        Segment(20.0, 21.0, "loop"),  # replaces both segments of the span
+        Segment(30.0, 31.0, "loop"),
+        Segment(40.0, 42.0, "confident"),
+    ]
+    # Only the two suspicious spans go through the span loop, with the temperature fallback.
+    assert [length / asr.SAMPLE_RATE for length, _ in seen["calls"]] == [4.0, 3.0]
+    assert all(kwargs["temperature"] == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0) for _, kwargs in seen["calls"])
+    assert (result.asr_stats.silence_dropped_spans, result.asr_stats.redecoded_spans) == (1, 2)
+    assert result.asr_stats.empty_spans == [(10.0, 15.0)]
 
 
 def test_real_batched_pipeline_slices_the_spans_and_reports_video_seconds(monkeypatch):

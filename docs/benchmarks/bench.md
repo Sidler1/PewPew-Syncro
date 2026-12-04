@@ -166,17 +166,18 @@ The CER compares only the ASR segments of kind speech with the reference; [vocal
 
 ### Tables
 
-The block shows the preset, then six aligned tables, each with a `TOTAL` row (a seventh one follows when a clip has a `vocalizations.tsv`):
+The block shows the preset, then seven aligned tables, each with a `TOTAL` row (an eighth one follows when a clip has a `vocalizations.tsv`):
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip, under the heading `unmatched cues by cause`: the unmatched reference cues of table 1 split by where the text got lost, in the columns `no VAD span`, `span, empty text` and `text, unmatched` (see [Unmatched cues by cause](#unmatched-cues-by-cause)).
 3. Per clip, under the heading `ASR filter`: the segments the [hallucination filter](../usage.md#hallucination-filter) dropped and shortened (`dropped`, `shortened`; JSON key `asr_filter`).
-4. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`), a translate step that Ollama partly ran on the CPU is marked `!! offload <n>GiB on CPU` (see [Ollama CPU offload](#ollama-cpu-offload)).
-5. Per clip, under the heading `Ollama timings of translation, summed over its chat requests`: `translate_s`, `load_s`, `prompt_tok`, `prompt_s`, `output_tok`, `output_s` and `output_tok/s` (see [Translation timings](#translation-timings)).
-6. Per clip: `audio_s` (length of the extracted audio in seconds), `asr_load_s` and `asr_decode_s` (Whisper model load and decode seconds, see [Runtime](#runtime)) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
-7. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
+4. Per clip, under the heading `ASR guards of the batched ctranslate2 path`: the spans that lost all their segments as silence (`silence_dropped`) and those decoded again by the span loop (`redecoded`; JSON key `asr_guards`). Both are `0` with `transformers` and batch size 1 (see [Batch size on ctranslate2](../usage.md#batch-size-on-ctranslate2)).
+5. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`), a translate step that Ollama partly ran on the CPU is marked `!! offload <n>GiB on CPU` (see [Ollama CPU offload](#ollama-cpu-offload)).
+6. Per clip, under the heading `Ollama timings of translation, summed over its chat requests`: `translate_s`, `load_s`, `prompt_tok`, `prompt_s`, `output_tok`, `output_s` and `output_tok/s` (see [Translation timings](#translation-timings)).
+7. Per clip: `audio_s` (length of the extracted audio in seconds), `asr_load_s` and `asr_decode_s` (Whisper model load and decode seconds, see [Runtime](#runtime)) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
+8. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
-In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts are summed, runtime is summed per step, the audio length, the ASR load and decode seconds and the Ollama timings are summed (`unknown` unless every clip has the value), and VRAM is the maximum over the clips.
+In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts and the filter and guard counts are summed, runtime is summed per step, the audio length, the ASR load and decode seconds and the Ollama timings are summed (`unknown` unless every clip has the value), and VRAM is the maximum over the clips.
 
 ### JSON
 

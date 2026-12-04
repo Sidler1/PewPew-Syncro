@@ -399,14 +399,22 @@ def _load_ct2(config: Config, device: str) -> Any:
     )
 
 
-def _transcribe_ct2(model: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+def _transcribe_ct2(
+    model: Any, audio: Any, spans: list[tuple[float, float]], config: Config, stats: AsrStats | None = None
+) -> list[Segment]:
+    """Decode with faster-whisper, in batches above batch size 1; only the batched path counts into `stats`."""
     if config.asr_batch_size > 1:
         try:
             from faster_whisper import BatchedInferencePipeline
         except ImportError:
             log.warning("This faster-whisper has no batched pipeline, transcribing span by span.")
         else:
-            return _transcribe_ct2_batched(BatchedInferencePipeline(model), audio, spans, config)
+            return _transcribe_ct2_batched(BatchedInferencePipeline(model), audio, spans, config, stats)
+    return _transcribe_ct2_loop(model, audio, spans, config)
+
+
+def _transcribe_ct2_loop(model: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+    """One transcribe call per span, where faster-whisper applies the guards and the temperature fallback."""
     kwargs = ct2_kwargs(config)
     chunks_per_span = []
     for start, end in spans:
@@ -415,30 +423,55 @@ def _transcribe_ct2(model: Any, audio: Any, spans: list[tuple[float, float]], co
     return collect_segments(spans, chunks_per_span)
 
 
+def _is_silence(segment: Any, guards: dict[str, Any]) -> bool:
+    return segment.no_speech_prob > guards["no_speech_threshold"] and segment.avg_logprob < guards["log_prob_threshold"]
+
+
+def _needs_fallback(segment: Any, guards: dict[str, Any]) -> bool:
+    return (
+        segment.compression_ratio > guards["compression_ratio_threshold"]
+        or segment.avg_logprob < guards["log_prob_threshold"]
+    )
+
+
 def _transcribe_ct2_batched(
-    pipeline: Any, audio: Any, spans: list[tuple[float, float]], config: Config
+    pipeline: Any, audio: Any, spans: list[tuple[float, float]], config: Config, stats: AsrStats | None = None
 ) -> list[Segment]:
-    """Decode the spans in batches; the pipeline returns segments in video time."""
+    """Decode the spans in batches, then apply the guards the batched pipeline ignores.
+
+    Segments judged silence are dropped. A span with another segment failing a guard is decoded again by the
+    span loop. The pipeline returns segments in video time.
+    """
     if not spans:
         return []  # without clips the pipeline would run VAD itself
+    guards = ct2_kwargs(config)
     found, _info = pipeline.transcribe(
         audio,
-        **ct2_kwargs(config),
+        **guards,
         without_timestamps=False,  # the pipeline's default would give one segment per span
         vad_filter=False,
         clip_timestamps=[{"start": start, "end": end} for start, end in spans],  # seconds, not samples
         batch_size=config.asr_batch_size,
     )
-    chunks_per_span: list[list[dict]] = [[] for _ in spans]
-    for s in found:
+    found_per_span: list[list[Any]] = [[] for _ in spans]
+    for s in found:  # finishes the batched decode before any span is decoded again
         # A segment belongs to the last span that starts at or before it.
         index = max((i for i, (start, _end) in enumerate(spans) if start <= s.start), default=0)
-        chunks_per_span[index].append({"text": s.text, "timestamp": (s.start, s.end)})
-    return [
-        segment
-        for (_start, end), chunks in zip(spans, chunks_per_span)
-        for segment in to_segments(chunks, 0.0, end)
-    ]
+        found_per_span[index].append(s)
+    segments: list[Segment] = []
+    silent = redecoded = 0
+    for span, found_in_span in zip(spans, found_per_span):
+        speech = [s for s in found_in_span if not _is_silence(s, guards)]
+        if any(_needs_fallback(s, guards) for s in speech):
+            redecoded += 1
+            segments.extend(_transcribe_ct2_loop(pipeline.model, audio, [span], config))
+            continue
+        silent += bool(found_in_span and not speech)
+        chunks = [{"text": s.text, "timestamp": (s.start, s.end)} for s in speech]
+        segments.extend(to_segments(chunks, 0.0, span[1]))
+    if stats is not None:  # set, not added: a retry after out of memory starts over
+        stats.silence_dropped_spans, stats.redecoded_spans = silent, redecoded
+    return segments
 
 
 def _is_out_of_memory(err: Exception) -> bool:
@@ -510,7 +543,8 @@ class Transcribe:
             load_start = time.perf_counter()
             asr = _load_ct2(config, device) if ctranslate2 else _load_asr(config, device)
             decode_start = time.perf_counter()
-            decode = _transcribe_ct2 if ctranslate2 else _transcribe
+            guard_stats = AsrStats()
+            decode = (lambda *args: _transcribe_ct2(*args, guard_stats)) if ctranslate2 else _transcribe
             segments, batch_size = _decode_with_fallback(decode, asr, audio, spans, config)
             decode_end = time.perf_counter()
         except Exception as err:
@@ -523,8 +557,9 @@ class Transcribe:
         if not config.vad:  # fixed windows over non-speech can yield zero-length segments
             segments = [segment for segment in segments if segment.end > segment.start]
         segments, dropped, shortened = filter_hallucinations(segments)
-        stats = AsrStats(
-            spans, empty_spans(spans, segments), dropped, shortened, batch_size,
+        stats = replace(
+            guard_stats, vad_spans=spans, empty_spans=empty_spans(spans, segments),
+            dropped_segments=dropped, shortened_segments=shortened, batch_size_used=batch_size,
             load_seconds=decode_start - load_start, decode_seconds=decode_end - decode_start,
         )
         return replace(context, segments=segments, asr_stats=stats)

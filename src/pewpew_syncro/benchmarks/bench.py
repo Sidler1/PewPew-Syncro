@@ -52,6 +52,7 @@ ASR_STEPS = ("extract_audio", "transcribe")
 STAGE_ONE = (*ASR_STEPS, "translate")
 UNMATCHED_CLASSES = {"no VAD span": "no_vad_span", "span, empty text": "empty_span", "text, unmatched": "text_unmatched"}
 FILTER_COUNTS = ("dropped", "shortened")  # segments the post-ASR hallucination filter removed or collapsed
+GUARD_COUNTS = ("silence_dropped", "redecoded")  # spans the guards of the batched ctranslate2 path acted on
 TORCH_STEPS = frozenset({"transcribe"})
 OLLAMA_STEPS = frozenset({"translate"})
 TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)"
@@ -123,6 +124,7 @@ class ClipResult:
     audio_seconds: float | None = None
     unmatched_cues: dict[str, int] = field(default_factory=lambda: dict.fromkeys(UNMATCHED_CLASSES.values(), 0))
     asr_filter: dict[str, int] = field(default_factory=lambda: dict.fromkeys(FILTER_COUNTS, 0))
+    asr_guards: dict[str, int] = field(default_factory=lambda: dict.fromkeys(GUARD_COUNTS, 0))
     asr_batch_size_used: int | None = None
     asr_load_seconds: float | None = None
     asr_decode_seconds: float | None = None
@@ -399,6 +401,10 @@ def benchmark_clip(
             "dropped": context.asr_stats.dropped_segments,
             "shortened": context.asr_stats.shortened_segments,
         },
+        asr_guards={
+            "silence_dropped": context.asr_stats.silence_dropped_spans,
+            "redecoded": context.asr_stats.redecoded_spans,
+        },
         asr_batch_size_used=context.asr_stats.batch_size_used,
         asr_load_seconds=context.asr_stats.load_seconds,
         asr_decode_seconds=context.asr_stats.decode_seconds,
@@ -568,6 +574,7 @@ def _section(
     audio_seconds: float | None,
     unmatched_cues: dict[str, int],
     asr_filter: dict[str, int],
+    asr_guards: dict[str, int],
     asr_batch_size_used: int | None,
     asr_load_seconds: float | None,
     asr_decode_seconds: float | None,
@@ -580,6 +587,7 @@ def _section(
         "timing": timing,
         "unmatched_cues": unmatched_cues,
         "asr_filter": asr_filter,
+        "asr_guards": asr_guards,
         "asr_batch_size_used": asr_batch_size_used,
         "asr_load_seconds": None if asr_load_seconds is None else round(asr_load_seconds, 3),
         "asr_decode_seconds": None if asr_decode_seconds is None else round(asr_decode_seconds, 3),
@@ -610,6 +618,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.audio_seconds,
         result.unmatched_cues,
         result.asr_filter,
+        result.asr_guards,
         result.asr_batch_size_used,
         result.asr_load_seconds,
         result.asr_decode_seconds,
@@ -644,6 +653,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         _sum_known([r.audio_seconds for r in results]),
         {key: sum(r.unmatched_cues[key] for r in results) for key in UNMATCHED_CLASSES.values()},
         {key: sum(r.asr_filter[key] for r in results) for key in FILTER_COUNTS},
+        {key: sum(r.asr_guards[key] for r in results) for key in GUARD_COUNTS},
         min((r.asr_batch_size_used for r in results if r.asr_batch_size_used is not None), default=None),
         _sum_known([r.asr_load_seconds for r in results]),
         _sum_known([r.asr_decode_seconds for r in results]),
@@ -763,9 +773,9 @@ def _unmatched_table(sections: dict[str, dict[str, Any]]) -> str:
     return format_table(["clip", *UNMATCHED_CLASSES], rows)
 
 
-def _filter_table(sections: dict[str, dict[str, Any]]) -> str:
-    rows = [[name, *(str(s["asr_filter"][key]) for key in FILTER_COUNTS)] for name, s in sections.items()]
-    return format_table(["clip", *FILTER_COUNTS], rows)
+def _counts_table(sections: dict[str, dict[str, Any]], group: str, keys: tuple[str, ...]) -> str:
+    rows = [[name, *(str(s[group][key]) for key in keys)] for name, s in sections.items()]
+    return format_table(["clip", *keys], rows)
 
 
 def _fallback_size(report: dict[str, Any], section: dict[str, Any] | None) -> int | None:
@@ -838,7 +848,7 @@ def format_report(report: dict[str, Any]) -> str:
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections, asr_only)
     preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
-    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nOllama timings of translation, summed over its chat requests\n{_timing_table(sections, asr_only)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
+    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_counts_table(sections, 'asr_filter', FILTER_COUNTS)}\n\nASR guards of the batched ctranslate2 path: spans dropped as silence and decoded again\n{_counts_table(sections, 'asr_guards', GUARD_COUNTS)}\n\n{steps}\n\nOllama timings of translation, summed over its chat requests\n{_timing_table(sections, asr_only)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()

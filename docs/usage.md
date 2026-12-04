@@ -64,13 +64,20 @@ ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs 
 | 1 | One `transcribe` call per VAD span (the span loop) |
 | 2 or more (`best` uses 4, `fast` 8) | faster-whisper's `BatchedInferencePipeline` decodes the precomputed VAD spans in batches of that size, with its own `vad_filter` off |
 
-The batched path is faster but is not equivalent to the loop:
+faster-whisper's batched pipeline accepts the guards but ignores them: it decodes every span once, at temperature 0. The program therefore applies them to its output, once the batched decode is done:
 
-- **Kept:** the VAD spans (they are passed as clip timestamps, so segment times stay on the video timeline), beams, language and task, per-segment timestamps and batched decoding.
-- **Dropped:** the hallucination guards (`no_speech_threshold`, `log_prob_threshold`, `compression_ratio_threshold`) are accepted by the pipeline but have no effect, and the temperature fallback is gone (only temperature 0 is used, with no retry). Spans the guards would drop in the loop can therefore produce text, which may change CER. The pipeline also does not use the loop's initial-timestamp limit or hallucination-silence filter, and decodes at most the first 30 s of a span (VAD spans are about that long at most).
+1. A segment with `no_speech_prob` above `no_speech_threshold` and `avg_logprob` below `log_prob_threshold` is silence and is dropped.
+2. A span where another segment has a `compression_ratio` above `compression_ratio_threshold` or an `avg_logprob` below `log_prob_threshold` is decoded again by the span loop, one span at a time, with all guards and the temperature fallback. The result replaces the span's batched segments.
+
+The [bench report](benchmarks/bench.md) counts the spans that lost all their segments as silence and those decoded again (`asr_guards`). Each span decoded again costs one more `transcribe` call.
+
+The batched path is still not equivalent to the loop:
+
+- **Same:** the VAD spans (they are passed as clip timestamps, so segment times stay on the video timeline), beams, language and task, and per-segment timestamps.
+- **Different:** for spans that are not decoded again, the pipeline does not use the loop's initial-timestamp limit or hallucination-silence filter, and decodes at most the first 30 s of a span (VAD spans are about that long at most).
 - **Fallback:** if the installed faster-whisper has no `BatchedInferencePipeline`, the loop runs with a warning. A batch size lowered to 1 after a GPU out-of-memory ([VRAM](#vram-on-16-gb-cards)) also runs the loop, for all spans.
 
-Use `--asr-batch-size 1` when the guards matter more than speed. The `transformers` backend passes the guards and the temperature fallback at every batch size.
+The `transformers` backend passes the guards and the temperature fallback to Whisper at every batch size.
 
 **The default stays `transformers`.** The comparison of both backends on an NVIDIA GPU, including the batched path, is still to be done: transcribe time, CER against the loop and peak VRAM are pending. `ctranslate2` may become the CUDA default if its CER stays within 0.5 points of `transformers`; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
 
@@ -97,7 +104,7 @@ Without merging, Whisper gets one window per speech span, many of them very shor
 The cost:
 
 - Silence, music and noise are decoded too, so there are more seconds to decode and speech recognition takes longer.
-- Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that; on the [batched `ctranslate2` path](#batch-size-on-ctranslate2) the guards have no effect, which leaves the filter.
+- Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that (on the batched `ctranslate2` path they are [applied after the batch](#batch-size-on-ctranslate2)).
 
 **The default stays VAD on.** The web interface always uses the default. A GPU comparison of both modes is still to be run: [benchmarks/bench.md](benchmarks/bench.md#vad-on-and-off-gpu-comparison).
 
