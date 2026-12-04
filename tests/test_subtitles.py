@@ -48,6 +48,13 @@ def test_stretching_short_cues_keeps_the_gap_and_the_starts(times, expected):
     assert [c.end for c in cues] == pytest.approx([end for _, end in expected])
 
 
+def test_split_cue_does_not_push_a_back_to_back_next_cue():
+    # 35 Japanese characters need two cues, the second one very short.
+    cues = build_cues([Segment(9.37, 11.3, "あ" * 35), Segment(11.3, 13.0, "b")], 16, 7, True)
+    assert len(cues) == 3
+    assert (cues[1].end, cues[2].start) == (11.3, 11.3)
+
+
 def test_overlapping_cues_are_trimmed():
     cues = build_cues([Segment(0.0, 5.0, "a"), Segment(3.0, 6.0, "b")])
     assert [(c.start, c.end) for c in cues] == [(0.0, 3.0), (3.0, 6.0)]
