@@ -7,8 +7,10 @@ import logging
 import math
 import time
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -322,6 +324,30 @@ def snap_to_spans(segments: list[Segment], spans: list[tuple[float, float]]) -> 
             segment = replace(segment, start=max(segment.start, speech[0][0]), end=min(segment.end, speech[-1][1]))
         snapped.append(segment)
     return snapped
+
+
+def split_at_gaps(segments: list[Segment], spans: list[tuple[float, float]]) -> list[Segment]:
+    """Split segments whose words lie on both sides of a gap between the ordered speech spans.
+
+    A word belongs after a gap when its midpoint is at or past the middle of the gap. Each part takes its times
+    and text from its words. Segments without words or with all words on one side stay as they are.
+    """
+    cuts = [(end + start) / 2 for (_, end), (start, _) in zip(spans, spans[1:]) if start - end > _TIME_TOLERANCE]
+    split = []
+    for segment in segments:
+        groups = [
+            tuple(words)
+            for _, words in groupby(segment.words, key=lambda word: bisect_right(cuts, (word.start + word.end) / 2))
+        ]
+        if len(groups) < 2:
+            split.append(segment)
+            continue
+        for words in groups:
+            text = "".join(word.text for word in words).strip()
+            if text:
+                kind = vocalization.classify(text)
+                split.append(Segment(words[0].start, words[-1].end, text, kind, words))
+    return split
 
 
 def fixed_windows(duration: float) -> list[tuple[float, float]]:

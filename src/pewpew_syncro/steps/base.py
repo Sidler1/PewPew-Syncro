@@ -12,12 +12,22 @@ from pewpew_syncro.vocalization import SPEECH
 
 
 @dataclass(frozen=True)
+class Word:
+    start: float
+    end: float
+    # As Whisper returns it, including any leading space.
+    text: str
+
+
+@dataclass(frozen=True)
 class Segment:
     start: float
     end: float
     text: str
     # `speech` or `vocalization`, see vocalization.py; data without it is speech.
     kind: str = SPEECH
+    # Word timestamps in video time; empty when none were decoded.
+    words: tuple[Word, ...] = ()
 
 
 @dataclass
