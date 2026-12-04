@@ -30,7 +30,29 @@ def test_short_cue_gets_minimum_duration():
 
 def test_minimum_duration_does_not_overlap_next_cue():
     cues = build_cues([Segment(0.0, 0.2, "a"), Segment(0.5, 3.0, "b")])
-    assert [(c.start, c.end) for c in cues] == [(0.0, 0.5), (0.5, 3.0)]
+    assert [(c.start, c.end) for c in cues] == [(0.0, pytest.approx(0.42)), (0.5, 3.0)]
+
+
+@pytest.mark.parametrize(
+    "times, expected",
+    [
+        # Gaps of 0.1 s and 0.05 s: the first leaves room for MIN_GAP, the second cue keeps its own end.
+        ([(0.0, 0.5), (0.6, 2.0), (2.05, 3.0)], [(0.0, 0.52), (0.6, 2.0), (2.05, 3.05)]),
+        # The next cue starts too soon for any stretch.
+        ([(0.0, 0.05), (0.1, 2.0)], [(0.0, 0.05), (0.1, 2.0)]),
+    ],
+)
+def test_stretching_short_cues_keeps_the_gap_and_the_starts(times, expected):
+    cues = build_cues([Segment(start, end, "a") for start, end in times])
+    assert [c.start for c in cues] == [start for start, _ in times]
+    assert [c.end for c in cues] == pytest.approx([end for _, end in expected])
+
+
+def test_split_cue_does_not_push_a_back_to_back_next_cue():
+    # 35 Japanese characters need two cues, the second one very short.
+    cues = build_cues([Segment(9.37, 11.3, "あ" * 35), Segment(11.3, 13.0, "b")], 16, 7, True)
+    assert len(cues) == 3
+    assert (cues[1].end, cues[2].start) == (11.3, 11.3)
 
 
 def test_overlapping_cues_are_trimmed():

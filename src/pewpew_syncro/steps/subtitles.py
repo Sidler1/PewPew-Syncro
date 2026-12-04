@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import textwrap
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +14,7 @@ from pewpew_syncro.vocalization import SPEECH
 MAX_LINE_CHARS = 42
 MAX_LINES = 2
 MIN_DURATION = 1.0
-# Shortest cue kept when the next cue starts too early to honour MIN_DURATION.
+# Shortest cue kept where input cues overlap.
 MIN_SQUEEZED_DURATION = 0.2
 # Reading speed in visible characters per second, the longest cue after extending, the gap kept before the next cue.
 READING_CPS = 17
@@ -68,6 +69,8 @@ def split_long(segment: Segment, max_line_chars: int, by_chars: bool) -> list[Se
         end = start + (segment.end - segment.start) * len(group) / total
         parts.append(Segment(start, end, group))
         start = end
+    # Rounding must not make the last part overlap a back-to-back next segment.
+    parts[-1] = replace(parts[-1], end=segment.end)
     return parts
 
 
@@ -79,8 +82,9 @@ def build_cues(
 ) -> list[Segment]:
     """Drop empty texts and vocalizations, split long ones, enforce minimum duration and no overlap.
 
-    A cue that is read faster than reading_cps is extended into the gap before the next cue, never
-    past MIN_GAP before it and never to more than MAX_DURATION. Starts stay; no cue gets shorter.
+    A cue shorter than MIN_DURATION, or read faster than reading_cps, is extended into the gap before
+    the next cue, never past MIN_GAP before it and never to more than MAX_DURATION. Starts stay and no
+    cue gets shorter, except where input cues overlap.
     """
     cues = []
     for segment in sorted(segments, key=lambda s: s.start):
@@ -91,13 +95,14 @@ def build_cues(
     result, previous_end = [], 0.0
     for i, cue in enumerate(cues):
         start = max(cue.start, previous_end)
-        end = max(cue.end, start + MIN_DURATION)
-        if i + 1 < len(cues):
-            end = min(end, max(cues[i + 1].start, start + MIN_SQUEEZED_DURATION))
-        wanted = start + min(len(cue.text) / reading_cps, MAX_DURATION)
-        if i + 1 < len(cues):
-            wanted = min(wanted, cues[i + 1].start - MIN_GAP)
-        end = max(end, wanted)
+        next_start = cues[i + 1].start if i + 1 < len(cues) else math.inf
+        wanted = start + max(MIN_DURATION, min(len(cue.text) / reading_cps, MAX_DURATION))
+        end = max(min(cue.end, next_start), min(wanted, next_start - MIN_GAP))
+        # Only input cues that overlap, or have no duration and no room, may move the next start.
+        if cue.end > next_start:
+            end = max(end, start + MIN_SQUEEZED_DURATION)
+        elif end <= start:
+            end = next_start if next_start > start else start + MIN_SQUEEZED_DURATION
         result.append(Segment(start, end, cue.text))
         previous_end = end
     return result
