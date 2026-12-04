@@ -305,16 +305,46 @@ Only `priest-of-darkness-fight-1936` has a [`vocalizations.tsv`](vocalizations.m
 
 ### Subtitle timing
 
-Merging has a cost that CER and false-drop do not show. The timing deviation is `total.timing` of the report; the cue lengths were counted in the [subtitle files](bench.md#subtitle-files) of the runs with a one-off script.
+Merging has a cost that CER and false-drop do not show. **CPU int8 numbers**, re-measured on 2026-12-04 at commit `c8fe7c4`, which has the [cap on long cues](../usage.md#outputs) in the `.srt` files. Machine, software, model, VAD values and clips as above; one run per setting; load average about 4 to 6; `--no-vad` was added.
 
-| All five clips | Off | 1 s | 3 s | 30 s |
-| --- | --- | --- | --- | --- |
-| Start deviation, mean / max (s) | 0.40 / 4.30 | 0.76 / 5.85 | 1.45 / 26.77 | 0.85 / 6.35 |
-| End deviation, mean / max (s) | 0.36 / 3.53 | 0.87 / 5.09 | 1.27 / 20.71 | 0.81 / 5.46 |
-| Cues longer than 7 s | 0 | 1 | 1 | 3 |
-| Longest cue (s) | 3.8 | 7.5 | 28.4 | 16.7 |
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
+for OPT in "--vad-merge-gap-s 0" "--vad-merge-gap-s 1" "--vad-merge-gap-s 3" "--vad-merge-gap-s 30" --no-vad; do
+  python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS $OPT
+done
+```
+
+**Recognised segments.** The timing deviation is `total.timing` of the report; the lengths are those of the [bench subtitle files](bench.md#subtitle-files). Both use the segments as recognised, so the cap does not change them. Off to 30 s equal the earlier measurement at `de9cbc1`.
+
+| All five clips, 138 reference cues | Off | 1 s | 3 s | 30 s | `--no-vad` |
+| --- | --- | --- | --- | --- | --- |
+| Start deviation, mean / max (s) | 0.40 / 4.30 | 0.76 / 5.85 | 1.45 / 26.77 | 0.85 / 6.35 | 1.42 / 24.86 |
+| End deviation, mean / max (s) | 0.36 / 3.53 | 0.87 / 5.09 | 1.27 / 20.71 | 0.81 / 5.46 | 1.00 / 21.50 |
+| Reference cues without segment | 10 | 11 | 10 | 9 | 5 |
+| Segments longer than 7 s | 0 | 1 | 1 | 3 | 6 |
+| Longest segment (s) | 3.8 | 7.5 | 28.4 | 16.7 | 30.0 |
+
+**Final `.ja.srt` cues, without → with the cap.** A one-off script, not part of the bench, kept the segments of these runs and built the cues as the pipeline does (`ja` layout, vocalizations left out, long texts split), once with the subtitle step of `7da6caf` (without the cap) and once with that of `c8fe7c4`. Deviations are computed as in the bench, but against these cues.
+
+| All five clips, 138 reference cues | Off | 1 s | 3 s | 30 s | `--no-vad` |
+| --- | --- | --- | --- | --- | --- |
+| Cues longer than 7 s | 0 → 0 | 0 → 0 | 1 → 0 | 3 → 0 | 6 → 0 |
+| Longest cue (s) | 3.4 → 3.4 | 6.0 → 6.0 | 28.4 → 7.0 | 16.7 → 7.0 | 30.0 → 7.0 |
+| Start deviation, mean (s) | 0.40 → 0.40 | 0.60 → 0.60 | 1.32 → 0.75 | 0.73 → 0.69 | 1.41 → 0.90 |
+| Start deviation, max (s) | 4.30 → 4.30 | 3.90 → 3.90 | 26.77 → 5.89 | 6.35 → 3.85 | 24.86 → 4.85 |
+| End deviation, mean (s) | 0.39 → 0.39 | 0.74 → 0.74 | 1.21 → 0.67 | 0.76 → 0.77 | 1.01 → 0.73 |
+| End deviation, max (s) | 3.53 → 3.53 | 4.11 → 4.11 | 20.71 → 3.94 | 5.46 → 4.34 | 21.50 → 4.94 |
+| Reference cues without cue | 10 → 10 | 11 → 11 | 10 → 15 | 9 → 9 | 7 → 11 |
+
+- The cap removed every cue longer than 7 s: one at 3 s, three at 30 s and six with `--no-vad`. Their texts have 5 to 28 characters.
+- At 1 s it changes nothing: the one segment of 7.5 s has too much text for one cue and was already split.
+- **Lower deviations are not all better timing.** With 3 s and `--no-vad`, 5 and 4 more reference cues no longer overlap any cue. No subtitle shows during them, and they drop out of the deviation.
+- CER equals the tables above at 1, 3 and 30 s and with `--no-vad`. **Off differs:** 0.620 in total instead of 0.553, from the fight clip (3.064 instead of 1.323). A run of `あ、` of 223 characters now counts as a [vocalization](../usage.md#vocalizations), so the hallucination filter no longer collapses it; with it collapsed, the CER of the clip is 1.323 again. The `.ja.srt` leaves vocalizations out.
 
 ### Decision: the default is `vad_merge_gap_s = 1`
+
+The decision rests on the measurement at `de9cbc1`, before the cap; the cue lengths and timing named here are those of the recognised segments.
 
 The rule: a gap becomes the default if it cuts the decode time and neither the total CER nor the total false-drop is worse than with merging off. **All three gaps meet it.** `Config` now has 1 s, the best of them on balance:
 
