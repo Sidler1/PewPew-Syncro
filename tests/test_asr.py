@@ -881,6 +881,30 @@ def test_merge_spans_is_off_with_a_gap_of_zero():
     assert asr.merge_spans(spans, max_gap=0) == spans
 
 
+@pytest.mark.parametrize(
+    "times, snapped",
+    [
+        ((3.5, 5.0), (4.0, 5.0)),  # start in a gap
+        ((2.0, 3.5), (2.0, 3.0)),  # end in a gap
+        ((3.5, 6.5), (4.0, 6.0)),  # both
+        ((1.5, 5.0), (1.5, 5.0)),  # inside speech, across a gap
+        ((3.2, 3.8), (3.2, 3.8)),  # entirely in one gap: no speech to snap to
+    ],
+)
+def test_snap_to_spans_moves_edges_out_of_gaps(times, snapped):
+    spans = [(1.0, 3.0), (4.0, 6.0), (7.0, 9.0)]
+    assert asr.snap_to_spans([Segment(*times, "x")], spans) == [Segment(*snapped, "x")]
+
+
+def test_transcribe_snaps_segments_to_the_unmerged_spans_outside_the_skip_ranges(monkeypatch):
+    # Merged and cut by the skip range, the windows are (1, 3) and (6, 12).
+    found = [Segment(6.0, 9.5, "a"), Segment(9.5, 11.0, "b")]
+    step, context, _ = run_transcribe(monkeypatch, lambda *a: found)
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0), (5.0, 5.8), (6.5, 9.0), (10.0, 12.0)])
+    result = step().run(replace(context, skip_ranges=[SkipRange(3, 6, "opening", "manual")]))
+    assert result.segments == [Segment(6.5, 9.0, "a"), Segment(10.0, 11.0, "b")]
+
+
 def test_transcribe_cuts_the_skip_ranges_out_of_merged_windows(monkeypatch):
     decoded = []
     step, context, _ = run_transcribe(monkeypatch, lambda model, audio, spans, config: decoded.extend(spans) or [])
