@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
 MAX_SPAN_SECONDS = 30  # Whisper window
+_TIME_TOLERANCE = 1e-6  # seconds; float differences of span times must not miss a limit
 MODELS_DOCS = "docs/usage.md#models"
 
 # Hallucination guards from docs/research/local-ai-stack.md.
@@ -287,6 +288,26 @@ def _speech_spans(audio: Any, config: Config) -> list[tuple[float, float]]:
     return [(s["start"], s["end"]) for s in spans]
 
 
+def merge_spans(
+    spans: list[tuple[float, float]], max_seconds: float = MAX_SPAN_SECONDS, max_gap: float = 0.0
+) -> list[tuple[float, float]]:
+    """Join neighbouring spans up to `max_gap` seconds apart into windows of at most `max_seconds`, gaps included.
+
+    A `max_gap` of 0 returns the spans unchanged.
+    """
+    if max_gap <= 0:
+        return spans
+    merged: list[tuple[float, float]] = []
+    for start, end in spans:
+        if merged:
+            first, last = merged[-1]
+            if start - last <= max_gap + _TIME_TOLERANCE and end - first <= max_seconds + _TIME_TOLERANCE:
+                merged[-1] = (first, end)
+                continue
+        merged.append((start, end))
+    return merged
+
+
 def fixed_windows(duration: float) -> list[tuple[float, float]]:
     """Consecutive spans of one Whisper window over `duration` seconds; the last one may be shorter.
 
@@ -476,7 +497,10 @@ class Transcribe:
         if context.audio_path is None:
             raise ValueError("Transcribe needs context.audio_path; run ExtractAudio first.")
         audio = _read_audio(context.audio_path)
-        spans = _speech_spans(audio, config) if config.vad else fixed_windows(len(audio) / SAMPLE_RATE)
+        if config.vad:
+            spans = merge_spans(_speech_spans(audio, config), max_gap=config.vad_merge_gap_s)
+        else:
+            spans = fixed_windows(len(audio) / SAMPLE_RATE)
         # Clipped spans keep their absolute times, so the segments need no shift.
         spans = skip.clip_spans(spans, context.skip_ranges)
         ctranslate2 = resolve_backend(config) == "ctranslate2"
