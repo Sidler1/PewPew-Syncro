@@ -47,6 +47,8 @@ class AsrStats:
     count what the hallucination filter removed or collapsed. `batch_size_used` is the ASR batch size
     that decoded the spans, lower than configured after a GPU out-of-memory. `load_seconds` is the time
     to load the Whisper model, `decode_seconds` the time to decode the spans, retries included.
+    On the batched ctranslate2 path `silence_dropped_spans` lost all their segments as silence and
+    `redecoded_spans` were decoded again by the span loop; both are 0 on the other paths.
     """
 
     vad_spans: list[tuple[float, float]] = field(default_factory=list)
@@ -56,6 +58,8 @@ class AsrStats:
     batch_size_used: int | None = None
     load_seconds: float | None = None
     decode_seconds: float | None = None
+    silence_dropped_spans: int = 0
+    redecoded_spans: int = 0
 
 
 @dataclass

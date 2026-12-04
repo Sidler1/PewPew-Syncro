@@ -100,7 +100,7 @@ Run the CPU sweep above on `dbz-goku-vs-vegeta` as well: it has more cues (24) a
 
 ## CPU int8: ASR with and without VAD
 
-**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. With the batch size 8 of the `fast` preset, `ctranslate2` also runs without the hallucination guards and the temperature fallback ([usage.md](../usage.md#batch-size-on-ctranslate2)). Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
+**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. At the batch size 8 of the `fast` preset, `ctranslate2` then ran without the hallucination guards and the temperature fallback; it now [applies them](../usage.md#batch-size-on-ctranslate2), and the CPU runs on this page were not repeated. Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
 
 | | |
 | --- | --- |
@@ -383,7 +383,7 @@ Limits of this evidence:
 - The timing deviation is worse than with merging off at every gap. The rule does not include it.
 - At 1 s the CER of the fight clip is higher than off (1.403 against 1.323), and one more cue has no segment in total.
 - The references and the one annotation are unchecked machine drafts ([clips.md](clips.md#open-points)), on five clips of old film sound.
-- Only the batched `ctranslate2` path was run, which has no [hallucination guards](../usage.md#batch-size-on-ctranslate2). Its decode time follows the number of windows (about 4.4 to 4.9 s per window here); the gain on a GPU or with `transformers` may differ.
+- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [applies them](../usage.md#batch-size-on-ctranslate2), and these runs were not repeated. Its decode time follows the number of windows (about 4.4 to 4.9 s per window here); the gain on a GPU or with `transformers` may differ.
 
 ### Confirm on a GPU
 
