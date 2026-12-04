@@ -25,6 +25,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--translation-context` | `0` | Earlier translated lines passed to the translator as context, see [Translation context](#translation-context) |
 | `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
 | `--no-vad` | VAD on | Recognise the whole audio in fixed windows instead of the speech Silero VAD finds, see [Voice activity detection](#voice-activity-detection) |
+| `--vad-merge-gap-s` | `1` | Recognise speech spans at most this many seconds apart as one window of up to 30 s; `0` is off; no effect with `--no-vad`. See [Merging spans](#merging-spans) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
@@ -87,7 +88,7 @@ The defaults of `vad_threshold` and `vad_pad_ms` are Silero's own. The main comm
 
 #### Merging spans
 
-Without merging, Whisper gets one window per speech span, many of them very short. `--vad-merge-gap-s S` (`Config.vad_merge_gap_s`, also a [benchmark](benchmarks/bench.md) option) joins consecutive spans into one window while the gap to the next span is at most `S` seconds and the window, from the first start to the last end with the gaps included, stays within 30 s. The audio in the gaps is decoded too. Times stay on the video timeline, and [skip ranges](#skipping-opening-and-ending) are cut out of the merged windows. The default is `1`, chosen from a [CPU measurement](benchmarks/vad-sweep.md#cpu-int8-merging-vad-spans) that a GPU run still has to confirm; `0` turns merging off. The web interface uses the default.
+Without merging, Whisper gets one window per speech span, many of them very short. `--vad-merge-gap-s S` (`Config.vad_merge_gap_s`, also a [benchmark](benchmarks/bench.md) option) joins consecutive spans into one window while the gap to the next span is at most `S` seconds and the window, from the first start to the last end with the gaps included, stays within 30 s. The audio in the gaps is decoded too. Times stay on the video timeline, and [skip ranges](#skipping-opening-and-ending) are cut out of the merged windows. The default is `1`, chosen from a [CPU measurement](benchmarks/vad-sweep.md#cpu-int8-merging-vad-spans); the [confirmation on a GPU](benchmarks/vad-sweep.md#confirm-on-a-gpu-1) is pending. `0` turns merging off, and with [`--no-vad`](#without-vad) the setting has no effect. The web interface uses the default.
 
 #### Without VAD
 
