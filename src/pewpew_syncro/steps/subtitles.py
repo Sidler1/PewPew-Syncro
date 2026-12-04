@@ -80,11 +80,12 @@ def build_cues(
     reading_cps: float = READING_CPS,
     by_chars: bool = False,
 ) -> list[Segment]:
-    """Drop empty texts and vocalizations, split long ones, enforce minimum duration and no overlap.
+    """Drop empty texts and vocalizations, split long ones, limit durations and remove overlaps.
 
-    A cue shorter than MIN_DURATION, or read faster than reading_cps, is extended into the gap before
-    the next cue, never past MIN_GAP before it and never to more than MAX_DURATION. Starts stay and no
-    cue gets shorter, except where input cues overlap.
+    A cue lasts at most MAX_DURATION, or its reading time at reading_cps if that is longer. A cue shorter
+    than MIN_DURATION, or read faster than reading_cps, is extended into the gap before the next cue,
+    never past MIN_GAP before it and never to more than MAX_DURATION. Starts stay, except where input
+    cues overlap.
     """
     cues = []
     for segment in sorted(segments, key=lambda s: s.start):
@@ -96,8 +97,10 @@ def build_cues(
     for i, cue in enumerate(cues):
         start = max(cue.start, previous_end)
         next_start = cues[i + 1].start if i + 1 < len(cues) else math.inf
-        wanted = start + max(MIN_DURATION, min(len(cue.text) / reading_cps, MAX_DURATION))
-        end = max(min(cue.end, next_start), min(wanted, next_start - MIN_GAP))
+        reading_time = len(cue.text) / reading_cps
+        own_end = min(cue.end, start + max(MAX_DURATION, reading_time))
+        wanted = start + max(MIN_DURATION, min(reading_time, MAX_DURATION))
+        end = max(min(own_end, next_start), min(wanted, next_start - MIN_GAP))
         # Only input cues that overlap, or have no duration and no room, may move the next start.
         if cue.end > next_start:
             end = max(end, start + MIN_SQUEEZED_DURATION)
