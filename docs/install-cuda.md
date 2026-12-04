@@ -96,7 +96,7 @@ The `cuda` extra also installs faster-whisper, ctranslate2 and the CUDA 12 cuBLA
 uv run --extra cuda pewpew-syncro video.mkv --asr-backend ctranslate2
 ```
 
-With `--asr-batch-size` 2 or more (`best` uses 4, `fast` 8) the backend decodes the VAD spans in batches with faster-whisper's `BatchedInferencePipeline`; with 1 it transcribes span by span. The batched path applies the hallucination guards after the batch and decodes only the spans that fail them again with the temperature fallback, see [usage.md](usage.md#batch-size-on-ctranslate2).
+With `--asr-batch-size` 2 or more (`best` uses 4, `fast` 8) the backend decodes the VAD spans in batches with faster-whisper's `BatchedInferencePipeline`; with 1 it transcribes span by span. The batched path applies the hallucination guards after the batch: silence is dropped, and with `--asr-redecode` (off by default) the spans that fail the other guards are decoded again with the temperature fallback, see [usage.md](usage.md#batch-size-on-ctranslate2).
 
 **The default stays `transformers`**, because the comparison on an NVIDIA GPU is still to be done. To run it, fetch the clips and pull the translation model once (see [bench.md](benchmarks/bench.md)), then run the benchmark with each backend and both ctranslate2 paths. The preset batch size is above 1, so the first ctranslate2 command is the batched path and the second the span loop:
 

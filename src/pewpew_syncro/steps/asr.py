@@ -482,8 +482,8 @@ def _transcribe_ct2_batched(
 ) -> list[Segment]:
     """Decode the spans in batches, then apply the guards the batched pipeline ignores.
 
-    Segments judged silence are dropped. A span with another segment failing a guard is decoded again by the
-    span loop. The pipeline returns segments in video time.
+    Segments judged silence are dropped. With `asr_redecode`, a span with another segment failing a guard is
+    decoded again by the span loop. The pipeline returns segments in video time.
     """
     if not spans:
         return []  # without clips the pipeline would run VAD itself
@@ -505,7 +505,7 @@ def _transcribe_ct2_batched(
     silent = redecoded = 0
     for span, found_in_span in zip(spans, found_per_span):
         speech = [s for s in found_in_span if not _is_silence(s, guards)]
-        if any(_needs_fallback(s, guards) for s in speech):
+        if config.asr_redecode and any(_needs_fallback(s, guards) for s in speech):
             redecoded += 1
             segments.extend(_transcribe_ct2_loop(pipeline.model, audio, [span], config))
             continue
