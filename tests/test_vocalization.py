@@ -12,7 +12,10 @@ from test_translate import FakeOllama, numbered_translation
 
 @pytest.mark.parametrize(
     "text",
-    ["くっ", "うわ！", "うわああああ！", "ぐあっ…", "きゃあ！", "ウォォ！", "あー", "ああっ", "ははは！", "はぁ", "はぁ…", "ふん"],
+    [
+        "くっ", "うわ！", "うわああああ！", "ぐあっ…", "きゃあ！", "ウォォ！", "あー", "ああっ", "ははは！", "はぁ", "はぁ…", "ふん",
+        "あ" * 17, "は" * 13, "うわ" + "あ" * 13 + "っ…",
+    ],
 )
 def test_shouts_gasps_and_laughs_are_vocalizations(text):
     assert classify(text) == VOCALIZATION
@@ -22,7 +25,7 @@ def test_shouts_gasps_and_laughs_are_vocalizations(text):
     "text",
     [
         "ありがとう", "待ってくれ", "行くぞ！", "今日は暑いね", "ええ", "はっ", "は", "あ", "はは", "ふくろう",
-        "はぁ？", "はぁ?!", "あー、そうか", "ああああああああああああ", "…", "", "Ah!",
+        "はぁ？", "はぁ?!", "あー、そうか", "ありがとうございました", "…", "", "Ah!",
     ],
 )
 def test_normal_lines_and_ambiguous_items_stay_speech(text):
