@@ -386,7 +386,7 @@ def benchmark_clip(
         name=clip.name,
         steps=steps,
         ja_ref=_join(clip.ja),
-        ja_hyp=_join(context.segments),
+        ja_hyp=_join([segment for segment in context.segments if segment.kind == SPEECH]),
         de_ref="" if asr_only else _join(clip.de),  # without a reference chrF is n/a
         de_hyp=_join(context.translated_segments),
         timing=timing_deviation(clip.ja, context.segments),
