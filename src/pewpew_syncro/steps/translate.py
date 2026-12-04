@@ -33,6 +33,14 @@ ERROR_TEXT_CHARS = 300
 # TranslateGemma reads at most 2K input tokens. One character is counted as one token, which
 # is above the real rate for Japanese and German, so the glossary never pushes the prompt over.
 INPUT_LIMIT_CHARS = 2048
+# TranslateStats field to the field of an Ollama reply; the durations are in nanoseconds.
+TIMING_FIELDS = {
+    "load_seconds": "load_duration",
+    "prompt_tokens": "prompt_eval_count",
+    "prompt_seconds": "prompt_eval_duration",
+    "output_tokens": "eval_count",
+    "output_seconds": "eval_duration",
+}
 
 GLOSSARY_TITLE = "Use these fixed translations for the terms:\n"
 REGISTER_TITLE = "Character names, spelling and form of address:\n"
@@ -142,8 +150,22 @@ def _post_json(url: str, payload: dict) -> dict:
         return json.load(response)
 
 
-def _chat(base: str, model: str, prompt: str, batch_size: int | None = None) -> str:
-    """The model's reply; `batch_size` is the number of subtitle lines in the prompt, for errors."""
+def _add_timings(stats: TranslateStats, reply: dict) -> None:
+    for name, key in TIMING_FIELDS.items():
+        value = reply.get(key)
+        if value is not None:
+            if name.endswith("_seconds"):
+                value /= 1e9
+            setattr(stats, name, (getattr(stats, name) or 0) + value)
+
+
+def _chat(
+    base: str, model: str, prompt: str, batch_size: int | None = None, stats: TranslateStats | None = None
+) -> str:
+    """The model's reply; `batch_size` is the number of subtitle lines in the prompt, for errors.
+
+    The reply's timings are added to `stats`.
+    """
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -167,6 +189,8 @@ def _chat(base: str, model: str, prompt: str, batch_size: int | None = None) -> 
     # Outside, so that it covers the retry too. Errors while reading the reply are not URLErrors.
     except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as err:
         raise _connection_error(base, model, batch_size, err) from err
+    if stats is not None:
+        _add_timings(stats, reply)
     return reply["message"]["content"]
 
 
@@ -231,7 +255,7 @@ class _Translator:
             texts, self.model, self.source, self.target, glossary.select(self.terms, nearby), names, previous
         )
         self.stats.requests += 1
-        return _chat(self.base, self.model, prompt, len(texts))
+        return _chat(self.base, self.model, prompt, len(texts), self.stats)
 
     def batch(self, start: int, end: int, halve: bool = True) -> list[str]:
         """Translate `sources[start:end]`."""
