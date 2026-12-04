@@ -135,16 +135,17 @@ Next to each result file the bench writes the timed hypothesis of every clip, so
 
 ### Tables
 
-The block shows the preset, then five aligned tables, each with a `TOTAL` row (a sixth one follows when a clip has a `vocalizations.tsv`):
+The block shows the preset, then six aligned tables, each with a `TOTAL` row (a seventh one follows when a clip has a `vocalizations.tsv`):
 
 1. Per clip: CER, chrF, start and end deviation (mean/max seconds), unmatched reference cues, runtime in seconds and the translation counts `batch`, `half`, `fb` and `req` (see [Translation counts](#translation-counts)).
 2. Per clip, under the heading `unmatched cues by cause`: the unmatched reference cues of table 1 split by where the text got lost, in the columns `no VAD span`, `span, empty text` and `text, unmatched` (see [Unmatched cues by cause](#unmatched-cues-by-cause)).
 3. Per clip, under the heading `ASR filter`: the segments the [hallucination filter](../usage.md#hallucination-filter) dropped and shortened (`dropped`, `shortened`; JSON key `asr_filter`).
 4. Per clip and step: runtime in seconds and peak VRAM in GiB. A step above the limit is marked `!! >8GB` (the number follows `--vram-limit-gb`), a translate step that Ollama partly ran on the CPU is marked `!! offload <n>GiB on CPU` (see [Ollama CPU offload](#ollama-cpu-offload)).
-5. Per clip: `audio_s` (length of the extracted audio in seconds), `asr_load_s` and `asr_decode_s` (Whisper model load and decode seconds, see [Runtime](#runtime)) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
-6. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
+5. Per clip, under the heading `Ollama timings of translation, summed over its chat requests`: `translate_s`, `load_s`, `prompt_tok`, `prompt_s`, `output_tok`, `output_s` and `output_tok/s` (see [Translation timings](#translation-timings)).
+6. Per clip: `audio_s` (length of the extracted audio in seconds), `asr_load_s` and `asr_decode_s` (Whisper model load and decode seconds, see [Runtime](#runtime)) and the realtime factors `rt_transcribe`, `rt_translate` and `rt_total` (see [Realtime factor](#realtime-factor)). A value that could not be determined shows `unknown`.
+7. Only for clips with an annotation: per clip and source (`reference` or `asr`), the number of vocalizations, the recall, the number of speech lines and the false-drop rate (`vocalization_recall`, `speech_false_drop_rate`; see [vocalizations.md](vocalizations.md)).
 
-In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts are summed, runtime is summed per step, the audio length and the ASR load and decode seconds are summed (`unknown` unless every clip has the value), and VRAM is the maximum over the clips.
+In the `TOTAL` row CER and chrF are computed over the concatenated texts of all clips, the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts are summed, runtime is summed per step, the audio length, the ASR load and decode seconds and the Ollama timings are summed (`unknown` unless every clip has the value), and VRAM is the maximum over the clips.
 
 ### JSON
 
@@ -162,7 +163,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | `over_limit` | `true` when any step of any clip is above the limit |
 | `offload` | `true` when Ollama ran the translation model partly on the CPU in any clip |
 
-A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `unmatched_cues` (`no_vad_span`, `empty_span`, `text_unmatched`; together they add up to `timing.unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `asr_filter` (`dropped`, `shortened`), `asr_batch_size_used` (see [ASR batch size fallback](#asr-batch-size-fallback)), `asr_load_seconds` and `asr_decode_seconds` (rounded to 3 decimals, `null` when unknown, see [Runtime](#runtime)), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown, `realtime.transcribe` also when `asr_decode_seconds` is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes`, `over_limit`, `ollama_size_bytes`, `ollama_size_vram_bytes`, `cpu_bytes`, `cpu_gib` and `offload`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured. `clips` entries and `total` also hold `offload` (any step); the last five step keys are explained in [Ollama CPU offload](#ollama-cpu-offload).
+A `clips` entry and `total` hold `cer`, `chrf`, `timing` (`mean_start`, `max_start`, `mean_end`, `max_end`, `matched`, `unmatched`), `unmatched_cues` (`no_vad_span`, `empty_span`, `text_unmatched`; together they add up to `timing.unmatched`), `translate` (`batches`, `half_retries`, `line_fallbacks`, `requests`), `translate_timing` (see [Translation timings](#translation-timings)), `asr_filter` (`dropped`, `shortened`), `asr_batch_size_used` (see [ASR batch size fallback](#asr-batch-size-fallback)), `asr_load_seconds` and `asr_decode_seconds` (rounded to 3 decimals, `null` when unknown, see [Runtime](#runtime)), `vocalization` (`null` without an annotation, else `reference` and `asr` with the counts, `vocalization_recall` and `speech_false_drop_rate`, see [vocalizations.md](vocalizations.md)), `seconds` (sum of the steps), `audio_seconds`, `realtime` (`transcribe`, `translate` and `total`), `over_limit` and `steps`. `audio_seconds` and the factors are `null` when the audio length is unknown, `realtime.transcribe` also when `asr_decode_seconds` is unknown. `steps` maps `extract_audio`, `transcribe` and `translate` to `seconds`, `vram_bytes`, `vram_gib`, `vram_source`, `vram_allocated_bytes`, `vram_reserved_bytes`, `vram_device_used_bytes`, `over_limit`, `ollama_size_bytes`, `ollama_size_vram_bytes`, `cpu_bytes`, `cpu_gib` and `offload`. `vram_bytes` is the peak that the limit is checked against (see [Peak VRAM and the limit](#peak-vram-and-the-limit)). All VRAM values are `null` when nothing could be measured. `clips` entries and `total` also hold `offload` (any step); the last five step keys are explained in [Ollama CPU offload](#ollama-cpu-offload).
 
 ## Glossary comparison
 
@@ -238,6 +239,23 @@ When decoding runs out of GPU memory, the transcribe step retries with half the 
 | `requests` | `req` | Chat requests to Ollama, all of the above included |
 
 `total.translate` is the sum over the clips. A high `fb` relative to `batch` means the model often does not keep the numbered-line format. The result is still translated, but with one request per line and without the context of the batch, so it is slower (`req` far above `batch`) and the German is usually worse. Try a smaller batch, another model or a clean glossary. A high `half` with a low `fb` means the halves usually repair it, at the cost of extra requests.
+
+### Translation timings
+
+Ollama's own figures, summed over all chat requests of the `translate` step, half-size retries and line-by-line fallbacks included:
+
+| JSON key in `translate_timing` | Column | Ollama reply field | Meaning |
+| --- | --- | --- | --- |
+| `load_seconds` | `load_s` | `load_duration` | Loading the translation model |
+| `prompt_tokens` | `prompt_tok` | `prompt_eval_count` | Prompt tokens evaluated |
+| `prompt_seconds` | `prompt_s` | `prompt_eval_duration` | Reading the prompts |
+| `output_tokens` | `output_tok` | `eval_count` | Tokens generated |
+| `output_seconds` | `output_s` | `eval_duration` | Generating them |
+| `output_tokens_per_second` | `output_tok/s` | | `output_tokens` / `output_seconds` |
+
+A value is `null` (`unknown` in the block) when no reply of the clip had the field, and in `total` when any clip lacks it. `output_tokens_per_second` is also `null` when `output_seconds` is 0.
+
+They show where the translate runtime (`translate_s`) goes: a large `load_s` means model loading (the model is unloaded after each clip), a large `prompt_s` long prompts, for example from `--translation-context`, and a large `output_s` generation, where `output_tok/s` compares the speed of models or machines. The three need not add up to `translate_s`.
 
 ### Runtime
 
