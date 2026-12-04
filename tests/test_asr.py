@@ -567,6 +567,8 @@ def test_transcribe_records_vad_spans_and_marks_spans_without_text(monkeypatch):
         (75.5, [(0.0, 30.0), (30.0, 60.0), (60.0, 75.5)]),
         (60.0, [(0.0, 30.0), (30.0, 60.0)]),
         (0.0, []),
+        (60.2, [(0.0, 30.0), (30.0, 60.0)]),  # a remainder below 0.25 s is dropped
+        (60.25, [(0.0, 30.0), (30.0, 60.0), (60.0, 60.25)]),
     ],
 )
 def test_fixed_windows_cover_the_duration_with_a_partial_last_window(duration, windows):
@@ -591,6 +593,46 @@ def test_without_vad_transcribe_decodes_fixed_windows_outside_the_skip_ranges(mo
     assert decoded == [(0.0, 10.0), (40.0, 60.0), (60.0, 75.0)]
     assert result.asr_stats.vad_spans == decoded
     assert result.asr_stats.empty_spans == [(0.0, 10.0), (60.0, 75.0)]
+
+
+@pytest.mark.parametrize(
+    "skip_ranges, decoded_seconds, segments",
+    [
+        ([], [30.0], [Segment(0.0, 1.0, "a")]),
+        # The range leaves 0.1 s of the first window before it.
+        ([SkipRange(0.1, 20.0, "opening", "manual")], [10.0], [Segment(20.0, 21.0, "a")]),
+    ],
+)
+def test_without_vad_no_near_empty_window_is_decoded_and_no_zero_length_segment_comes_out(
+    monkeypatch, skip_ranges, decoded_seconds, segments
+):
+    seen = fake_faster_whisper(monkeypatch, [(0.0, 1.0, "a"), (30.0, 30.0, "b")])
+    fake_torch_version(monkeypatch, hip=None)
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * 480_001)
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+    config = Config(input_video=Path("a.mp4"), asr_backend="ctranslate2", asr_batch_size=1, vad=False)
+    context = PipelineContext(config=config, audio_path=Path("a.wav"), skip_ranges=skip_ranges)
+    result = asr.Transcribe().run(context)
+    assert [length / asr.SAMPLE_RATE for length, _ in seen["calls"]] == decoded_seconds
+    assert result.segments == segments
+
+
+def test_with_vad_short_spans_and_zero_length_segments_stay_as_they_are(monkeypatch):
+    spans = [(1.0, 4.0), (30.0, 30.0000625)]
+    found = [Segment(1.0, 2.0, "a"), Segment(30.0, 30.0, "b")]
+    decoded = []
+
+    def decode(model, audio, spans, config):
+        decoded.extend(spans)
+        return found
+
+    step, context, _ = run_transcribe(monkeypatch, decode)
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: spans)
+    result = step().run(context)
+    assert decoded == spans
+    assert result.asr_stats.vad_spans == spans
+    assert result.segments == found
 
 
 def test_filter_collapses_a_phrase_repeated_three_times_and_counts_it():

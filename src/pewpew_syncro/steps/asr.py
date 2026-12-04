@@ -288,10 +288,14 @@ def _speech_spans(audio: Any, config: Config) -> list[tuple[float, float]]:
 
 
 def fixed_windows(duration: float) -> list[tuple[float, float]]:
-    """Consecutive spans of one Whisper window over `duration` seconds; the last one may be shorter."""
+    """Consecutive spans of one Whisper window over `duration` seconds; the last one may be shorter.
+
+    A near-empty last one is dropped: the window before it is full, so it cannot take the remainder.
+    """
     return [
         (float(start), float(min(start + MAX_SPAN_SECONDS, duration)))
         for start in range(0, math.ceil(duration), MAX_SPAN_SECONDS)
+        if duration - start >= skip.MIN_PIECE_SECONDS
     ]
 
 
@@ -492,6 +496,8 @@ class Transcribe:
         finally:
             del asr
             release_gpu_memory()
+        if not config.vad:  # fixed windows over non-speech can yield zero-length segments
+            segments = [segment for segment in segments if segment.end > segment.start]
         segments, dropped, shortened = filter_hallucinations(segments)
         stats = AsrStats(
             spans, empty_spans(spans, segments), dropped, shortened, batch_size,
