@@ -69,6 +69,8 @@ def split_long(segment: Segment, max_line_chars: int, by_chars: bool) -> list[Se
         end = start + (segment.end - segment.start) * len(group) / total
         parts.append(Segment(start, end, group))
         start = end
+    # Rounding must not make the last part overlap a back-to-back next segment.
+    parts[-1] = replace(parts[-1], end=segment.end)
     return parts
 
 
