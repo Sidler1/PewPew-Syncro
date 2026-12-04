@@ -307,6 +307,26 @@ def test_asr_filter_counts_are_in_the_block_and_the_json_per_clip_and_total():
     assert "ASR filter" in block and "dropped  shortened" in block
 
 
+def test_asr_guard_counts_are_in_the_block_and_the_json_per_clip_and_total():
+    def build(config):
+        pipeline = fake_pipeline(config)
+        pipeline.steps[1] = FakeStep("transcribe", asr_stats=AsrStats(silence_dropped_spans=2, redecoded_spans=5))
+        return pipeline
+
+    clip = ClipInput("a", Path("clip.mkv"), CUES, DE)
+    results = [
+        bench.benchmark_clip(clip, Config(input_video=clip.video), LIMIT, build_pipeline=build, meter=fake_meter({}))
+        for _ in range(2)
+    ]
+    report, block = render(results)
+    assert report["clips"]["a"]["asr_guards"] == {"silence_dropped": 2, "redecoded": 5}
+    assert report["total"]["asr_guards"] == {"silence_dropped": 4, "redecoded": 10}
+    table = block.split("ASR guards")[1].split("\n\n")[0].splitlines()
+    assert [line.split() for line in table[1:]] == [
+        ["clip", "silence_dropped", "redecoded"], ["a", "2", "5"], ["TOTAL", "4", "10"],
+    ]
+
+
 TWO_CUES = "1\n00:00:00,000 --> 00:00:01,000\nあ\n\n2\n00:00:20,000 --> 00:00:21,000\nい\n"
 ANNOTATED = "start_s\tend_s\tkind\ttext\n0\t1\tspeech\tあ\n20\t21\tvocalization\tうわあ\n"
 
