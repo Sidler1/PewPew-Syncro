@@ -158,7 +158,7 @@ The block is also printed after an unexpected error. It then holds the results s
 
 ### Subtitle files
 
-Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the raw times: no minimum duration, no merging and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file. A clip that fails leaves the files of the steps that finished. Writing the files does not affect the metrics or the JSON; the [CER](#cer) leaves out the vocalizations that the `ja` file shows.
+Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the segment times of the transcribe step (see [Timing deviation](#timing-deviation-seconds-lower-is-better)): no minimum duration, no merging of cues and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file. A clip that fails leaves the files of the steps that finished. Writing the files does not affect the metrics or the JSON; the [CER](#cer) leaves out the vocalizations that the `ja` file shows.
 
 ### CER
 
@@ -244,6 +244,8 @@ Character n-gram F-score of the translation against `de.srt`: n-grams of order 1
 ### Timing deviation (seconds, lower is better)
 
 Each `ja.srt` cue is matched to the transcript segment that overlaps it most. The deviation is the absolute difference of start times and of end times. The tables show mean/max over the matched cues. A cue without any overlapping segment is `unmatched` and is not part of the means. A high `unmatched` count points to speech the ASR missed (or reference cues the ASR left out on purpose, such as noise). Segments that are split or merged differently from the reference cues raise the deviation without being wrong.
+
+The segment times are those of the transcribe step. With [merged spans](../usage.md#merging-spans), starts and ends that fell in a silent gap between the original speech spans are already snapped back onto those spans; with `--vad-merge-gap-s 0` or `--no-vad` no time is snapped.
 
 ### Unmatched cues by cause
 
