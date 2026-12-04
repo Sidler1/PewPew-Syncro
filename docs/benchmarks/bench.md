@@ -242,7 +242,7 @@ Each `ja.srt` cue is matched to the transcript segment that overlaps it most. Th
 
 ### Unmatched cues by cause
 
-Each unmatched cue (no transcript segment overlaps it, see above) is assigned to one cause by the VAD spans the transcribe step handed to Whisper (`AsrStats` of the pipeline context: the Silero spans, or the fixed windows with `--no-vad`, after the opening and ending ranges were cut out, and those of them that produced no text after the Whisper guards):
+Each unmatched cue (no transcript segment overlaps it, see above) is assigned to one cause by the VAD spans the transcribe step handed to Whisper (`AsrStats` of the pipeline context: the Silero spans, [merged](../usage.md#merging-spans) unless the gap is `0`, or the fixed windows with `--no-vad`, after the opening and ending ranges were cut out, and those of them that produced no text after the Whisper guards):
 
 | JSON key in `unmatched_cues` | Column | Meaning |
 | --- | --- | --- |
