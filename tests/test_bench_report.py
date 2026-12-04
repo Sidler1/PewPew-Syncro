@@ -12,7 +12,7 @@ from pewpew_syncro.benchmarks.bench import ClipInput
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
 from pewpew_syncro.steps import asr
-from pewpew_syncro.steps.base import AsrStats, Segment
+from pewpew_syncro.steps.base import AsrStats, Segment, TranslateStats
 
 PRESETS_DOC = Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "presets.md"
 SYSTEM = {
@@ -303,6 +303,66 @@ def test_asr_filter_counts_are_in_the_block_and_the_json_per_clip_and_total():
     assert report["clips"]["a"]["asr_filter"] == {"dropped": 3, "shortened": 1}
     assert report["total"]["asr_filter"] == {"dropped": 6, "shortened": 2}
     assert "ASR filter" in block and "dropped  shortened" in block
+
+
+def measure_translation(name, stats, seconds):
+    def build(config):
+        pipeline = fake_pipeline(config)
+        pipeline.steps[2] = FakeStep("translate", translated_segments=DE, translate_stats=stats)
+        return pipeline
+
+    clip = ClipInput(name, Path("clip.mkv"), JA, DE)
+    return bench.benchmark_clip(
+        clip, Config(input_video=clip.video), LIMIT, build_pipeline=build, meter=fake_meter({}),
+        clock=fake_clock(0, 0, 0, 0, 0, seconds),
+    )
+
+
+def timing_rows(block):
+    lines = block.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("Ollama timings of translation"))
+    return [line.split() for line in lines[start + 1 : lines.index("", start)]]
+
+
+TIMING_HEADER = ["clip", "translate_s", "load_s", "prompt_tok", "prompt_s", "output_tok", "output_s", "output_tok/s"]
+
+
+def test_translation_timings_are_in_the_block_and_the_json_per_clip_and_total():
+    a = measure_translation("a", TranslateStats(1, 0, 0, 1, 2.0, 100, 0.5, 90, 3.0), 6)
+    b = measure_translation("b", TranslateStats(1, 0, 0, 1, 0.5, 300, 1.5, 110, 2.0), 4)
+    report, block = render([a, b])
+    report = json.loads(json.dumps(report))
+    assert report["clips"]["a"]["translate_timing"] == {
+        "load_seconds": 2.0, "prompt_tokens": 100, "prompt_seconds": 0.5,
+        "output_tokens": 90, "output_seconds": 3.0, "output_tokens_per_second": 30.0,
+    }
+    assert report["total"]["translate_timing"] == {
+        "load_seconds": 2.5, "prompt_tokens": 400, "prompt_seconds": 2.0,
+        "output_tokens": 200, "output_seconds": 5.0, "output_tokens_per_second": 40.0,
+    }
+    assert timing_rows(block) == [
+        TIMING_HEADER,
+        ["a", "6.0", "2.0", "100", "0.5", "90", "3.0", "30.0"],
+        ["b", "4.0", "0.5", "300", "1.5", "110", "2.0", "55.0"],
+        ["TOTAL", "10.0", "2.5", "400", "2.0", "200", "5.0", "40.0"],
+    ]
+
+
+def test_unknown_translation_timings_stay_unknown_in_the_clip_and_the_total():
+    # a: no output duration; b: a zero output duration and nothing about load or prompt
+    a = measure_translation("a", TranslateStats(1, 0, 0, 1, 1.0, 100, 0.5, 90, None), 6)
+    b = measure_translation("b", TranslateStats(1, 0, 0, 1, output_tokens=10, output_seconds=0.0), 4)
+    report, block = render([a, b])
+    assert [report["clips"][name]["translate_timing"]["output_tokens_per_second"] for name in ("a", "b")] == [None, None]
+    assert report["total"]["translate_timing"] == {
+        "load_seconds": None, "prompt_tokens": None, "prompt_seconds": None,
+        "output_tokens": 100, "output_seconds": None, "output_tokens_per_second": None,
+    }
+    assert timing_rows(block)[1:] == [
+        ["a", "6.0", "1.0", "100", "0.5", "90", "unknown", "unknown"],
+        ["b", "4.0", "unknown", "unknown", "unknown", "10", "0.0", "unknown"],
+        ["TOTAL", "10.0", "unknown", "unknown", "unknown", "100", "unknown", "unknown"],
+    ]
 
 
 def test_vad_options_reach_the_config_and_the_block(tmp_path, monkeypatch, capsys):

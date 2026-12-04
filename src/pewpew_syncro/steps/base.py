@@ -22,12 +22,20 @@ class Segment:
 
 @dataclass
 class TranslateStats:
-    """Counts of the translate step; `requests` are chat requests."""
+    """Counts of the translate step; `requests` are chat requests.
+
+    The timings and token counts sum Ollama's reply fields over those requests, None when no reply had the field.
+    """
 
     batches: int = 0
     half_retries: int = 0
     line_fallbacks: int = 0
     requests: int = 0
+    load_seconds: float | None = None
+    prompt_tokens: int | None = None
+    prompt_seconds: float | None = None
+    output_tokens: int | None = None
+    output_seconds: float | None = None
 
 
 @dataclass

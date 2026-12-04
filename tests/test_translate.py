@@ -73,6 +73,7 @@ class FakeOllama:
     def __init__(self, monkeypatch, reply):
         self.reply = reply
         self.calls = []
+        self.timings: list[dict] = []  # extra fields of the chat replies, in order
         self.ps: dict = {"models": []}
         monkeypatch.setattr(translate, "_post_json", self.post)
         monkeypatch.setattr(translate, "check_ollama", lambda host, model: None)
@@ -82,7 +83,8 @@ class FakeOllama:
         self.calls.append((url, payload))
         if url.endswith("/api/chat"):
             prompt = payload["messages"][0]["content"]
-            return {"message": {"content": self.reply(prompt)}}
+            extra = self.timings.pop(0) if self.timings else {}
+            return {"message": {"content": self.reply(prompt)}, **extra}
         return {}
 
 
@@ -259,6 +261,40 @@ def test_halves_that_fail_too_go_line_by_line(monkeypatch, caplog):
     stages = ["half-size" in r.getMessage() for r in caplog.records]
     assert stages == [True, False, False]
     assert [r.levelno for r in caplog.records] == [logging.WARNING] * 3
+
+
+def ollama_timings(load, prompt_count, prompt, count, duration):
+    fields = {
+        "load_duration": load, "prompt_eval_count": prompt_count, "prompt_eval_duration": prompt,
+        "eval_count": count, "eval_duration": duration,
+    }
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+def test_reply_timings_are_summed_over_all_requests_including_retries(monkeypatch):
+    def reply(prompt):
+        return "garbage" if line_count(prompt) > 10 else numbered_translation(prompt)
+
+    fake = FakeOllama(monkeypatch, reply)
+    fake.timings = [
+        ollama_timings(2_000_000_000, 100, 1_000_000_000, 10, 500_000_000),  # the batch that does not parse
+        ollama_timings(250_000_000, 50, 500_000_000, 20, 1_000_000_000),
+        ollama_timings(None, None, None, 30, 1_500_000_000),
+        ollama_timings(250_000_000, 40, 250_000_000, 40, 2_000_000_000),
+    ]
+    stats = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)]).translate_stats
+    assert stats == TranslateStats(
+        batches=2, half_retries=1, requests=4,
+        load_seconds=2.5, prompt_tokens=190, prompt_seconds=1.75, output_tokens=100, output_seconds=5.0,
+    )
+
+
+def test_a_timing_field_that_no_reply_has_stays_none(monkeypatch):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    fake.timings = [{"eval_count": 7}]
+    stats = run_step([Segment(i, i + 1, f"t{i}") for i in range(20)]).translate_stats
+    assert stats == TranslateStats(batches=2, requests=2, output_tokens=7)
+    assert (stats.load_seconds, stats.prompt_tokens, stats.prompt_seconds, stats.output_seconds) == (None,) * 4
 
 
 def test_unloads_model_when_translation_fails(monkeypatch):
