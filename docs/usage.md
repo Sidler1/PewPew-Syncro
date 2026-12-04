@@ -24,6 +24,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--translation-model` | preset | Ollama model tag |
 | `--translation-context` | `0` | Earlier translated lines passed to the translator as context, see [Translation context](#translation-context) |
 | `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
+| `--no-vad` | VAD on | Recognise the whole audio in fixed windows instead of the speech Silero VAD finds, see [Voice activity detection](#voice-activity-detection) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
@@ -55,7 +56,7 @@ ROCm always uses `transformers`: with a ROCm build of torch, `ctranslate2` logs 
 
 #### Batch size on ctranslate2
 
-`--asr-batch-size` (`Config.asr_batch_size`) picks the decoding path of the `ctranslate2` backend. Silero VAD runs first in both paths, and the same guard values and settings (language, task, beams) are passed to faster-whisper, except `compression_ratio_threshold`: the two backends compute the ratio differently (`transformers` over token ids, faster-whisper over UTF-8 text), so `transformers` uses 1.35 and `ctranslate2` uses 2.4, faster-whisper's default. The effect of 2.4 on CER and runtime on an NVIDIA GPU is pending; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
+`--asr-batch-size` (`Config.asr_batch_size`) picks the decoding path of the `ctranslate2` backend. Both paths get the same spans, from Silero VAD or the [fixed windows](#voice-activity-detection) of `--no-vad`, and the same guard values and settings (language, task, beams) are passed to faster-whisper, except `compression_ratio_threshold`: the two backends compute the ratio differently (`transformers` over token ids, faster-whisper over UTF-8 text), so `transformers` uses 1.35 and `ctranslate2` uses 2.4, faster-whisper's default. The effect of 2.4 on CER and runtime on an NVIDIA GPU is pending; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
 
 | `--asr-batch-size` | Path |
 | --- | --- |
@@ -74,7 +75,7 @@ Use `--asr-batch-size 1` when the guards matter more than speed. The `transforme
 
 ### Voice activity detection
 
-Silero VAD cuts the audio into speech spans before Whisper runs. Two `Config` fields set it:
+By default Silero VAD cuts the audio into speech spans before Whisper runs. Two `Config` fields set it:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -82,6 +83,17 @@ Silero VAD cuts the audio into speech spans before Whisper runs. Two `Config` fi
 | `vad_pad_ms` | `30` | Padding added around each speech span in milliseconds; 0 or more |
 
 The defaults are Silero's own, so the pipeline behaves as before unless you change them. The main command has no option for them; the [benchmark](benchmarks/bench.md) sets them with `--vad-threshold` and `--vad-pad-ms` to compare values. A value outside the range is rejected when the `Config` is built.
+
+#### Without VAD
+
+`--no-vad` (`Config.vad = False`, also a [benchmark](benchmarks/bench.md) option) skips speech detection: Whisper gets consecutive windows of at most `MAX_SPAN_SECONDS` (30 s, `steps/asr.py`) over the whole audio, so speech the VAD would miss still reaches it. [Skip ranges](#skipping-opening-and-ending) are still removed. `vad_threshold` and `vad_pad_ms` then have no effect.
+
+The cost:
+
+- Silence, music and noise are decoded too, so there are more seconds to decode and speech recognition takes longer.
+- Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that; on the [batched `ctranslate2` path](#batch-size-on-ctranslate2) the guards have no effect, which leaves the filter.
+
+**The default stays VAD on.** The web interface always uses the default. A GPU comparison of both modes is still to be run: [benchmarks/bench.md](benchmarks/bench.md#vad-on-and-off-gpu-comparison).
 
 ### Hallucination filter
 
