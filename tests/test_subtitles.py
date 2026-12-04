@@ -123,6 +123,12 @@ def test_readable_cue_is_not_changed():
     assert (cues[0].start, cues[0].end) == (0.0, 3.0)
 
 
+def test_long_cue_is_capped_unless_its_text_needs_the_time():
+    # At 2 characters per second the short text needs 2.5 s and the long one 10 s.
+    cues = build_cues([Segment(0.0, 20.0, "Hallo"), Segment(30.0, 39.0, "a" * 20)], reading_cps=2)
+    assert [(c.start, c.end) for c in cues] == [(0.0, 7.0), (30.0, 39.0)]
+
+
 def write_source_srt(tmp_path, text):
     config = Config(input_video=Path("clip.mp4"), output_dir=tmp_path)
     WriteSourceSrt().run(PipelineContext(config=config, segments=[Segment(0.0, 1.0, text)]))
