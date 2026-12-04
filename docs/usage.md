@@ -69,7 +69,7 @@ faster-whisper's batched pipeline accepts the guards but ignores them: it decode
 1. A segment with `no_speech_prob` above `no_speech_threshold` and `avg_logprob` below `log_prob_threshold` is silence and is dropped.
 2. A span where another segment has a `compression_ratio` above `compression_ratio_threshold` or an `avg_logprob` below `log_prob_threshold` is decoded again by the span loop, one span at a time, with all guards and the temperature fallback. The result replaces the span's batched segments.
 
-The [bench report](benchmarks/bench.md) counts the spans that lost all their segments as silence and those decoded again (`asr_guards`). Each span decoded again costs one more `transcribe` call.
+Decode time rises only by the spans decoded again: each costs one more `transcribe` call, which may try several temperatures. The [bench report](benchmarks/bench.md) counts under `asr_guards` the spans that lost all their segments as silence (`silence_dropped`) and the spans decoded again (`redecoded`).
 
 The batched path is still not equivalent to the loop:
 
