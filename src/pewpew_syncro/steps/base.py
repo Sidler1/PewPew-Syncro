@@ -42,7 +42,7 @@ class TranslateStats:
 class AsrStats:
     """Spans of the transcribe step in seconds on the source timeline.
 
-    `vad_spans` are the spans given to Whisper, from the VAD or fixed windows (after the skip ranges were cut out);
+    `vad_spans` are the spans given to Whisper, from the VAD (merged if set) or fixed windows, skip ranges cut out;
     `empty_spans` are those of them that produced no text. `dropped_segments` and `shortened_segments`
     count what the hallucination filter removed or collapsed. `batch_size_used` is the ASR batch size
     that decoded the spans, lower than configured after a GPU out-of-memory. `load_seconds` is the time

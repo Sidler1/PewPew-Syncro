@@ -75,18 +75,23 @@ Use `--asr-batch-size 1` when the guards matter more than speed. The `transforme
 
 ### Voice activity detection
 
-By default Silero VAD cuts the audio into speech spans before Whisper runs. Two `Config` fields set it:
+By default Silero VAD cuts the audio into speech spans before Whisper runs. These `Config` fields set it:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `vad_threshold` | `0.5` | Speech probability above which Silero counts audio as speech; above 0 and below 1. Lower values keep weaker speech and more noise |
 | `vad_pad_ms` | `30` | Padding added around each speech span in milliseconds; 0 or more |
+| `vad_merge_gap_s` | `0` (off) | [Merges neighbouring spans](#merging-spans) at most this many seconds apart; 0 or more |
 
-The defaults are Silero's own, so the pipeline behaves as before unless you change them. The main command has no option for them; the [benchmark](benchmarks/bench.md) sets them with `--vad-threshold` and `--vad-pad-ms` to compare values. A value outside the range is rejected when the `Config` is built.
+The defaults of `vad_threshold` and `vad_pad_ms` are Silero's own. The main command has no option for these two; the [benchmark](benchmarks/bench.md) sets them with `--vad-threshold` and `--vad-pad-ms` to compare values. A value outside the range is rejected when the `Config` is built.
+
+#### Merging spans
+
+Without merging, Whisper gets one window per speech span. `--vad-merge-gap-s S` (`Config.vad_merge_gap_s`, also a [benchmark](benchmarks/bench.md) option) joins consecutive spans into one window while the gap to the next span is at most `S` seconds and the window, from the first start to the last end with the gaps included, stays within 30 s. The audio in the gaps is decoded too. Times stay on the video timeline, and [skip ranges](#skipping-opening-and-ending) are cut out of the merged windows. It is off by default (`0`); the default may change after measurement. The web interface uses the default.
 
 #### Without VAD
 
-`--no-vad` (`Config.vad = False`, also a [benchmark](benchmarks/bench.md) option) skips speech detection: Whisper gets consecutive windows of at most `MAX_SPAN_SECONDS` (30 s, `steps/asr.py`) over the whole audio, so speech the VAD would miss still reaches it. A last window shorter than 0.25 s is not decoded, and segments of zero length are dropped. [Skip ranges](#skipping-opening-and-ending) are still removed. `vad_threshold` and `vad_pad_ms` then have no effect.
+`--no-vad` (`Config.vad = False`, also a [benchmark](benchmarks/bench.md) option) skips speech detection: Whisper gets consecutive windows of at most `MAX_SPAN_SECONDS` (30 s, `steps/asr.py`) over the whole audio, so speech the VAD would miss still reaches it. A last window shorter than 0.25 s is not decoded, and segments of zero length are dropped. [Skip ranges](#skipping-opening-and-ending) are still removed. `vad_threshold`, `vad_pad_ms` and `vad_merge_gap_s` then have no effect.
 
 The cost:
 
