@@ -487,6 +487,20 @@ def test_ct2_guards_drop_silence_and_decode_suspicious_spans_again(monkeypatch):
     assert result.asr_stats.empty_spans == [(10.0, 15.0)]
 
 
+def test_ct2_segment_rounded_to_just_before_its_span_stays_in_that_span(monkeypatch):
+    """The batched pipeline rounds times to 3 decimals; a span cut at a skip range can start between them."""
+    seen = fake_batched_pipeline(
+        monkeypatch,
+        [(80.0, 82.0, "first"), (90.123, 92.0, "second"), (100.123, 102.0, "unsure", {"avg_logprob": -1.5})],
+    )
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4)
+    spans = [(80.0, 85.0), (90.12345, 95.0), (100.12345, 104.0)]
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 105, spans, config)
+    assert [(s.text, s.start) for s in segments] == [("first", 80.0), ("second", 90.12345), ("loop", 100.12345)]
+    assert len(seen["calls"]) == 1
+    assert asr.empty_spans(spans, segments) == []
+
+
 def test_real_batched_pipeline_slices_the_spans_and_reports_video_seconds(monkeypatch):
     """Runs faster-whisper's own clip handling, so a change of the clip_timestamps unit fails here."""
     np = pytest.importorskip("numpy")
