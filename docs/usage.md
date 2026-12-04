@@ -79,6 +79,8 @@ The batched path is still not equivalent to the loop:
 
 The `transformers` backend passes the guards and the temperature fallback to Whisper at every batch size.
 
+The temperature fallback samples. Both backends therefore set a fixed random seed before decoding; it is not a setting.
+
 **The default stays `transformers`.** The comparison of both backends on an NVIDIA GPU, including the batched path, is still to be done: transcribe time, CER against the loop and peak VRAM are pending. `ctranslate2` may become the CUDA default if its CER stays within 0.5 points of `transformers`; the commands are in [install-cuda.md](install-cuda.md#asr-backend-ctranslate2).
 
 ### Voice activity detection

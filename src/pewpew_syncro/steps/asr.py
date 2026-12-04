@@ -36,6 +36,7 @@ HALLUCINATION_GUARDS = {
     "no_speech_threshold": 0.6,
     "temperature": (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
 }
+ASR_SEED = 0  # for the sampling of the temperature fallback
 
 
 # faster-whisper names of the guards above, where they differ.
@@ -516,6 +517,15 @@ def _transcribe_ct2_batched(
     return segments
 
 
+def _seed_sampling(ctranslate2: bool) -> None:
+    """Seed the random generators of the backend, which the temperature fallback samples from."""
+    if ctranslate2:
+        from ctranslate2 import set_random_seed
+    else:
+        from transformers import set_seed as set_random_seed
+    set_random_seed(ASR_SEED)
+
+
 def _is_out_of_memory(err: Exception) -> bool:
     """torch's OutOfMemoryError (CUDA and HIP; matched by name so torch need not be imported) or ctranslate2's."""
     if any(cls.__name__ == "OutOfMemoryError" for cls in type(err).__mro__):
@@ -586,6 +596,7 @@ class Transcribe:
             device = select_device(config.device)
             load_start = time.perf_counter()
             asr = _load_ct2(config, device) if ctranslate2 else _load_asr(config, device)
+            _seed_sampling(ctranslate2)
             decode_start = time.perf_counter()
             guard_stats = AsrStats()
             decode = (lambda *args: _transcribe_ct2(*args, guard_stats)) if ctranslate2 else _transcribe
