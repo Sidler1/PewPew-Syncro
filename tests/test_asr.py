@@ -383,6 +383,7 @@ def fake_faster_whisper(monkeypatch, found):
             return iter([types.SimpleNamespace(start=s, end=e, text=t) for s, e, t in found]), None
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(set_random_seed=lambda seed: None))
     return seen
 
 
@@ -790,6 +791,7 @@ def run_with_fake_whisper(monkeypatch, backend, batch_size, fits):
 
     monkeypatch.setattr(batched, "transcribe", transcribe_batched)
     monkeypatch.setattr(model, "transcribe", transcribe_span)
+    monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(set_seed=lambda seed: None))
     monkeypatch.setattr(asr, "_load_asr", load)
     monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * asr.SAMPLE_RATE * 5)
     monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0)])
@@ -814,6 +816,15 @@ def test_ct2_out_of_memory_falls_back_from_the_batched_pipeline_to_the_span_loop
     assert [e for e in events if e != "empty"] == [4, 2, 1]
     assert len(seen["calls"]) == 1  # the span loop ran
     assert result.asr_stats.batch_size_used == 1
+
+
+@pytest.mark.parametrize("backend", ["transformers", "ctranslate2"])
+def test_transcribe_seeds_the_backend_before_decoding(monkeypatch, backend):
+    context, events, _ = run_with_fake_whisper(monkeypatch, backend, batch_size=1, fits=1)
+    module, name = ("ctranslate2", "set_random_seed") if backend == "ctranslate2" else ("transformers", "set_seed")
+    monkeypatch.setattr(sys.modules[module], name, lambda seed: events.append(("seed", seed)))
+    asr.Transcribe().run(context)
+    assert [e for e in events if e not in ("load", "empty")] == [("seed", asr.ASR_SEED), 1]
 
 
 @pytest.mark.parametrize("backend", ["transformers", "ctranslate2"])

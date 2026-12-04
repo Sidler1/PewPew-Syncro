@@ -56,6 +56,8 @@ The measured quality and runtime of both presets are in [presets.md](presets.md)
 
 Every run writes its own file in `benchmarks/results/` (git-ignored; the name is the UTC start time, so files sort by date). Compare the files by the same keys, for example `total.cer`, `total.chrf`, `total.seconds` and `total.steps.<step>.vram_gib`. `settings` and `backend` in each file say what produced the numbers, so two files are only comparable when they ran on the same clips and the same machine.
 
+The ASR temperature fallback is seeded with a fixed constant, so repeat runs on the same machine with the same settings should give the same `ja` subtitles and CER. So far this is checked only with `ctranslate2` on CPU int8: two `--preset fast --no-vad --asr-batch-size 1` runs of `priest-of-darkness-fight-1936` wrote identical `ja` subtitle files; `transformers`, the batched path and GPUs are unchecked. Runs on other machines or with different settings, including after an [ASR batch size fallback](#asr-batch-size-fallback), may still differ.
+
 ## VAD on and off: GPU comparison
 
 **No GPU numbers exist yet** for [`--no-vad`](../usage.md#without-vad). The comparison uses the two clips with a [`vocalizations.tsv`](vocalizations.md), `dbz-goku-vs-vegeta` and `priest-of-darkness-fight-1936`. First put the local video of `dbz-goku-vs-vegeta` into `benchmarks/clips/dbz-goku-vs-vegeta/` (a single `.mp4`, `.mkv` or `.webm`), fetch the other clip and the models, and have Ollama running:
