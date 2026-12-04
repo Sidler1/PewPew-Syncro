@@ -12,7 +12,7 @@
    uv run --extra rocm pewpew-syncro-fetch-clips   # or --extra rocm-gfx110x, --extra cuda
    ```
    Use `--only NAME ...` to fetch a subset (the sources are about 3.4 GB in total).
-3. Ollama is running and has the translation model, by default `ollama pull qwen3.5:9b` (`ollama pull translategemma:4b` for `--preset fast`). Without it the check fails before any work is done.
+3. Ollama is running and has the translation model, by default `ollama pull qwen3.5:9b` (`ollama pull translategemma:4b` for `--preset fast`). Without it the check fails before any work is done. [`--asr-only`](#asr-only-runs) and [`--vad-only`](#vad-only-sweep) need no Ollama.
 
 ## Run
 
@@ -29,12 +29,13 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold` and `--vad-pad-ms` then have no effect. Not together with `--vad-only` |
 | `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
 | `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
-| `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only` or `--no-vad` |
+| `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only`, `--asr-only` or `--no-vad` |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
 | `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
 | `--translate-only` | Skip audio and ASR: the `translate` step runs on the `ja.srt` cues of each clip, so no fetched media is needed. CER and timing then compare the reference with itself (0), and only chrF and the translate runtime mean something. Stored as `settings.translate_only`. Used for [translation-models.md](translation-models.md) and [translation-context.md](translation-context.md) |
+| `--asr-only` | Run only `extract_audio` and `transcribe`, without Ollama, see [ASR-only runs](#asr-only-runs). Stored as `settings.asr_only`. Not together with `--translate-only` or `--vad-only` |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit or Ollama ran the translation model partly on the CPU ([offload](#ollama-cpu-offload)) |
 
@@ -80,6 +81,20 @@ Check that both clips are under `clips` (not `skipped` or `failed`) and that `se
 | ASR runtime | `asr_decode_seconds` | Also `steps.transcribe.seconds`, which includes model load, VAD and cleanup. If `asr_batch_size_used` differs between the files, the runtimes are not comparable ([fallback](#asr-batch-size-fallback)) |
 
 Neither clip has a `de.srt`, so `chrf` is `null`. Both references are unchecked machine drafts ([vocalizations.md](vocalizations.md#sources-of-the-current-annotation)), so the numbers show agreement with the drafts, not the true error rates.
+
+## ASR-only runs
+
+`--asr-only` compares ASR settings (model, beams, batch size, VAD) without a translation. It runs `extract_audio` and `transcribe` on each clip. Ollama is not checked, asked or told to unload a model, and need not be installed. It needs ffmpeg, the fetched clips and the Whisper model.
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --asr-only --preset fast best   # or --extra rocm-gfx110x, --extra cuda
+uv run --extra rocm pewpew-syncro-bench --asr-only --no-vad
+CUDA_VISIBLE_DEVICES="" uv run --extra rocm pewpew-syncro-bench --asr-only --vad-threshold 0.35 --vad-pad-ms 200   # on the CPU (slow)
+```
+
+There is no device option: speech recognition runs on the CPU when torch sees no GPU, and `settings.device` keeps the configured value (`cuda`); `backend.gpu` is then `null`.
+
+A clip needs no `de.srt`. The report has CER, timing, the [unmatched cues by cause](#unmatched-cues-by-cause), the ASR filter counts, the [vocalization scores](vocalizations.md) and the [ASR load and decode seconds](#runtime), and writes the `ja` [subtitle files](#subtitle-files). chrF and every translation column show `n/a`; in the JSON `chrf` and the values of `translate_timing` and `realtime.translate` are `null` and the `translate` counts 0. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context` and `--glossary` have no effect.
 
 ## VAD-only sweep
 
@@ -131,7 +146,7 @@ The block is also printed after an unexpected error. It then holds the results s
 
 ### Subtitle files
 
-Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the raw times: no minimum duration, no merging and no dropped vocalizations. With `--translate-only` only the `de` file is written. A clip that fails leaves the files of the steps that finished. The metrics and the JSON do not change.
+Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the raw times: no minimum duration, no merging and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file. A clip that fails leaves the files of the steps that finished. The metrics and the JSON do not change.
 
 ### Tables
 
@@ -152,7 +167,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | Key | Content |
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `translation_context`, `asr_backend`, `vad` (`false` with `--no-vad`), `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `translation_context`, `asr_backend`, `vad` (`false` with `--no-vad`), `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `asr_only`, `vram_limit_gb` and `vram_unit` |
 | `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block). `rocm` is the system ROCm from `/opt/rocm/.info/version`, `unknown` when that file is missing; it is independent of `torch_hip` |
 | `crash` | Only after an unexpected error: `preset`, `clip`, `step`, `trace` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
