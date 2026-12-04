@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last two sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad) and [merge gaps](#cpu-int8-merging-vad-spans) on the CPU. All sections before the last were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. All CER values here count vocalization segments, which the [bench CER](bench.md#cer) now leaves out.
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last two sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad) and [merge gaps](#cpu-int8-merging-vad-spans) on the CPU. All sections before the last were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer).
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -131,7 +131,7 @@ python -m pewpew_syncro.benchmarks.bench --vad-only --clips $CLIPS --vad-merge-g
 
 ### CER
 
-Against `ja.srt`, lower is better; the difference is `--no-vad` minus VAD. Both runs of a mode wrote identical subtitle files, so CER and the counts below did not vary.
+Against `ja.srt`, lower is better; the difference is `--no-vad` minus VAD. Both runs of a mode wrote identical subtitle files, so CER and the counts below did not vary. These CPU int8 values count all segments; the bench now scores [speech segments only](#speech-only-cer).
 
 | Clip | VAD | `--no-vad` | Difference |
 | --- | --- | --- | --- |
@@ -274,7 +274,7 @@ Number of windows, with their summed length in seconds in brackets.
 
 ### CER
 
-Against `ja.srt`, lower is better.
+Against `ja.srt`, lower is better. CPU int8, counting all segments; for the bench's present rule see [Speech-only CER](#speech-only-cer).
 
 | Clip | Off | 1 s | 3 s | 30 s |
 | --- | --- | --- | --- | --- |
@@ -340,7 +340,33 @@ done
 - The cap removed every cue longer than 7 s: one at 3 s, three at 30 s and six with `--no-vad`. Their texts have 5 to 28 characters.
 - At 1 s it changes nothing: the one segment of 7.5 s has too much text for one cue and was already split.
 - **Lower deviations are not all better timing.** With 3 s and `--no-vad`, 5 and 4 more reference cues no longer overlap any cue. No subtitle shows during them, and they drop out of the deviation.
-- CER equals the tables above at 1, 3 and 30 s and with `--no-vad`. **Off differs:** 0.620 in total instead of 0.553, from the fight clip (3.064 instead of 1.323). A run of `あ、` of 223 characters now counts as a [vocalization](../usage.md#vocalizations), so the hallucination filter no longer collapses it; with it collapsed, the CER of the clip is 1.323 again. The `.ja.srt` leaves vocalizations out.
+- CER equals the tables above at 1, 3 and 30 s and with `--no-vad`. **Off differs:** 0.620 in total instead of 0.553, from the fight clip (3.064 instead of 1.323). A run of `あ、` of 223 characters now counts as a [vocalization](../usage.md#vocalizations), so the hallucination filter no longer collapses it; with it collapsed, the CER of the clip is 1.323 again. These CER values count all segments. The `.ja.srt` leaves vocalizations out, and from now on so does the bench CER ([below](#speech-only-cer)).
+
+### Speech-only CER
+
+The bench CER with merging off, [scoring only speech segments](bench.md#cer). **CPU int8 numbers**, not comparable in absolute terms to the GPU baseline.
+
+Measured on 2026-12-04 at commit `48db2d3`: machine, model, VAD values and clips as above, Python 3.12.16 (a temporary virtual environment), torch 2.15.0+cpu, faster-whisper 1.2.1, ctranslate2 4.9.1, silero-vad 6.3, transformers 5.24.1, ffmpeg 9.0.2 from imageio-ffmpeg 0.8.2; one run, load average about 3 to 6. The clips were cut from an earlier download of their sources (checksums verified by the fetch command).
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
+python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS --vad-merge-gap-s 0
+```
+
+| Clip | Speech only (bench) | All segments of the same run (one-off script) |
+| --- | --- | --- |
+| humanity-balloons-1937 | 0.618 | 0.618 |
+| mr-thank-you-1936 | 0.324 | 0.324 |
+| priest-of-darkness-fight-1936 | 1.323 | 3.064 |
+| sisters-gion-1936 | 0.419 | 0.419 |
+| sisters-gion-quiet-1936 | 0.953 | 0.953 |
+| TOTAL | 0.553 | 0.620 |
+
+- **The fight clip is no longer inflated.** The difference is one vocalization segment, the run of `あ、` of 223 characters; no other clip has a vocalization segment.
+- The speech-only values equal those measured over all segments at `de9cbc1` ([above](#cer-1)), when the hallucination filter still collapsed that run.
+- **Merge gaps of 1, 3 and 30 s were not re-measured.** A one-off check of the subtitle files saved from the `de9cbc1` runs finds no segment that the present rule classes as a vocalization, so leaving vocalizations out does not change their CER there (total 0.423, 0.427 and 0.446).
+- **`--no-vad` was not re-measured.** Its output has [vocalization segments](#long-vocalization-runs-before-and-after---no-vad), so its CER values above are not comparable with speech-only ones.
 
 ### Decision: the default is `vad_merge_gap_s = 1`
 

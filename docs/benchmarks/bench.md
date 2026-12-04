@@ -162,7 +162,7 @@ Next to each result file the bench writes the timed hypothesis of every clip, so
 
 ### CER
 
-The `cer` hypothesis is the text of the ASR segments of kind speech, as in the pipeline's final `.ja.srt`; [vocalizations](../usage.md#vocalizations) are left out. The `ja.srt` reference is used whole, so a reference cue that is itself a vocalization counts as missing when the ASR segment for it is classed as one. Timing, unmatched cues and the [vocalization scores](vocalizations.md) use all segments. CER values measured while vocalizations still counted, including those in these benchmark documents, are not comparable where a run has vocalization segments.
+The CER compares only the ASR segments of kind speech with the reference; [vocalizations](../usage.md#vocalizations) are left out, as in the pipeline's final `.ja.srt`. The `ja.srt` reference is used whole, so a reference cue that is itself a vocalization counts as missing when the ASR segment for it is classed as one. Timing, unmatched cues and the [vocalization scores](vocalizations.md) use all segments. CER values measured while vocalizations still counted, including older ones in these benchmark documents, are not comparable where a run has vocalization segments. A [CPU int8 measurement](vad-sweep.md#speech-only-cer) shows the difference.
 
 ### Tables
 
