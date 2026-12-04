@@ -86,7 +86,7 @@ The defaults are Silero's own, so the pipeline behaves as before unless you chan
 
 #### Without VAD
 
-`--no-vad` (`Config.vad = False`, also a [benchmark](benchmarks/bench.md) option) skips speech detection: Whisper gets consecutive windows of at most `MAX_SPAN_SECONDS` (30 s, `steps/asr.py`) over the whole audio, so speech the VAD would miss still reaches it. [Skip ranges](#skipping-opening-and-ending) are still removed. `vad_threshold` and `vad_pad_ms` then have no effect.
+`--no-vad` (`Config.vad = False`, also a [benchmark](benchmarks/bench.md) option) skips speech detection: Whisper gets consecutive windows of at most `MAX_SPAN_SECONDS` (30 s, `steps/asr.py`) over the whole audio, so speech the VAD would miss still reaches it. A last window shorter than 0.25 s is not decoded, and segments of zero length are dropped. [Skip ranges](#skipping-opening-and-ending) are still removed. `vad_threshold` and `vad_pad_ms` then have no effect.
 
 The cost:
 
