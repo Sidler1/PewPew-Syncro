@@ -145,9 +145,10 @@ def test_vad_is_on_by_default_and_turned_off_by_cli(preset):
     assert config_from_args(parser.parse_args(["clip.mp4", "--preset", preset, "--no-vad"])).vad is False
 
 
-def test_span_merging_is_off_by_default_and_set_by_cli():
+def test_span_merging_gap_defaults_to_one_second_and_is_set_by_cli():
     parser = build_parser()
-    assert config_from_args(parser.parse_args(["clip.mp4"])).vad_merge_gap_s == 0
+    assert config_from_args(parser.parse_args(["clip.mp4"])).vad_merge_gap_s == 1
+    assert config_from_args(parser.parse_args(["clip.mp4", "--vad-merge-gap-s", "0"])).vad_merge_gap_s == 0
     assert config_from_args(parser.parse_args(["clip.mp4", "--vad-merge-gap-s", "0.5"])).vad_merge_gap_s == 0.5
 
 

@@ -29,7 +29,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold`, `--vad-pad-ms` and `--vad-merge-gap-s` then have no effect. Not together with `--vad-only` |
 | `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
 | `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
-| `--vad-merge-gap-s S ...` | Same as the main command: [merge speech spans](../usage.md#merging-spans) at most `S` seconds apart (default `0` = off, `Config.vad_merge_gap_s`). Stored as `settings.vad_merge_gap_s`. The [unmatched causes](#unmatched-cues-by-cause) then refer to the merged windows. Several values need `--vad-only` |
+| `--vad-merge-gap-s S ...` | Same as the main command: [merge speech spans](../usage.md#merging-spans) at most `S` seconds apart (default `1`, the value `Config.vad_merge_gap_s` has; `0` is off). Stored as `settings.vad_merge_gap_s`. The [unmatched causes](#unmatched-cues-by-cause) then refer to the merged windows. Several values need `--vad-only` |
 | `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only`, `--asr-only` or `--no-vad` |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
@@ -116,7 +116,7 @@ In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` ar
 uv run --extra rocm pewpew-syncro-bench --vad-only --vad-threshold 0.2 0.35 0.5 --vad-pad-ms 30 200   # or --extra rocm-gfx110x, --extra cuda
 ```
 
-The three options take one or more values (defaults `0.5`, `30` and `0`); merging changes `spans` and `span_seconds`, and covers lines that lie in a merged gap. `--clips`, `--media` and `--output` apply as in a normal run, and clips are skipped by the same rules ([Run](#run)). The preset and model options, `--glossary`, `--vram-limit-gb` and `--fail-over-limit` have no effect.
+The three options take one or more values (defaults `0.5`, `30` and `1`). Merging changes `spans` and `span_seconds`, and covers lines that lie in a merged gap; use `--vad-merge-gap-s 0` to see what the VAD alone finds. `--clips`, `--media` and `--output` apply as in a normal run, and clips are skipped by the same rules ([Run](#run)). The preset and model options, `--glossary`, `--vram-limit-gb` and `--fail-over-limit` have no effect.
 
 The run ends with one report block on stdout (same start and end lines as the [report block](#report-block)) and writes one JSON file. The JSON holds `timestamp`, `mode` (`vad_only`), `system`, `clips`, `total`, `skipped`, `failed` and, only after an unexpected error, `crash`. Each entry of `clips` and `total` is a list with one row per setting; `total` sums the counts over the clips that ran.
 

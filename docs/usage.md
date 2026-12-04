@@ -81,13 +81,13 @@ By default Silero VAD cuts the audio into speech spans before Whisper runs. Thes
 | --- | --- | --- |
 | `vad_threshold` | `0.5` | Speech probability above which Silero counts audio as speech; above 0 and below 1. Lower values keep weaker speech and more noise |
 | `vad_pad_ms` | `30` | Padding added around each speech span in milliseconds; 0 or more |
-| `vad_merge_gap_s` | `0` (off) | [Merges neighbouring spans](#merging-spans) at most this many seconds apart; 0 or more |
+| `vad_merge_gap_s` | `1` | [Merges neighbouring spans](#merging-spans) at most this many seconds apart; 0 or more, `0` is off |
 
 The defaults of `vad_threshold` and `vad_pad_ms` are Silero's own. The main command has no option for these two; the [benchmark](benchmarks/bench.md) sets them with `--vad-threshold` and `--vad-pad-ms` to compare values. A value outside the range is rejected when the `Config` is built.
 
 #### Merging spans
 
-Without merging, Whisper gets one window per speech span. `--vad-merge-gap-s S` (`Config.vad_merge_gap_s`, also a [benchmark](benchmarks/bench.md) option) joins consecutive spans into one window while the gap to the next span is at most `S` seconds and the window, from the first start to the last end with the gaps included, stays within 30 s. The audio in the gaps is decoded too. Times stay on the video timeline, and [skip ranges](#skipping-opening-and-ending) are cut out of the merged windows. It is off by default (`0`); the default may change after measurement. The web interface uses the default.
+Without merging, Whisper gets one window per speech span, many of them very short. `--vad-merge-gap-s S` (`Config.vad_merge_gap_s`, also a [benchmark](benchmarks/bench.md) option) joins consecutive spans into one window while the gap to the next span is at most `S` seconds and the window, from the first start to the last end with the gaps included, stays within 30 s. The audio in the gaps is decoded too. Times stay on the video timeline, and [skip ranges](#skipping-opening-and-ending) are cut out of the merged windows. The default is `1`, chosen from a [CPU measurement](benchmarks/vad-sweep.md#cpu-int8-merging-vad-spans) that a GPU run still has to confirm; `0` turns merging off. The web interface uses the default.
 
 #### Without VAD
 

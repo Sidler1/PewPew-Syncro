@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last section compares [ASR with and without VAD on the CPU](#cpu-int8-asr-with-and-without-vad).
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last two sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad) and [merge gaps](#cpu-int8-merging-vad-spans) on the CPU. All sections before the last were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off.
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -19,7 +19,7 @@ The sweep, as the project runs it:
 
 ```bash
 uv run --extra rocm pewpew-syncro-bench --vad-only --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 \
-  --vad-threshold 0.2 0.3 0.35 0.4 0.5 --vad-pad-ms 30 100 200 300   # or --extra rocm-gfx110x, --extra cuda
+  --vad-threshold 0.2 0.3 0.35 0.4 0.5 --vad-pad-ms 30 100 200 300 --vad-merge-gap-s 0   # or --extra rocm-gfx110x, --extra cuda
 ```
 
 ## Grid: `priest-of-darkness-fight-1936`
@@ -115,16 +115,16 @@ Run the CPU sweep above on `dbz-goku-vs-vegeta` as well: it has more cues (24) a
 
 ### Commands
 
-As run, in the pip environment with the packages above (options for the media and result folders left out):
+In the pip environment with the packages above (options for the media and result folders left out):
 
 ```bash
 export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
 python -m pewpew_syncro.benchmarks.fetch
 python -c "from huggingface_hub import snapshot_download; from pewpew_syncro.fetch import allow_patterns; snapshot_download('mobiuslabsgmbh/faster-whisper-large-v3-turbo', allow_patterns=allow_patterns('ctranslate2'))"
 CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
-python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS
+python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS --vad-merge-gap-s 0
 python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS --no-vad
-python -m pewpew_syncro.benchmarks.bench --vad-only --clips $CLIPS   # span counts and span seconds
+python -m pewpew_syncro.benchmarks.bench --vad-only --clips $CLIPS --vad-merge-gap-s 0   # span counts and span seconds
 ```
 
 `python -m pewpew_syncro.benchmarks.bench` is `pewpew-syncro-bench`.
@@ -184,3 +184,129 @@ By [cause](bench.md#unmatched-cues-by-cause), the 10 with VAD are 7 without a VA
 - **CER is lower without VAD on three clips and in total, higher on two**, by far the most on the fight clip, whose reference leaves out long unreadable passages.
 - **The false-drop of 0 without VAD does not mean the lines were recognised.** Any overlapping speech segment counts, and the `--no-vad` output of the fight clip has long runs of `あ` and one segment over the whole last 30 s window, while its CER is worse. Six speech lines of one unchecked annotation are also too few for a rate.
 - The references are unchecked machine drafts ([clips.md](clips.md#open-points)). These runs do not decide the VAD default; the [GPU comparison](bench.md#vad-on-and-off-gpu-comparison) is still open.
+
+## CPU int8: merging VAD spans
+
+[Span merging](../usage.md#merging-spans) off (`vad_merge_gap_s = 0`) against gaps of 1, 3 and 30 s, VAD on. **CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)), for the reasons given in the [section above](#cpu-int8-asr-with-and-without-vad); compare only the settings of this section with each other. `dbz-goku-vs-vegeta` was not run.
+
+| | |
+| --- | --- |
+| Date | 2026-12-04 |
+| Commit | `de9cbc1` |
+| Machine | CPU only (Intel i5-14600KF, 14 cores, 20 threads), Linux 7.3.3; `CUDA_VISIBLE_DEVICES=""`; not an idle machine (load average about 3 to 8) |
+| Software | Python 3.12.16 (a temporary virtual environment), torch 2.15.0+cpu, faster-whisper 1.2.1, ctranslate2 4.9.1, silero-vad 6.3, transformers 5.24.1, ffmpeg 9.0.2 from imageio-ffmpeg 0.8.2 |
+| Model | `fast` preset: Whisper large-v3-turbo (`mobiuslabsgmbh/faster-whisper-large-v3-turbo`), int8, beams 1, batch size 8; CPU threads left at the faster-whisper default |
+| VAD | Threshold 0.5, pad 30 ms |
+| Clips | The five [fetched clips](clips.md#clips), 750 s of audio, source checksums verified |
+| Runs | Two per setting, the second in reverse order. Both runs of a setting wrote identical subtitle files |
+
+### Commands
+
+Run from the repository root (options for the media and result folders left out):
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+python -m pewpew_syncro.benchmarks.fetch
+python -c "from huggingface_hub import snapshot_download; from pewpew_syncro.fetch import allow_patterns; snapshot_download('mobiuslabsgmbh/faster-whisper-large-v3-turbo', allow_patterns=allow_patterns('ctranslate2'))"
+CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
+python -m pewpew_syncro.benchmarks.bench --vad-only --clips $CLIPS --vad-merge-gap-s 0 1 3 30   # windows and window seconds
+for GAP in 0 1 3 30 30 3 1 0; do
+  python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS --vad-merge-gap-s $GAP
+done
+```
+
+### Whisper windows
+
+Number of windows, with their summed length in seconds in brackets.
+
+| Clip | Off | 1 s | 3 s | 30 s |
+| --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 45 (78.2) | 11 (94.2) | 7 (99.0) | 5 (121.3) |
+| mr-thank-you-1936 | 37 (49.1) | 13 (61.7) | 7 (72.5) | 4 (110.3) |
+| priest-of-darkness-fight-1936 | 16 (12.2) | 8 (16.2) | 5 (20.2) | 2 (46.0) |
+| sisters-gion-1936 | 68 (93.6) | 10 (124.6) | 6 (137.0) | 5 (147.0) |
+| sisters-gion-quiet-1936 | 35 (51.5) | 12 (63.5) | 7 (71.3) | 4 (89.1) |
+| TOTAL | 201 (284.6) | 54 (360.2) | 32 (400.0) | 20 (513.7) |
+
+### Decode seconds
+
+`asr_decode_seconds` (without model load), run 1 / run 2.
+
+| Clip | Off | 1 s | 3 s | 30 s |
+| --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 200.1 / 198.2 | 48.9 / 49.7 | 32.2 / 32.8 | 25.0 / 25.9 |
+| mr-thank-you-1936 | 159.5 / 161.2 | 56.9 / 57.7 | 31.4 / 31.8 | 17.9 / 18.1 |
+| priest-of-darkness-fight-1936 | 71.2 / 71.2 | 36.4 / 37.6 | 24.5 / 23.5 | 9.4 / 9.5 |
+| sisters-gion-1936 | 294.2 / 295.8 | 46.2 / 47.1 | 29.8 / 29.4 | 24.9 / 26.2 |
+| sisters-gion-quiet-1936 | 153.1 / 158.4 | 54.3 / 54.6 | 33.9 / 33.8 | 18.7 / 19.0 |
+| TOTAL | 878.1 / 884.8 | 242.7 / 246.7 | 151.7 / 151.3 | 96.0 / 98.8 |
+
+### CER
+
+Against `ja.srt`, lower is better.
+
+| Clip | Off | 1 s | 3 s | 30 s |
+| --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 0.618 | 0.417 | 0.459 | 0.503 |
+| mr-thank-you-1936 | 0.324 | 0.247 | 0.235 | 0.255 |
+| priest-of-darkness-fight-1936 | 1.323 | 1.403 | 1.565 | 0.726 |
+| sisters-gion-1936 | 0.419 | 0.304 | 0.319 | 0.309 |
+| sisters-gion-quiet-1936 | 0.953 | 0.809 | 0.661 | 0.911 |
+| TOTAL | 0.553 | 0.423 | 0.427 | 0.446 |
+
+### False-drop and cues without text
+
+Only `priest-of-darkness-fight-1936` has a [`vocalizations.tsv`](vocalizations.md), so its [speech false-drop rate](vocalizations.md) is also the total; the other four clips have **no false-drop figure**.
+
+| `priest-of-darkness-fight-1936` and total (source `asr`) | Off | 1 s | 3 s | 30 s |
+| --- | --- | --- | --- | --- |
+| Speech false-drop rate | 0.50 (3 of 6) | 0.50 (3 of 6) | 0.50 (3 of 6) | 0.33 (2 of 6) |
+| Vocalization recall | 0.83 (5 of 6) | 0.83 (5 of 6) | 0.83 (5 of 6) | 1.00 (6 of 6) |
+
+| `ja.srt` cues no ASR segment overlaps | Off | 1 s | 3 s | 30 s |
+| --- | --- | --- | --- | --- |
+| humanity-balloons-1937 (of 27) | 1 | 1 | 0 | 0 |
+| mr-thank-you-1936 (of 24) | 1 | 1 | 0 | 0 |
+| priest-of-darkness-fight-1936 (of 12) | 8 | 8 | 8 | 8 |
+| sisters-gion-1936 (of 57) | 0 | 0 | 1 | 1 |
+| sisters-gion-quiet-1936 (of 18) | 0 | 1 | 1 | 0 |
+| TOTAL (of 138) | 10 | 11 | 10 | 9 |
+
+### Subtitle timing
+
+Merging has a cost that CER and false-drop do not show. The timing deviation is `total.timing` of the report; the cue lengths were counted in the [subtitle files](bench.md#subtitle-files) of the runs with a one-off script.
+
+| All five clips | Off | 1 s | 3 s | 30 s |
+| --- | --- | --- | --- | --- |
+| Start deviation, mean / max (s) | 0.40 / 4.30 | 0.76 / 5.85 | 1.45 / 26.77 | 0.85 / 6.35 |
+| End deviation, mean / max (s) | 0.36 / 3.53 | 0.87 / 5.09 | 1.27 / 20.71 | 0.81 / 5.46 |
+| Cues longer than 7 s | 0 | 1 | 1 | 3 |
+| Longest cue (s) | 3.8 | 7.5 | 28.4 | 16.7 |
+
+### Decision: the default is `vad_merge_gap_s = 1`
+
+The rule: a gap becomes the default if it cuts the decode time and neither the total CER nor the total false-drop is worse than with merging off. **All three gaps meet it.** `Config` now has 1 s, the best of them on balance:
+
+- **1 s** has the lowest total CER (0.423 against 0.553), decodes 3.6 times faster than merging off, and keeps the false-drop rate. It adds the least non-speech audio to the windows, and its longest cue is the shortest of the merged settings.
+- **3 s** is faster still, but has no better CER or false-drop than 1 s, and one cue of 28 s in the quiet clip with timing off by more than 20 s.
+- **30 s** is the fastest (about 9 times faster than off) and the only one with a lower false-drop rate. That difference is one line, and the segment that now overlaps it (`どうぞ`) does not resemble the annotated text (`ここで消えた！`). Its total CER is higher than with 1 s and it produces cues up to 16.7 s. It is the alternative if speed matters most.
+
+Limits of this evidence:
+
+- The timing deviation is worse than with merging off at every gap. The rule does not include it.
+- At 1 s the CER of the fight clip is higher than off (1.403 against 1.323), and one more cue has no segment in total.
+- The references and the one annotation are unchecked machine drafts ([clips.md](clips.md#open-points)), on five clips of old film sound.
+- Only the batched `ctranslate2` path was run, which has no [hallucination guards](../usage.md#batch-size-on-ctranslate2). Its decode time follows the number of windows (about 4.4 to 4.9 s per window here); the gain on a GPU or with `transformers` may differ.
+
+### Confirm on a GPU
+
+Still open, for the founder. With the clips and the Whisper model fetched, and the Goku-vs-Vegeta video in its clip folder:
+
+```bash
+for GAP in 0 1 30; do
+  uv run --extra rocm pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s $GAP \
+    --output benchmarks/results/merge-gap-$GAP.json   # or --extra rocm-gfx110x, --extra cuda
+done
+```
+
+Keep 1 s only if `total.cer` and `total.vocalization.asr.speech_false_drop_rate` are not worse than with 0, `total.asr_decode_seconds` falls, and the subtitles are still timed well enough (`total.timing`, long cues).
