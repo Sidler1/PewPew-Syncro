@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last three sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans) and the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer) and in the section on the guards.
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last three sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans) and the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges) and in the section on the guards.
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -305,7 +305,68 @@ Only `priest-of-darkness-fight-1936` has a [`vocalizations.tsv`](vocalizations.m
 
 ### Subtitle timing
 
-Merging has a cost that CER and false-drop do not show. **CPU int8 numbers**, re-measured on 2026-12-04 at commit `c8fe7c4`, which has the [cap on long cues](../usage.md#outputs) in the `.srt` files. Machine, software, model, VAD values and clips as above; one run per setting; load average about 4 to 6; `--no-vad` was added.
+Merging has a cost that CER and false-drop do not show. [Snapping segment edges](../usage.md#merging-spans) back onto the speech spans reduces it at 1 s but does not remove it.
+
+#### With snapped segment edges
+
+Gaps 0 and 1 s, re-measured on 2026-12-04 at commit `0179f8c`, which snaps the edges and [applies the guards](../usage.md#batch-size-on-ctranslate2) on the batched path. **CPU int8 numbers, not comparable in absolute terms to the GPU baseline.** Machine, model, VAD values and clips (cut from an earlier download of their sources, checksums verified) as above; Python 3.12.16 (a temporary virtual environment), torch 2.15.0+cpu, faster-whisper 1.2.1, ctranslate2 4.9.1, silero-vad 6.3, transformers 5.24.1, ffmpeg 9.0.2 from imageio-ffmpeg 0.8.2. Two passes per gap, in the order 0, 1, 1, 0. All values are run 1 / run 2. 3 s, 30 s and `--no-vad` were not re-measured.
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
+for GAP in 0 1 1 0; do
+  python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS --vad-merge-gap-s $GAP
+done
+```
+
+The timing deviation is `total.timing` of the report. "1 s, not snapped" is the same decode before the edges were moved: a one-off script, not part of the bench, kept the segments on both sides of the snapping and computed the deviation as the bench does. Only that column isolates the effect of snapping, since the guards also changed since the [earlier measurement](#before-snapping).
+
+| All five clips, 138 reference cues | Off | 1 s, not snapped | 1 s | Off, earlier | 1 s, earlier |
+| --- | --- | --- | --- | --- | --- |
+| Start deviation, mean (s) | 0.39 / 0.40 | 0.76 / 0.76 | 0.72 / 0.72 | 0.40 | 0.76 |
+| Start deviation, max (s) | 4.30 / 4.30 | 5.85 / 5.85 | 5.85 / 5.85 | 4.30 | 5.85 |
+| End deviation, mean (s) | 0.36 / 0.35 | 0.86 / 0.85 | 0.72 / 0.71 | 0.36 | 0.87 |
+| End deviation, max (s) | 3.53 / 3.53 | 5.09 / 5.09 | 5.09 / 5.09 | 3.53 | 5.09 |
+| Reference cues without segment | 11 / 10 | 11 / 10 | 11 / 10 | 10 | 11 |
+| Longest segment (s) | 3.8 / 3.8 | 7.5 / 7.5 | 7.5 / 7.5 | 3.8 | 7.5 |
+| Segments longer than 7 s | 0 / 0 | 1 / 1 | 1 / 1 | 0 | 1 |
+
+| Mean deviation (s), start; end | Off | 1 s, not snapped | 1 s |
+| --- | --- | --- | --- |
+| humanity-balloons-1937 | 0.57 / 0.57; 0.40 / 0.41 | 0.50 / 0.50; 0.53 / 0.53 | 0.54 / 0.54; 0.44 / 0.44 |
+| mr-thank-you-1936 | 0.40 / 0.43; 0.59 / 0.55 | 0.85 / 0.85; 1.19 / 1.13 | 0.86 / 0.86; 1.17 / 1.11 |
+| priest-of-darkness-fight-1936 | 2.50 / 2.50; 0.73 / 0.73 | 2.12 / 2.12; 0.62 / 0.62 | 2.15 / 2.15; 0.80 / 0.80 |
+| sisters-gion-1936 | 0.11 / 0.13; 0.22 / 0.20 | 0.79 / 0.79; 0.96 / 0.96 | 0.71 / 0.71; 0.72 / 0.72 |
+| sisters-gion-quiet-1936 | 0.52 / 0.50; 0.33 / 0.41 | 0.60 / 0.63; 0.59 / 0.62 | 0.52 / 0.55; 0.51 / 0.54 |
+
+CER is the [speech-only](bench.md#cer) CER; snapping changes no text. Decode seconds are `asr_decode_seconds`.
+
+| Clip | CER, off | CER, 1 s | Decode s, off | Decode s, 1 s |
+| --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 0.654 / 0.636 | 0.417 / 0.420 | 332.9 / 483.2 | 64.1 / 61.3 |
+| mr-thank-you-1936 | 0.340 / 0.300 | 0.308 / 0.308 | 246.2 / 380.2 | 82.7 / 70.9 |
+| priest-of-darkness-fight-1936 | 1.484 / 1.194 | 1.516 / 1.403 | 156.6 / 149.9 | 83.7 / 68.8 |
+| sisters-gion-1936 | 0.436 / 0.429 | 0.304 / 0.304 | 392.6 / 435.8 | 58.6 / 56.1 |
+| sisters-gion-quiet-1936 | 0.992 / 0.962 | 0.864 / 0.873 | 263.3 / 278.4 | 93.4 / 111.7 |
+| TOTAL | 0.586 / 0.558 | 0.447 / 0.443 | 1391.7 / 1727.5 | 382.5 / 368.9 |
+
+| Earlier totals | CER, off | CER, 1 s | Decode s, off | Decode s, 1 s |
+| --- | --- | --- | --- | --- |
+| Without guards and snapping (`de9cbc1`; CER of off also [speech-only](#speech-only-cer) at `48db2d3`) | 0.553 | 0.423 | 878.1 / 884.8 | 242.7 / 246.7 |
+| With guards, without snapping (`cbfa3df`, [guards](#with-vad)) | not run | 0.439 / 0.440 | not run | 339.8 / 454.6 |
+
+- **Timing at 1 s is still worse than with merging off:** the mean start deviation is 0.72 s against 0.39 / 0.40 s, the mean end deviation 0.72 / 0.71 s against 0.36 / 0.35 s.
+- **Snapping gains 0.04 s on the mean start and 0.14 s on the mean end** at 1 s and leaves both maxima. It moved an edge of 72 of 136 / 138 segments. It only moves edges that lie outside the speech spans.
+- **Not every clip gains.** The mean start gets slightly worse on three clips, and on the fight clip, with only 4 matched cues, the mean end rises from 0.62 to 0.80 s and the maximum start deviation from 3.90 to 4.30 s.
+- With merging off, snapping moved no segment.
+- The false-drop is the same in all four runs: speech false-drop rate 0.50 (3 of 6) and vocalization recall 0.83 (5 of 6), source `asr`.
+- **Total CER is lower at 1 s than off in both runs**, but higher on the fight clip when the runs are paired. The runs vary: of the ten pairs of bench subtitle files, only that of `sisters-gion-1936` at 1 s was identical in both passes.
+- **The decode times are inflated by other load and their ratio (3.6 and 4.7 times faster at 1 s) is rough.** The load average was about 7 to 11 during the passes at 1 s, but reached 73 at the start of the first pass without merging and above 50 during the second. With the guards, 61 / 59 of 201 spans were decoded a second time without merging and 11 / 11 of 54 at 1 s.
+- Final `.ja.srt` cues were not re-measured.
+
+#### Before snapping
+
+Measured before segment edges were snapped. **CPU int8 numbers**, re-measured on 2026-12-04 at commit `c8fe7c4`, which has the [cap on long cues](../usage.md#outputs) in the `.srt` files. Machine, software, model, VAD values and clips as in the [setup of this section](#cpu-int8-merging-vad-spans); one run per setting; load average about 4 to 6; `--no-vad` was added.
 
 ```bash
 export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
@@ -365,12 +426,12 @@ python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --
 
 - **The fight clip is no longer inflated.** The difference is one vocalization segment, the run of `あ、` of 223 characters; no other clip has a vocalization segment.
 - The speech-only values equal those measured over all segments at `de9cbc1` ([above](#cer-1)), when the hallucination filter still collapsed that run.
-- **Merge gaps of 1, 3 and 30 s were not re-measured.** A one-off check of the subtitle files saved from the `de9cbc1` runs finds no segment that the present rule classes as a vocalization, so leaving vocalizations out does not change their CER there (total 0.423, 0.427 and 0.446).
+- **Merge gaps of 1, 3 and 30 s were not re-measured** at this commit (1 s was [later](#with-snapped-segment-edges)). A one-off check of the subtitle files saved from the `de9cbc1` runs finds no segment that the present rule classes as a vocalization, so leaving vocalizations out does not change their CER there (total 0.423, 0.427 and 0.446).
 - **`--no-vad` was not re-measured.** Its output has [vocalization segments](#long-vocalization-runs-before-and-after---no-vad), so its CER values above are not comparable with speech-only ones.
 
 ### Decision: the default is `vad_merge_gap_s = 1`
 
-The decision rests on the measurement at `de9cbc1`, before the cap; the cue lengths and timing named here are those of the recognised segments.
+The decision rests on the measurement at `de9cbc1`, before the cap, the guards and the snapping; the cue lengths and timing named here are those of the recognised segments. In the [re-run of off and 1 s](#with-snapped-segment-edges) with guards and snapping, 1 s still meets the rule below.
 
 The rule: a gap becomes the default if it cuts the decode time and neither the total CER nor the total false-drop is worse than with merging off. **All three gaps meet it.** `Config` now has 1 s, the best of them on balance:
 
@@ -380,10 +441,10 @@ The rule: a gap becomes the default if it cuts the decode time and neither the t
 
 Limits of this evidence:
 
-- The timing deviation is worse than with merging off at every gap. The rule does not include it.
-- At 1 s the CER of the fight clip is higher than off (1.403 against 1.323), and one more cue has no segment in total.
+- The timing deviation is worse than with merging off: at 1 s also [with snapped segment edges](#with-snapped-segment-edges), at 3 and 30 s as measured [before snapping](#before-snapping), and not re-measured since. The rule does not include it.
+- At 1 s the CER of the fight clip is higher than off (1.403 against 1.323), and one more cue has no segment in total. In the re-run the fight clip is again higher in both paired runs, while the number of cues without segment is the same off and at 1 s.
 - The references and the one annotation are unchecked machine drafts ([clips.md](clips.md#open-points)), on five clips of old film sound.
-- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [applies them](../usage.md#batch-size-on-ctranslate2). Of the merge gaps, only 1 s has been [measured with the guards](#cpu-int8-guards-on-the-batched-path). Its decode time follows the number of windows (about 4.4 to 4.9 s per window here); the gain on a GPU or with `transformers` may differ.
+- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [applies them](../usage.md#batch-size-on-ctranslate2). With the guards, only off and 1 s have been [measured](#with-snapped-segment-edges), 3 and 30 s not. Without them, its decode time followed the number of windows (about 4.4 to 4.9 s per window); the gain on a GPU or with `transformers` may differ.
 
 ### Confirm on a GPU
 
@@ -477,4 +538,4 @@ Five windows. Speech segments, their characters and the longest segment come fro
 - **They cost decode time:** 11 of 54 spans were decoded a second time, and the total was 39 % higher than before in the first pass. `sisters-gion-1936`, with no such span, took about the same time there (47.0 against 46.1 s) but 67.2 against 50.0 s in the second pass, so the second-pass times are inflated by other load.
 - **Results with the guards vary between runs.** Both runs before wrote identical subtitle files; those at batch 1 and after did not. The likely cause is the temperature fallback, which samples.
 - **With `--no-vad`, batch 1 and batch 8 after have no 30 s segment but a higher CER:** more text counts as speech, and the unchecked reference leaves out unreadable passages. With one clip, five windows and this spread between runs, it says little about accuracy.
-- Not measured: a GPU, peak memory, and the merge gaps 0, 3 and 30 s with the guards. These runs therefore neither confirm nor overturn the [merge-gap decision](#decision-the-default-is-vad_merge_gap_s--1).
+- Not measured here: a GPU, peak memory, and the merge gaps 0, 3 and 30 s with the guards. These runs alone therefore neither confirm nor overturn the [merge-gap decision](#decision-the-default-is-vad_merge_gap_s--1); merging off was run with the guards [later](#with-snapped-segment-edges).
