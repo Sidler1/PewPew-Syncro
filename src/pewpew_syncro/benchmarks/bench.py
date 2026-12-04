@@ -36,6 +36,7 @@ from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Step, TranslateStats
 from pewpew_syncro.steps.ffmpeg import ExtractAudio
 from pewpew_syncro.steps.subtitles import render_srt
+from pewpew_syncro.steps.translate import TIMING_FIELDS
 from pewpew_syncro.tools import _base_url, _get_json, _normalize_model
 from pewpew_syncro.vocalization import SPEECH
 
@@ -518,7 +519,8 @@ def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
 
 
 def sum_translate(parts: list[TranslateStats]) -> TranslateStats:
-    return TranslateStats(*(sum(getattr(p, f.name) for p in parts) for f in dataclasses.fields(TranslateStats)))
+    """Field by field; a timing is unknown when it is unknown in any part."""
+    return TranslateStats(*(_sum_known([getattr(p, f.name) for p in parts]) for f in dataclasses.fields(TranslateStats)))
 
 
 def _vocal_section(reference: VocalScore | None, asr: VocalScore | None) -> dict[str, Any] | None:
@@ -528,11 +530,20 @@ def _vocal_section(reference: VocalScore | None, asr: VocalScore | None) -> dict
     return {"reference": reference.as_dict(), "asr": asr.as_dict() if asr else None}
 
 
-def _factor(audio_seconds: float | None, seconds: float | None) -> float | None:
-    """Realtime factor: seconds of audio per second of processing; None when either is unknown or zero."""
-    if audio_seconds is None or not seconds or seconds <= 0:
+def _per_second(amount: float | None, seconds: float | None) -> float | None:
+    """`amount` per second, for audio seconds the realtime factor; None when either is unknown or zero."""
+    if amount is None or not seconds or seconds <= 0:
         return None
-    return round(audio_seconds / seconds, 3)
+    return round(amount / seconds, 3)
+
+
+def _translate_timing(stats: TranslateStats) -> dict[str, float | None]:
+    """Ollama's summed load, prompt and output figures, with the derived output tokens per second."""
+    values = {name: getattr(stats, name) for name in TIMING_FIELDS}
+    return {
+        **{name: None if value is None else round(value, 3) for name, value in values.items()},
+        "output_tokens_per_second": _per_second(stats.output_tokens, stats.output_seconds),
+    }
 
 
 def _section(
@@ -560,14 +571,15 @@ def _section(
         "asr_batch_size_used": asr_batch_size_used,
         "asr_load_seconds": None if asr_load_seconds is None else round(asr_load_seconds, 3),
         "asr_decode_seconds": None if asr_decode_seconds is None else round(asr_decode_seconds, 3),
-        "translate": dataclasses.asdict(translate),
+        "translate": {name: getattr(translate, name) for name in TRANSLATE_COLUMNS.values()},
+        "translate_timing": _translate_timing(translate),
         "vocalization": vocal,
         "seconds": round(total, 3),
         "audio_seconds": None if audio_seconds is None else round(audio_seconds, 3),
         "realtime": {
-            "transcribe": _factor(audio_seconds, asr_decode_seconds),
-            "translate": _factor(audio_seconds, seconds.get("translate")),
-            "total": _factor(audio_seconds, total),
+            "transcribe": _per_second(audio_seconds, asr_decode_seconds),
+            "translate": _per_second(audio_seconds, seconds.get("translate")),
+            "total": _per_second(audio_seconds, total),
         },
         "over_limit": any(step.over_limit for step in steps),
         "offload": any(step.offload for step in steps),
@@ -709,6 +721,24 @@ def _speed_table(sections: dict[str, dict[str, Any]]) -> str:
     return format_table(["clip", "audio_s", "asr_load_s", "asr_decode_s", "rt_transcribe", "rt_translate", "rt_total"], rows)
 
 
+def _count_cell(value: int | None) -> str:
+    return "unknown" if value is None else str(value)
+
+
+def _timing_table(sections: dict[str, dict[str, Any]]) -> str:
+    rows = []
+    for name, section in sections.items():
+        timing = section["translate_timing"]
+        rows.append([
+            name, _step_cell(section, "translate", "seconds"), _seconds_cell(timing["load_seconds"]),
+            _count_cell(timing["prompt_tokens"]), _seconds_cell(timing["prompt_seconds"]),
+            _count_cell(timing["output_tokens"]), _seconds_cell(timing["output_seconds"]),
+            _seconds_cell(timing["output_tokens_per_second"]),
+        ])
+    header = ["clip", "translate_s", "load_s", "prompt_tok", "prompt_s", "output_tok", "output_s", "output_tok/s"]
+    return format_table(header, rows)
+
+
 def _unmatched_table(sections: dict[str, dict[str, Any]]) -> str:
     rows = [[name, *(str(s["unmatched_cues"][key]) for key in UNMATCHED_CLASSES.values())] for name, s in sections.items()]
     return format_table(["clip", *UNMATCHED_CLASSES], rows)
@@ -788,7 +818,7 @@ def format_report(report: dict[str, Any]) -> str:
     steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections)
     preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
-    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
+    text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_filter_table(sections)}\n\n{steps}\n\nOllama timings of translation, summed over its chat requests\n{_timing_table(sections)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
         for name, section in sections.items()
