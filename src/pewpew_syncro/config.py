@@ -48,6 +48,8 @@ class Config:
     asr_backend: str = DEFAULT_ASR_BACKEND
     # Earlier translated lines passed to the translator as context, 0 = none.
     translation_context: int = 0
+    # False decodes fixed windows over the whole audio instead of the speech spans of the VAD.
+    vad: bool = True
     # Silero VAD speech threshold (0 to 1, exclusive) and padding around each span in milliseconds.
     vad_threshold: float = 0.5
     vad_pad_ms: int = 30

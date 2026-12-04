@@ -55,6 +55,10 @@ def add_model_options(parser: argparse.ArgumentParser, several_presets: bool = F
         "--asr-backend", choices=ASR_BACKENDS, default=defaults.asr_backend,
         help="Whisper runtime; ROCm always uses transformers (default: %(default)s)",
     )
+    parser.add_argument(
+        "--no-vad", dest="vad", action="store_false",
+        help="recognize the whole audio in fixed 30 s windows instead of the speech Silero VAD finds",
+    )
 
 
 def model_options(args: argparse.Namespace) -> dict[str, object]:
@@ -69,6 +73,7 @@ def model_options(args: argparse.Namespace) -> dict[str, object]:
         "translation_model": args.translation_model,
         "translation_context": args.translation_context,
         "asr_backend": args.asr_backend,
+        "vad": args.vad,
     }
 
 

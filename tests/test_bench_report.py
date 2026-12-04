@@ -316,7 +316,36 @@ def test_vad_options_reach_the_config_and_the_block(tmp_path, monkeypatch, capsy
 
 def test_vad_defaults_are_unchanged_and_shown_in_the_block(tmp_path, monkeypatch, capsys):
     _, out = run_bench(tmp_path, monkeypatch, capsys, [])
-    assert "VAD: threshold 0.5, pad 30 ms" in the_block(out)
+    block = the_block(out)
+    assert "VAD: threshold 0.5, pad 30 ms (vad true)" in block
+    assert compact_json(block)["settings"]["vad"] is True
+
+
+def test_no_vad_reaches_transcribe_and_is_recorded(tmp_path, monkeypatch, capsys):
+    decoded = []
+
+    def detector(audio, config):
+        raise AssertionError("the VAD must not run")
+
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * (asr.SAMPLE_RATE * 40))
+    monkeypatch.setattr(asr, "_speech_spans", detector)
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: object())
+    monkeypatch.setattr(asr, "_transcribe", lambda model, audio, spans, config: decoded.append(spans) or [])
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+
+    def build(config):
+        pipeline = fake_pipeline(config)
+        pipeline.steps[0] = FakeStep("extract_audio", audio_path=Path("a.wav"))
+        pipeline.steps[1] = asr.Transcribe()
+        return pipeline
+
+    code, out = run_bench(tmp_path, monkeypatch, capsys, ["--no-vad"], build=build)
+    block = the_block(out)
+    assert code == 0
+    assert decoded == [[(0.0, 30.0), (30.0, 40.0)]] * 2  # clips a and b
+    assert "VAD: off (vad false), fixed windows of up to 30 s" in block
+    assert compact_json(block)["settings"]["vad"] is False
 
 
 def vocal_pipeline(config):

@@ -137,6 +137,14 @@ def test_vad_settings_default_to_the_silero_defaults():
     assert (config.vad_threshold, config.vad_pad_ms) == (0.5, 30)
 
 
+@pytest.mark.parametrize("preset", ["best", "fast"])
+def test_vad_is_on_by_default_and_turned_off_by_cli(preset):
+    parser = build_parser()
+    assert Config(input_video=Path("clip.mp4"), preset=preset).vad is True
+    assert config_from_args(parser.parse_args(["clip.mp4", "--preset", preset])).vad is True
+    assert config_from_args(parser.parse_args(["clip.mp4", "--preset", preset, "--no-vad"])).vad is False
+
+
 @pytest.mark.parametrize("field, value", [("vad_threshold", 0), ("vad_threshold", 1), ("vad_pad_ms", -1)])
 def test_vad_settings_must_be_in_range(field, value):
     with pytest.raises(ValueError, match=field):
