@@ -70,7 +70,9 @@ faster-whisper's batched pipeline accepts the guards but ignores them: it decode
 1. A segment with `no_speech_prob` above `no_speech_threshold` and `avg_logprob` below `log_prob_threshold` is silence and is dropped.
 2. Only with `--asr-redecode` (`Config.asr_redecode`, off by default): a span where another segment has a `compression_ratio` above `compression_ratio_threshold` or an `avg_logprob` below `log_prob_threshold` is decoded again by the span loop, one span at a time, with all guards and the temperature fallback. The result replaces the span's batched segments. Without the flag the span keeps its batched segments.
 
-With `--asr-redecode`, decode time rises by the spans decoded again: each costs one more `transcribe` call, which may try several temperatures. The [bench report](benchmarks/bench.md) counts under `asr_guards` the spans that lost all their segments as silence (`silence_dropped`) and the spans decoded again (`redecoded`).
+With `--asr-redecode`, decode time rises by the spans decoded again: each costs one more `transcribe` call, which may try several temperatures. The [bench report](benchmarks/bench.md) counts under `asr_guards` the spans that lost all their segments as silence (`silence_dropped`) and the spans decoded again (`redecoded`). The `transformers` backend ignores the flag.
+
+**Re-decoding is off by default** because it did not pay off in a [CPU int8 measurement](benchmarks/vad-sweep.md#cpu-int8-guards-on-the-batched-path) (`fast`, batch 8, VAD): total speech-only CER was about 0.440 with the guards and re-decoding against 0.423 without, and decoding took markedly longer. The 0.423 run predates the guards, so it had no silence drop either. A [GPU confirmation](benchmarks/vad-sweep.md#confirm-the-re-decode-default-on-a-gpu) is pending.
 
 The batched path is still not equivalent to the loop:
 
