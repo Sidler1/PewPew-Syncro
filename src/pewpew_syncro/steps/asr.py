@@ -1,9 +1,10 @@
-"""Speech recognition: Silero VAD, then Whisper through transformers or faster-whisper (ctranslate2)."""
+"""Speech recognition: Silero VAD or fixed windows, then Whisper through transformers or faster-whisper (ctranslate2)."""
 
 from __future__ import annotations
 
 import gc
 import logging
+import math
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
@@ -286,6 +287,14 @@ def _speech_spans(audio: Any, config: Config) -> list[tuple[float, float]]:
     return [(s["start"], s["end"]) for s in spans]
 
 
+def fixed_windows(duration: float) -> list[tuple[float, float]]:
+    """Consecutive spans of one Whisper window over `duration` seconds; the last one may be shorter."""
+    return [
+        (float(start), float(min(start + MAX_SPAN_SECONDS, duration)))
+        for start in range(0, math.ceil(duration), MAX_SPAN_SECONDS)
+    ]
+
+
 def _load_asr(config: Config, device: str) -> Any:
     import torch
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
@@ -384,7 +393,7 @@ def _transcribe_ct2(model: Any, audio: Any, spans: list[tuple[float, float]], co
 def _transcribe_ct2_batched(
     pipeline: Any, audio: Any, spans: list[tuple[float, float]], config: Config
 ) -> list[Segment]:
-    """Decode the VAD spans in batches; the pipeline returns segments in video time."""
+    """Decode the spans in batches; the pipeline returns segments in video time."""
     if not spans:
         return []  # without clips the pipeline would run VAD itself
     found, _info = pipeline.transcribe(
@@ -463,8 +472,9 @@ class Transcribe:
         if context.audio_path is None:
             raise ValueError("Transcribe needs context.audio_path; run ExtractAudio first.")
         audio = _read_audio(context.audio_path)
+        spans = _speech_spans(audio, config) if config.vad else fixed_windows(len(audio) / SAMPLE_RATE)
         # Clipped spans keep their absolute times, so the segments need no shift.
-        spans = skip.clip_spans(_speech_spans(audio, config), context.skip_ranges)
+        spans = skip.clip_spans(spans, context.skip_ranges)
         ctranslate2 = resolve_backend(config) == "ctranslate2"
         asr = None
         try:
