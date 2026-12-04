@@ -310,6 +310,20 @@ def merge_spans(
     return merged
 
 
+def snap_to_spans(segments: list[Segment], spans: list[tuple[float, float]]) -> list[Segment]:
+    """Move segment edges that lie outside the ordered speech spans inwards to the speech they enclose.
+
+    A segment that overlaps no span, e.g. one entirely in a gap, keeps its times.
+    """
+    snapped = []
+    for segment in segments:
+        speech = [(start, end) for start, end in spans if start < segment.end and end > segment.start]
+        if speech:
+            segment = replace(segment, start=max(segment.start, speech[0][0]), end=min(segment.end, speech[-1][1]))
+        snapped.append(segment)
+    return snapped
+
+
 def fixed_windows(duration: float) -> list[tuple[float, float]]:
     """Consecutive spans of one Whisper window over `duration` seconds; the last one may be shorter.
 
@@ -533,11 +547,13 @@ class Transcribe:
             raise ValueError("Transcribe needs context.audio_path; run ExtractAudio first.")
         audio = _read_audio(context.audio_path)
         if config.vad:
-            spans = merge_spans(_speech_spans(audio, config), max_gap=config.vad_merge_gap_s)
+            speech = _speech_spans(audio, config)
+            spans = merge_spans(speech, max_gap=config.vad_merge_gap_s)
         else:
-            spans = fixed_windows(len(audio) / SAMPLE_RATE)
+            speech = spans = fixed_windows(len(audio) / SAMPLE_RATE)
         # Clipped spans keep their absolute times, so the segments need no shift.
         spans = skip.clip_spans(spans, context.skip_ranges)
+        speech = skip.clip_spans(speech, context.skip_ranges)
         ctranslate2 = resolve_backend(config) == "ctranslate2"
         asr = None
         try:
@@ -559,6 +575,7 @@ class Transcribe:
         if not config.vad:  # fixed windows over non-speech can yield zero-length segments
             segments = [segment for segment in segments if segment.end > segment.start]
         segments, dropped, shortened = filter_hallucinations(segments)
+        segments = snap_to_spans(segments, speech)  # after the filter, which compares Whisper's own times
         stats = replace(
             guard_stats, vad_spans=spans, empty_spans=empty_spans(spans, segments),
             dropped_segments=dropped, shortened_segments=shortened, batch_size_used=batch_size,
