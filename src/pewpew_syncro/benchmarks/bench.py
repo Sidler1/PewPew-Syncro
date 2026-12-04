@@ -465,7 +465,8 @@ def sweep_clip(clip: ClipInput, configs: list[Config]) -> list[VadResult]:
         extract = dataclasses.replace(configs[0], input_video=clip.video, output_dir=Path(scratch))
         context = Pipeline([ExtractAudio()]).run(PipelineContext(extract))
         audio = asr._read_audio(context.audio_path)
-        return [score_spans(clip, skip.clip_spans(asr._speech_spans(audio, config), context.skip_ranges)) for config in configs]
+        spans = (asr.merge_spans(asr._speech_spans(audio, config), max_gap=config.vad_merge_gap_s) for config in configs)
+        return [score_spans(clip, skip.clip_spans(found, context.skip_ranges)) for found in spans]
 
 
 def combine_timing(parts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -949,7 +950,9 @@ def _summary_tables(reports: list[dict[str, Any]]) -> str:
 def _vad_line(settings: dict[str, Any]) -> str:
     if not settings["vad"]:
         return f"VAD: off (vad false), fixed windows of up to {asr.MAX_SPAN_SECONDS} s"
-    return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true)"
+    gap = settings["vad_merge_gap_s"]
+    merge = f", merge gap {gap:g} s" if gap else ""
+    return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true){merge}"
 
 
 def render_report(
@@ -1015,7 +1018,7 @@ def build_vad_report(
 
     def rows(parts: list[VadResult]) -> list[dict[str, Any]]:
         return [
-            {"vad_threshold": c.vad_threshold, "vad_pad_ms": c.vad_pad_ms, **part.as_dict()}
+            {"vad_threshold": c.vad_threshold, "vad_pad_ms": c.vad_pad_ms, "vad_merge_gap_s": c.vad_merge_gap_s, **part.as_dict()}
             for c, part in zip(configs, parts, strict=True)
         ]
 
@@ -1043,7 +1046,7 @@ def render_vad_report(
     rows, annotated = [], []
     for name, settings in sections.items():
         for values in settings:
-            key = [name, f"{values['vad_threshold']:g}", str(values["vad_pad_ms"])]
+            key = [name, f"{values['vad_threshold']:g}", str(values["vad_pad_ms"]), f"{values['vad_merge_gap_s']:g}"]
             rows.append([
                 *key, str(values["cues"]), str(values["cues_without_span"]), str(values["spans"]),
                 f"{values['span_seconds']:.1f}",
@@ -1065,10 +1068,10 @@ def render_vad_report(
         f"OS: {info('os')}",
     ]
     if rows:
-        header = ["clip", "threshold", "pad ms", "cues", "cues without span", "spans", "span s"]
+        header = ["clip", "threshold", "pad ms", "gap s", "cues", "cues without span", "spans", "span s"]
         lines += ["", format_table(header, rows)]
     if annotated:
-        header = ["clip", "threshold", "pad ms", "speech", "no span", "false-drop", "vocalizations", "no span", "drop ratio"]
+        header = ["clip", "threshold", "pad ms", "gap s", "speech", "no span", "false-drop", "vocalizations", "no span", "drop ratio"]
         lines += ["", "annotated lines without a span", format_table(header, annotated)]
     problems = [f"skipped {clip}: {why}" for clip, why in report["skipped"].items()]
     problems += [f"failed {clip}: {why}" for clip, why in report["failed"].items()]
@@ -1145,6 +1148,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--vad-pad-ms", type=int, nargs="+", default=[defaults.vad_pad_ms], metavar="MS",
         help=f"padding around each speech span in ms; several with --vad-only (default: {defaults.vad_pad_ms})",
     )
+    parser.add_argument(
+        "--vad-merge-gap-s", type=float, nargs="+", default=[defaults.vad_merge_gap_s], metavar="S",
+        help=f"merge speech spans at most S seconds apart, 0 = off; several with --vad-only (default: {defaults.vad_merge_gap_s})",
+    )
     parser.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
     parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="JSON result file (default: benchmarks/results/<timestamp>.json)")
@@ -1163,7 +1170,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     only.add_argument(
         "--vad-only", action="store_true",
-        help="run only the VAD on the CPU, for every combination of --vad-threshold and --vad-pad-ms",
+        help="run only the VAD on the CPU, for every combination of --vad-threshold, --vad-pad-ms and --vad-merge-gap-s",
     )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit or Ollama offloads to the CPU")
@@ -1253,8 +1260,8 @@ def main(argv: list[str] | None = None) -> int:
     """Run the benchmark; stdout gets exactly one report block, also after an unexpected error."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not args.vad_only and max(len(args.vad_threshold), len(args.vad_pad_ms)) > 1:
-        parser.error("several --vad-threshold or --vad-pad-ms values need --vad-only")
+    if not args.vad_only and max(len(args.vad_threshold), len(args.vad_pad_ms), len(args.vad_merge_gap_s)) > 1:
+        parser.error("several --vad-threshold, --vad-pad-ms or --vad-merge-gap-s values need --vad-only")
     if args.vad_only and not args.vad:
         parser.error("--no-vad cannot be used with --vad-only, which measures the VAD")
     names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
@@ -1264,9 +1271,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.vad_only:
         try:
             configs = [
-                Config(input_video=Path(), vad_threshold=threshold, vad_pad_ms=pad)
+                Config(input_video=Path(), vad_threshold=threshold, vad_pad_ms=pad, vad_merge_gap_s=gap)
                 for threshold in dict.fromkeys(args.vad_threshold)
                 for pad in dict.fromkeys(args.vad_pad_ms)
+                for gap in dict.fromkeys(args.vad_merge_gap_s)
             ]
         except ValueError as err:
             parser.error(str(err))
@@ -1277,6 +1285,7 @@ def main(argv: list[str] | None = None) -> int:
             runs.append(PresetRun(Config(
                     input_video=Path(),
                     **{**model_options(args), "preset": preset, "vad_threshold": args.vad_threshold[0], "vad_pad_ms": args.vad_pad_ms[0]},
+                    vad_merge_gap_s=args.vad_merge_gap_s[0],
                 )))
         except ValueError as err:
             parser.error(str(err))

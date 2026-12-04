@@ -26,9 +26,10 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | --- | --- |
 | `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
 | `--asr-backend`, `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--translation-context`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
-| `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold` and `--vad-pad-ms` then have no effect. Not together with `--vad-only` |
+| `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold`, `--vad-pad-ms` and `--vad-merge-gap-s` then have no effect. Not together with `--vad-only` |
 | `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
 | `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
+| `--vad-merge-gap-s S ...` | Same as the main command: [merge speech spans](../usage.md#merging-spans) at most `S` seconds apart (default `0` = off, `Config.vad_merge_gap_s`). Stored as `settings.vad_merge_gap_s`. The [unmatched causes](#unmatched-cues-by-cause) then refer to the merged windows. Several values need `--vad-only` |
 | `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only`, `--asr-only` or `--no-vad` |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
@@ -93,7 +94,7 @@ uv run --extra rocm pewpew-syncro-bench --asr-only --vad-threshold 0.35 --vad-pa
 CUDA_VISIBLE_DEVICES="" uv run --extra cuda pewpew-syncro-bench --asr-only --asr-backend ctranslate2 --preset fast   # on the CPU (slow)
 ```
 
-It combines with `--no-vad`, with one value each of `--vad-threshold` and `--vad-pad-ms`, and with a CPU run. Not with `--translate-only` or `--vad-only`.
+It combines with `--no-vad`, with one value each of `--vad-threshold`, `--vad-pad-ms` and `--vad-merge-gap-s`, and with a CPU run. Not with `--translate-only` or `--vad-only`.
 
 There is no device option: to run on the CPU, hide the GPU with `CUDA_VISIBLE_DEVICES=""`. Speech recognition runs on the CPU when torch sees no GPU; `settings.asr_device` is then `cpu` and `backend.gpu` is `null`, while `settings.device` keeps the configured value (`cuda`). The `ctranslate2` backend needs the `cuda` extra, also on the CPU; with a ROCm build of torch `transformers` runs instead, although `settings.asr_backend` still says `ctranslate2` (see [ASR backend](../usage.md#asr-backend)).
 
@@ -109,19 +110,19 @@ In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` ar
 
 ## VAD-only sweep
 
-`--vad-only` measures how many reference lines the VAD loses before Whisper sees them. It extracts the audio of each clip once and runs only Silero VAD on the CPU, for every combination of the `--vad-threshold` and `--vad-pad-ms` values, so many settings can be compared in minutes. It needs ffmpeg and the fetched clips, but no GPU, Whisper model or Ollama.
+`--vad-only` measures how many reference lines the VAD loses before Whisper sees them. It extracts the audio of each clip once and runs only Silero VAD on the CPU, for every combination of the `--vad-threshold`, `--vad-pad-ms` and `--vad-merge-gap-s` values, so many settings can be compared in minutes. It needs ffmpeg and the fetched clips, but no GPU, Whisper model or Ollama.
 
 ```bash
 uv run --extra rocm pewpew-syncro-bench --vad-only --vad-threshold 0.2 0.35 0.5 --vad-pad-ms 30 200   # or --extra rocm-gfx110x, --extra cuda
 ```
 
-Both options take one or more values (defaults `0.5` and `30`). `--clips`, `--media` and `--output` apply as in a normal run, and clips are skipped by the same rules ([Run](#run)). The preset and model options, `--glossary`, `--vram-limit-gb` and `--fail-over-limit` have no effect.
+The three options take one or more values (defaults `0.5`, `30` and `0`); merging changes `spans` and `span_seconds`, and covers lines that lie in a merged gap. `--clips`, `--media` and `--output` apply as in a normal run, and clips are skipped by the same rules ([Run](#run)). The preset and model options, `--glossary`, `--vram-limit-gb` and `--fail-over-limit` have no effect.
 
 The run ends with one report block on stdout (same start and end lines as the [report block](#report-block)) and writes one JSON file. The JSON holds `timestamp`, `mode` (`vad_only`), `system`, `clips`, `total`, `skipped`, `failed` and, only after an unexpected error, `crash`. Each entry of `clips` and `total` is a list with one row per setting; `total` sums the counts over the clips that ran.
 
 | JSON key | Column | Meaning |
 | --- | --- | --- |
-| `vad_threshold`, `vad_pad_ms` | `threshold`, `pad ms` | The setting of the row |
+| `vad_threshold`, `vad_pad_ms`, `vad_merge_gap_s` | `threshold`, `pad ms`, `gap s` | The setting of the row |
 | `cues` | `cues` | `ja.srt` cues |
 | `cues_without_span` | `cues without span` | Cues no speech span overlaps |
 | `spans` | `spans` | Number of speech spans |

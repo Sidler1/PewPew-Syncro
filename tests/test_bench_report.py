@@ -47,7 +47,7 @@ def run_bench(tmp_path, monkeypatch, capsys, args, build=fake_pipeline, meter=No
     monkeypatch.setattr(bench, "CLIPS_DIR", clips)
     monkeypatch.setattr(bench, "default_pipeline", build)
     monkeypatch.setattr(bench, "vram_meter", meter or fake_meter({}))
-    monkeypatch.setattr(bench, "collect_system_info", lambda host=None: SYSTEM)
+    monkeypatch.setattr(bench, "collect_system_info", lambda host=None, ollama=True: SYSTEM)
     code = bench.main([*args, "--media", str(media), "--output", str(tmp_path / "out.json")])
     return code, capsys.readouterr().out
 
@@ -494,6 +494,27 @@ def test_no_vad_reaches_transcribe_and_is_recorded(tmp_path, monkeypatch, capsys
     assert decoded == [[(0.0, 30.0), (30.0, 40.0)]] * 2  # clips a and b
     assert "VAD: off (vad false), fixed windows of up to 30 s" in block
     assert compact_json(block)["settings"]["vad"] is False
+
+
+def test_asr_only_decodes_merged_spans_and_records_the_gap(tmp_path, monkeypatch, capsys):
+    decoded = []
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * (asr.SAMPLE_RATE * 40))
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(0.0, 2.0), (3.0, 5.0)])
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: object())
+    monkeypatch.setattr(asr, "_transcribe", lambda model, audio, spans, config: decoded.append(spans) or [])
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+    monkeypatch.setattr(bench, "check_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(bench, "check_asr_model", lambda config: None)
+    monkeypatch.setattr(bench.ExtractAudio, "run", lambda self, context: replace(context, audio_path=Path("a.wav")))
+
+    code, out = run_bench(tmp_path, monkeypatch, capsys, ["--asr-only", "--vad-merge-gap-s", "1.5"])
+    block = the_block(out)
+
+    assert code == 0
+    assert decoded == [[(0.0, 5.0)]] * 2  # clips a and b
+    assert "VAD: threshold 0.5, pad 30 ms (vad true), merge gap 1.5 s" in block
+    assert compact_json(block)["settings"]["vad_merge_gap_s"] == 1.5
 
 
 def vocal_pipeline(config):

@@ -799,3 +799,37 @@ def test_out_of_memory_while_loading_is_not_retried(monkeypatch):
     message = str(caught.value)
     assert "--preset fast" in message and "free GPU memory" in message
     assert "--asr-batch-size" not in message and "--asr-beams" not in message
+
+
+@pytest.mark.parametrize(
+    "spans, merged",
+    [
+        # A window of exactly 30 s, gaps included, is allowed.
+        ([(10.1, 20.0), (21.0, 40.1)], [(10.1, 40.1)]),
+        ([(10.0, 20.0), (21.0, 40.1)], [(10.0, 20.0), (21.0, 40.1)]),
+        # The cap counts from the first start, so a chain of close spans is split.
+        ([(0.0, 10.0), (11.0, 20.0), (21.0, 31.0), (32.0, 33.0)], [(0.0, 20.0), (21.0, 33.0)]),
+    ],
+)
+def test_merge_spans_keeps_windows_within_the_cap(spans, merged):
+    assert asr.merge_spans(spans, max_gap=2.0) == merged
+
+
+def test_merge_spans_joins_only_gaps_up_to_the_threshold():
+    spans = [(1.0, 4.1), (4.4, 6.0), (6.4, 7.0)]
+    assert asr.merge_spans(spans, max_gap=0.3) == [(1.0, 6.0), (6.4, 7.0)]
+
+
+def test_merge_spans_is_off_with_a_gap_of_zero():
+    spans = [(1.0, 2.0), (2.0, 3.0), (3.5, 4.0)]
+    assert asr.merge_spans(spans, max_gap=0) == spans
+
+
+def test_transcribe_cuts_the_skip_ranges_out_of_merged_windows(monkeypatch):
+    decoded = []
+    step, context, _ = run_transcribe(monkeypatch, lambda model, audio, spans, config: decoded.extend(spans) or [])
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0), (5.0, 9.0), (10.0, 12.0)])
+    config = Config(input_video=Path("a.mp4"), vad_merge_gap_s=1.0)
+    result = step().run(replace(context, config=config, skip_ranges=[SkipRange(3, 6, "opening", "manual")]))
+    assert decoded == [(1.0, 3.0), (6.0, 12.0)]
+    assert result.asr_stats.vad_spans == decoded

@@ -84,6 +84,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("input_video", type=Path, nargs="?", help="video file to process")
     add_model_options(parser)
+    parser.add_argument(
+        "--vad-merge-gap-s", type=float, default=Config(input_video=Path()).vad_merge_gap_s, metavar="S",
+        help="recognize speech spans at most S seconds apart as one window of up to 30 s, 0 = off (default: %(default)s)",
+    )
     parser.add_argument("--output-dir", type=Path, default=Config(input_video=Path()).output_dir)
     parser.add_argument("--glossary", type=Path, help="file of fixed term translations, one 'ja = de' per line")
     parser.add_argument("--series", help="series of the library whose glossary and character register to use")
@@ -131,6 +135,7 @@ def config_from_args(args: argparse.Namespace) -> Config:
         glossary_path=args.glossary,
         skip_opening=args.opening,
         skip_ending=args.ending,
+        vad_merge_gap_s=args.vad_merge_gap_s,
         **series,
         **model_options(args),
     )

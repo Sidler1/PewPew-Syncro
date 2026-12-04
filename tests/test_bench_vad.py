@@ -67,6 +67,14 @@ def test_sweep_cuts_the_skip_ranges_out_of_the_spans(tmp_path, monkeypatch):
     assert (result.spans, result.span_seconds, result.cues_without_span) == (1, 2.0, 1)
 
 
+def test_sweep_merges_the_spans_for_every_gap(tmp_path, monkeypatch, capsys):
+    code, out = run_sweep(tmp_path, monkeypatch, capsys, ["--vad-threshold", "0.3", "--vad-merge-gap-s", "0", "2.5"])
+    rows = json.loads((tmp_path / "vad.json").read_text(encoding="utf-8"))["clips"]["annotated"]
+    assert code == 0
+    assert [(r["vad_merge_gap_s"], r["spans"], r["span_seconds"]) for r in rows] == [(0.0, 3, 4.0), (2.5, 1, 8.5)]
+    assert "gap s" in out
+
+
 def test_a_failing_clip_is_reported_and_the_sweep_goes_on(tmp_path, monkeypatch, capsys):
     answers = iter([OSError("unreadable audio"), [(0.0, 1.0)]])
 
@@ -91,7 +99,10 @@ def test_no_vad_is_rejected_with_vad_only(capsys):
 
 @pytest.mark.parametrize(
     "args",
-    [["--vad-threshold", "0.3", "0.7"], ["--vad-pad-ms", "30", "100"], ["--vad-only", "--vad-threshold", "0.3", "1"]],
+    [
+        ["--vad-threshold", "0.3", "0.7"], ["--vad-pad-ms", "30", "100"], ["--vad-merge-gap-s", "0", "1"],
+        ["--vad-only", "--vad-threshold", "0.3", "1"], ["--vad-only", "--vad-merge-gap-s", "-1"],
+    ],
 )
 def test_lists_need_vad_only_and_every_value_is_checked(args):
     with pytest.raises(SystemExit):
