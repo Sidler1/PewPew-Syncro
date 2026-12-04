@@ -683,9 +683,11 @@ def build_report(
     for per_clip in ("input_video", "output_dir", "glossary_path", "series_id", "library_path"):
         del settings[per_clip]
     total = total_section(results) if results else None
+    # Without a GPU in torch, speech recognition falls back to the CPU whatever `device` asks for.
+    asr_device = None if translate_only else config.device if backend.get("gpu") else "cpu"
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
-        "settings": {**settings, "glossary": glossary, "translate_only": translate_only, "asr_only": asr_only, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
+        "settings": {**settings, "asr_device": asr_device, "glossary": glossary, "translate_only": translate_only, "asr_only": asr_only, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
         "backend": backend,
         "system": system or {},
         "clips": {result.name: clip_section(result) for result in results},
