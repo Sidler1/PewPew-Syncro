@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last two sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad) and [merge gaps](#cpu-int8-merging-vad-spans) on the CPU. All sections before the last were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off.
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last two sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad) and [merge gaps](#cpu-int8-merging-vad-spans) on the CPU. All sections before the last were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. All CER values here count vocalization segments, which the [bench CER](bench.md#cer) now leaves out.
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -214,7 +214,7 @@ python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --
 
 - **Nothing changed on this clip.** All four runs wrote the same `ja` subtitle file, and the CER equals the 1.581 of the table [above](#cer).
 - **No segment changed its kind:** applying both versions of the rule to the 24 subtitle cues (a one-off script, not part of the bench) gives the same 11 vocalizations. The longest of them has 6 kana, so the old limit did not apply; the long runs of `あ` are many short consecutive segments. This clip therefore does not show the effect of the change.
-- The CER cannot show it either: the bench compares all ASR segments with `ja.srt`, whatever their `kind`.
+- The CER of these runs cannot show it either: it counted all ASR segments, whatever their `kind`.
 
 ## CPU int8: merging VAD spans
 

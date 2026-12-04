@@ -110,6 +110,17 @@ def test_benchmark_clip_scores_against_references():
     assert section["timing"]["max_end"] == 0.5
 
 
+def test_cer_leaves_vocalization_segments_out():
+    segments = [Segment(0.0, 2.0, "こんにちわ"), Segment(3.0, 30.0, "あ、" * 100, kind="vocalization")]
+    clip = ClipInput("clip-a", VIDEO, [Segment(0.0, 2.0, "こんにちは")], [])
+    result = bench.benchmark_clip(
+        clip, Config(input_video=VIDEO), LIMIT,
+        build_pipeline=lambda config: Pipeline([FakeStep("transcribe", segments=segments)]),
+        meter=fake_meter({}), clock=fake_clock(0, 1), asr_only=True,
+    )
+    assert bench.clip_section(result)["cer"] == 0.2  # one wrong character of five
+
+
 def test_report_has_settings_backend_clips_and_total():
     first = run_clip({"transcribe": 7 * GIB, "translate": 9 * GIB}, fake_clock(0, 1, 1, 4, 4, 10))
     second = run_clip({"transcribe": 6 * GIB}, fake_clock(0, 2, 2, 3, 3, 4))

@@ -158,7 +158,11 @@ The block is also printed after an unexpected error. It then holds the results s
 
 ### Subtitle files
 
-Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the raw times: no minimum duration, no merging and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file. A clip that fails leaves the files of the steps that finished. The metrics and the JSON do not change.
+Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the raw times: no minimum duration, no merging and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file. A clip that fails leaves the files of the steps that finished. Writing the files does not affect the metrics or the JSON; the [CER](#cer) leaves out the vocalizations that the `ja` file shows.
+
+### CER
+
+The `cer` hypothesis is the text of the ASR segments of kind speech, as in the pipeline's final `.ja.srt`; [vocalizations](../usage.md#vocalizations) are left out. The `ja.srt` reference is used whole, so a reference cue that is itself a vocalization counts as missing when the ASR segment for it is classed as one. Timing, unmatched cues and the [vocalization scores](vocalizations.md) use all segments. CER values measured while vocalizations still counted, including those in these benchmark documents, are not comparable where a run has vocalization segments.
 
 ### Tables
 
