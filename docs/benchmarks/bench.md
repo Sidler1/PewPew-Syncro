@@ -95,7 +95,7 @@ CUDA_VISIBLE_DEVICES="" uv run --extra cuda pewpew-syncro-bench --asr-only --asr
 
 It combines with `--no-vad`, with one value each of `--vad-threshold` and `--vad-pad-ms`, and with a CPU run. Not with `--translate-only` or `--vad-only`.
 
-There is no device option: to run on the CPU, hide the GPU with `CUDA_VISIBLE_DEVICES=""`. Speech recognition runs on the CPU when torch sees no GPU; `settings.device` keeps the configured value (`cuda`) and `backend.gpu` is `null`. The `ctranslate2` backend needs the `cuda` extra, also on the CPU; with a ROCm build of torch `transformers` runs instead, although `settings.asr_backend` still says `ctranslate2` (see [ASR backend](../usage.md#asr-backend)).
+There is no device option: to run on the CPU, hide the GPU with `CUDA_VISIBLE_DEVICES=""`. Speech recognition runs on the CPU when torch sees no GPU; `settings.asr_device` is then `cpu` and `backend.gpu` is `null`, while `settings.device` keeps the configured value (`cuda`). The `ctranslate2` backend needs the `cuda` extra, also on the CPU; with a ROCm build of torch `transformers` runs instead, although `settings.asr_backend` still says `ctranslate2` (see [ASR backend](../usage.md#asr-backend)).
 
 A clip needs no `de.srt`. The report has CER, timing, the [unmatched cues by cause](#unmatched-cues-by-cause), the ASR filter counts, the [vocalization scores](vocalizations.md) and the [ASR load and decode seconds](#runtime), and writes the `ja` [subtitle files](#subtitle-files). These show `n/a`:
 
@@ -178,7 +178,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | Key | Content |
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `translation_context`, `asr_backend`, `vad` (`false` with `--no-vad`), `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `asr_only`, `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `translation_context`, `asr_backend`, `vad` (`false` with `--no-vad`), `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `asr_device` (where speech recognition runs: `device`, or `cpu` when torch sees no GPU; `null` with `--translate-only`), `glossary` (`true` when `--glossary` was given), `translate_only`, `asr_only`, `vram_limit_gb` and `vram_unit` |
 | `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block). `rocm` is the system ROCm from `/opt/rocm/.info/version`, `unknown` when that file is missing; it is independent of `torch_hip` |
 | `crash` | Only after an unexpected error: `preset`, `clip`, `step`, `trace` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |

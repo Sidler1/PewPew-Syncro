@@ -382,6 +382,17 @@ def test_asr_only_excludes_the_other_partial_modes(other, capsys):
     assert "not allowed with argument" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("gpu", "translate_only", "device"), [(None, False, "cpu"), ("RX 9070", False, "cuda"), (None, True, None)]
+)
+def test_settings_record_the_device_speech_recognition_runs_on(gpu, translate_only, device):
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    report = bench.build_report(
+        Config(input_video=Path()), 8.0, [], {}, {}, {"gpu": gpu}, now, translate_only=translate_only
+    )
+    assert report["settings"]["asr_device"] == device
+
+
 def measure_translation(name, stats, seconds):
     def build(config):
         pipeline = fake_pipeline(config)
