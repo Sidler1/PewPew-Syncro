@@ -238,7 +238,7 @@ The `.mkv` keeps every video, audio and subtitle track of the source and its att
 
 Cover art attached to the source ends up as an extra video track.
 
-The line length and reading speed follow the language of each file: 16 characters and 7 characters per second for `ja`, 42 and 17 for any other language. Japanese is wrapped by character count, preferably after `。、！？!?` or a closing bracket. In both `.srt` files a cue is at least 1 s long, cues never overlap, and a cue that would be read faster than its reading speed is extended into the gap before the next cue. The extension keeps 0.08 s before the next cue, never makes a cue longer than 7 s and never shortens or moves one. The benchmark metrics use the raw recognised segments and are not affected.
+The line length and reading speed follow the language of each file: 16 characters and 7 characters per second for `ja`, 42 and 17 for any other language. Japanese is wrapped by character count, preferably after `。、！？!?` or a closing bracket. In both `.srt` files cues never overlap, and a cue that is shorter than 1 s or would be read faster than its reading speed is extended into the gap before the next cue. The extension keeps 0.08 s before the next cue, never makes a cue longer than 7 s and never shortens or moves one, so a cue followed closely by the next one can stay shorter than 1 s. Only where recognised lines overlap is a cue cut at the next start, or, if that would leave less than 0.2 s, the next one starts later. The benchmark metrics use the raw recognised segments and are not affected.
 
 ## Web interface
 
