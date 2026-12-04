@@ -185,6 +185,37 @@ By [cause](bench.md#unmatched-cues-by-cause), the 10 with VAD are 7 without a VA
 - **The false-drop of 0 without VAD does not mean the lines were recognised.** Any overlapping speech segment counts, and the `--no-vad` output of the fight clip has long runs of `あ` and one segment over the whole last 30 s window, while its CER is worse. Six speech lines of one unchecked annotation are also too few for a rate.
 - The references are unchecked machine drafts ([clips.md](clips.md#open-points)). These runs do not decide the VAD default; the [GPU comparison](bench.md#vad-on-and-off-gpu-comparison) is still open.
 
+### Long vocalization runs: before and after (`--no-vad`)
+
+The [vocalization rule](../usage.md#vocalizations) limited to 10 kana (before, `0d6a3ff`) against the rule without a length limit (after, `ee90685`), on `priest-of-darkness-fight-1936` only. The two source trees differ in `src/` only in `vocalization.py`. **CPU int8 numbers, not comparable in absolute terms to the GPU baseline.**
+
+Same date, machine, model and clip as above, but Python 3.12.16 (a temporary virtual environment) and ffmpeg 9.0.2 from imageio-ffmpeg 0.8.2; torch, faster-whisper, ctranslate2 and transformers in the versions above. Load average about 2 to 5. The clip was cut from an earlier download of its source (checksum verified by the fetch command). Two runs of each, alternating.
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+python -m pewpew_syncro.benchmarks.fetch --only priest-of-darkness-fight-1936
+python -c "from huggingface_hub import snapshot_download; from pewpew_syncro.fetch import allow_patterns; snapshot_download('mobiuslabsgmbh/faster-whisper-large-v3-turbo', allow_patterns=allow_patterns('ctranslate2'))"
+MEDIA="$PWD/benchmarks/media" BEFORE="$(mktemp -d)"
+git archive 0d6a3ff | tar -x -C "$BEFORE"
+# once in "$BEFORE" (before) and once in the repository root (after)
+python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips priest-of-darkness-fight-1936 --no-vad --media "$MEDIA"
+```
+
+| | Before | After |
+| --- | --- | --- |
+| CER | 1.581 | 1.581 |
+| Speech false-drop rate, source `asr` | 0.00 (0 of 6) | 0.00 (0 of 6) |
+| Vocalization recall, source `asr` | 0.67 (4 of 6) | 0.67 (4 of 6) |
+| Vocalizations without ASR text | 2 of 6 | 2 of 6 |
+| Speech false-drop rate, source `reference` | 0.00 (0 of 6) | 0.00 (0 of 6) |
+| Vocalization recall, source `reference` | 0.67 (4 of 6) | 0.67 (4 of 6) |
+| Cues without segment | 2 of 12 | 2 of 12 |
+| Decode s, run 1 / run 2 | 24.9 / 24.9 | 25.2 / 24.4 |
+
+- **Nothing changed on this clip.** All four runs wrote the same `ja` subtitle file, and the CER equals the 1.581 of the table [above](#cer).
+- **No segment changed its kind:** applying both versions of the rule to the 24 subtitle cues (a one-off script, not part of the bench) gives the same 11 vocalizations. The longest of them has 6 kana, so the old limit did not apply; the long runs of `あ` are many short consecutive segments. This clip therefore does not show the effect of the change.
+- The CER cannot show it either: the bench compares all ASR segments with `ja.srt`, whatever their `kind`.
+
 ## CPU int8: merging VAD spans
 
 [Span merging](../usage.md#merging-spans) off (`vad_merge_gap_s = 0`) against gaps of 1, 3 and 30 s, VAD on. **CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)), for the reasons given in the [section above](#cpu-int8-asr-with-and-without-vad); compare only the settings of this section with each other. `dbz-goku-vs-vegeta` was not run.
