@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last two sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad) and [merge gaps](#cpu-int8-merging-vad-spans) on the CPU. All sections before the last were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer).
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last three sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans) and the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer) and in the section on the guards.
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -100,7 +100,7 @@ Run the CPU sweep above on `dbz-goku-vs-vegeta` as well: it has more cues (24) a
 
 ## CPU int8: ASR with and without VAD
 
-**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. At the batch size 8 of the `fast` preset, `ctranslate2` then ran without the hallucination guards and the temperature fallback; it now [applies them](../usage.md#batch-size-on-ctranslate2), and the CPU runs on this page were not repeated. Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
+**CPU int8 numbers. They are not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)): another backend (`ctranslate2` instead of `transformers`), int8 weights, no GPU. At the batch size 8 of the `fast` preset, `ctranslate2` then ran without the hallucination guards and the temperature fallback; it now [applies them](../usage.md#batch-size-on-ctranslate2), and the runs of this section were not repeated ([before and after](#cpu-int8-guards-on-the-batched-path)). Read only VAD against `--no-vad` within this section. `dbz-goku-vs-vegeta` was not run.
 
 | | |
 | --- | --- |
@@ -383,7 +383,7 @@ Limits of this evidence:
 - The timing deviation is worse than with merging off at every gap. The rule does not include it.
 - At 1 s the CER of the fight clip is higher than off (1.403 against 1.323), and one more cue has no segment in total.
 - The references and the one annotation are unchecked machine drafts ([clips.md](clips.md#open-points)), on five clips of old film sound.
-- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [applies them](../usage.md#batch-size-on-ctranslate2), and these runs were not repeated. Its decode time follows the number of windows (about 4.4 to 4.9 s per window here); the gain on a GPU or with `transformers` may differ.
+- Only the batched `ctranslate2` path was run, at that time without hallucination guards; it now [applies them](../usage.md#batch-size-on-ctranslate2). Of the merge gaps, only 1 s has been [measured with the guards](#cpu-int8-guards-on-the-batched-path). Its decode time follows the number of windows (about 4.4 to 4.9 s per window here); the gain on a GPU or with `transformers` may differ.
 
 ### Confirm on a GPU
 
@@ -397,3 +397,84 @@ done
 ```
 
 Keep 1 s only if `total.cer` and `total.vocalization.asr.speech_false_drop_rate` are not worse than with 0, `total.asr_decode_seconds` falls, and the subtitles are still timed well enough (`total.timing`, long cues).
+
+## CPU int8: guards on the batched path
+
+Batch size 8 without the [guards](../usage.md#batch-size-on-ctranslate2) (before, `1979844`), batch size 1, and batch size 8 with them (after, `cbfa3df`). **CPU int8 numbers, not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)). CER is the [speech-only](bench.md#cer) CER. All values are run 1 / run 2.
+
+Measured on 2026-12-04: machine, model, clips (cut from an earlier download of their sources, checksums verified) and threads as in the merge section, Python 3.14.10 (a temporary virtual environment), torch 2.15.0+cpu, faster-whisper 1.2.1, ctranslate2 4.9.1, silero-vad 6.3, transformers 5.24.1, ffmpeg 9.0.2 from imageio-ffmpeg 0.8.2. The second pass ran in reverse order. The machine was shared: load average about 3 to 7 in the first pass and 5 to 18 in the second.
+
+VAD for all three: threshold 0.5, pad 30 ms, merge gap 1 s (the defaults), plus `--no-vad` on the fight clip.
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+python -m pewpew_syncro.benchmarks.fetch
+python -c "from huggingface_hub import snapshot_download; from pewpew_syncro.fetch import allow_patterns; snapshot_download('mobiuslabsgmbh/faster-whisper-large-v3-turbo', allow_patterns=allow_patterns('ctranslate2'))"
+CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
+RUN="python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --media $PWD/benchmarks/media"
+BEFORE="$(mktemp -d)"
+git archive 1979844 | tar -x -C "$BEFORE"
+python -m pewpew_syncro.benchmarks.bench --vad-only --clips $CLIPS --vad-merge-gap-s 1   # span counts
+# before: in "$BEFORE"; batch 1 and after: in the repository root
+$RUN --clips $CLIPS --vad-merge-gap-s 1                                  # before, after
+$RUN --clips $CLIPS --vad-merge-gap-s 1 --asr-batch-size 1               # batch 1
+$RUN --clips priest-of-darkness-fight-1936 --no-vad                      # before, after
+$RUN --clips priest-of-darkness-fight-1936 --no-vad --asr-batch-size 1   # batch 1
+```
+
+### With VAD
+
+| CER | Batch 8 before | Batch 1 | Batch 8 after |
+| --- | --- | --- | --- |
+| humanity-balloons-1937 | 0.417 / 0.417 | 0.417 / 0.420 | 0.420 / 0.435 |
+| mr-thank-you-1936 | 0.247 / 0.247 | 0.308 / 0.300 | 0.267 / 0.267 |
+| priest-of-darkness-fight-1936 | 1.403 / 1.403 | 1.500 / 1.516 | 1.468 / 1.500 |
+| sisters-gion-1936 | 0.304 / 0.304 | 0.304 / 0.304 | 0.304 / 0.304 |
+| sisters-gion-quiet-1936 | 0.809 / 0.809 | 0.856 / 0.852 | 0.860 / 0.818 |
+| TOTAL | 0.423 / 0.423 | 0.446 / 0.446 | 0.439 / 0.440 |
+
+| Decode s | Batch 8 before | Batch 1 | Batch 8 after |
+| --- | --- | --- | --- |
+| humanity-balloons-1937 | 51.3 / 56.2 | 50.4 / 59.4 | 62.2 / 65.7 |
+| mr-thank-you-1936 | 56.8 / 61.9 | 57.1 / 60.8 | 75.2 / 86.8 |
+| priest-of-darkness-fight-1936 | 36.1 / 42.4 | 49.5 / 48.4 | 65.7 / 92.5 |
+| sisters-gion-1936 | 46.1 / 50.0 | 46.3 / 48.6 | 47.0 / 67.2 |
+| sisters-gion-quiet-1936 | 54.9 / 63.9 | 66.1 / 72.6 | 89.7 / 142.5 |
+| TOTAL | 245.2 / 274.3 | 269.4 / 289.9 | 339.8 / 454.6 |
+
+Spans (here the [merged windows](#whisper-windows)) of batch 8 after, the same in both runs. The counters belong to the batched path: the code before has none, and batch size 1 applies the guards inside faster-whisper without counting.
+
+| Clip | Spans | Decoded again | Dropped as silence |
+| --- | --- | --- | --- |
+| humanity-balloons-1937 | 11 | 2 | 0 |
+| mr-thank-you-1936 | 13 | 2 | 0 |
+| priest-of-darkness-fight-1936 | 8 | 2 | 0 |
+| sisters-gion-1936 | 10 | 0 | 0 |
+| sisters-gion-quiet-1936 | 12 | 5 | 0 |
+| TOTAL | 54 | 11 | 0 |
+
+In every run, 11 of 138 reference cues had no segment, and on the fight clip the speech false-drop rate (source `asr`) was 0.50 (3 of 6) and the vocalization recall 0.83 (5 of 6). The [hallucination filter](../usage.md#hallucination-filter) dropped / shortened in total 8 / 3 segments before (both runs), 12 / 2 and 9 / 2 at batch 1, and 9 / 1 and 10 / 1 after.
+
+### `--no-vad`, fight clip
+
+Five windows. Speech segments, their characters and the longest segment come from the [bench subtitle files](bench.md#subtitle-files) (a one-off script).
+
+| | Batch 8 before | Batch 1 | Batch 8 after |
+| --- | --- | --- | --- |
+| CER | 0.839 / 0.839 | 3.177 / 1.661 | 1.613 / 1.129 |
+| Decode s | 24.2 / 40.8 | 58.6 / 59.8 | 67.7 / 100.5 |
+| Spans decoded again / dropped as silence | not counted | not counted | 3 / 0 in both runs |
+| Segments dropped / shortened by the filter | 2 / 1, 2 / 1 | 6 / 0, 9 / 0 | 5 / 0, 5 / 0 |
+| Speech false-drop, source `asr` | 0 of 6, 0 of 6 | 0 of 6, 0 of 6 | 0 of 6, 0 of 6 |
+| Vocalization recall, source `asr` | 4 of 6, 4 of 6 | 2 of 6, 3 of 6 | 4 of 6, 5 of 6 |
+| Reference cues without segment (of 12) | 2 / 2 | 2 / 3 | 2 / 3 |
+| Speech segments (characters) | 13 (87), 13 (87) | 34 (274), 28 (157) | 25 (142), 16 (109) |
+| Longest segment (s) | 30.0 / 30.0 | 5.0 / 6.0 | 3.0 / 5.3 |
+
+### Reading these results
+
+- **The guards did not lower the CER here.** With VAD, total CER is 0.439 / 0.440 after against 0.423 before, and no clip is better in both runs. Batch size 1 gives 0.446.
+- **They cost decode time:** 11 of 54 spans were decoded a second time, and the total was 39 % higher than before in the first pass. `sisters-gion-1936`, with no such span, took about the same time there (47.0 against 46.1 s) but 67.2 against 50.0 s in the second pass, so the second-pass times are inflated by other load.
+- **Results with the guards vary between runs.** Both runs before wrote identical subtitle files; those at batch 1 and after did not. The likely cause is the temperature fallback, which samples.
+- **With `--no-vad`, batch 1 and batch 8 after have no 30 s segment but a higher CER:** more text counts as speech, and the unchecked reference leaves out unreadable passages. With one clip, five windows and this spread between runs, it says little about accuracy.
+- Not measured: a GPU, peak memory, and the merge gaps 0, 3 and 30 s with the guards. These runs therefore neither confirm nor overturn the [merge-gap decision](#decision-the-default-is-vad_merge_gap_s--1).
