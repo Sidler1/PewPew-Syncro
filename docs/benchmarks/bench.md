@@ -25,7 +25,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | Option | Meaning |
 | --- | --- |
 | `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
-| `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--translation-context`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
+| `--asr-backend`, `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--translation-context`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
 | `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold` and `--vad-pad-ms` then have no effect. Not together with `--vad-only` |
 | `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
 | `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
@@ -84,17 +84,28 @@ Neither clip has a `de.srt`, so `chrf` is `null`. Both references are unchecked 
 
 ## ASR-only runs
 
-`--asr-only` compares ASR settings (model, beams, batch size, VAD) without a translation. It runs `extract_audio` and `transcribe` on each clip. Ollama is not checked, asked or told to unload a model, and need not be installed. It needs ffmpeg, the fetched clips and the Whisper model.
+`--asr-only` compares ASR settings (backend, model, beams, batch size, VAD) without a translation. It runs `extract_audio` and `transcribe` on each clip and skips the `translate` step. Ollama is not checked, asked or told to unload a model, and need not be installed. It needs ffmpeg, the fetched clips and the Whisper model.
 
 ```bash
 uv run --extra rocm pewpew-syncro-bench --asr-only --preset fast best   # or --extra rocm-gfx110x, --extra cuda
 uv run --extra rocm pewpew-syncro-bench --asr-only --no-vad
-CUDA_VISIBLE_DEVICES="" uv run --extra rocm pewpew-syncro-bench --asr-only --vad-threshold 0.35 --vad-pad-ms 200   # on the CPU (slow)
+uv run --extra rocm pewpew-syncro-bench --asr-only --vad-threshold 0.35 --vad-pad-ms 200
+CUDA_VISIBLE_DEVICES="" uv run --extra cuda pewpew-syncro-bench --asr-only --asr-backend ctranslate2 --preset fast   # on the CPU (slow)
 ```
 
-There is no device option: speech recognition runs on the CPU when torch sees no GPU, and `settings.device` keeps the configured value (`cuda`); `backend.gpu` is then `null`.
+It combines with `--no-vad`, with one value each of `--vad-threshold` and `--vad-pad-ms`, and with a CPU run. Not with `--translate-only` or `--vad-only`.
 
-A clip needs no `de.srt`. The report has CER, timing, the [unmatched cues by cause](#unmatched-cues-by-cause), the ASR filter counts, the [vocalization scores](vocalizations.md) and the [ASR load and decode seconds](#runtime), and writes the `ja` [subtitle files](#subtitle-files). chrF and every translation column show `n/a`; in the JSON `chrf` and the values of `translate_timing` and `realtime.translate` are `null` and the `translate` counts 0. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context` and `--glossary` have no effect.
+There is no device option: to run on the CPU, hide the GPU with `CUDA_VISIBLE_DEVICES=""`. Speech recognition runs on the CPU when torch sees no GPU; `settings.device` keeps the configured value (`cuda`) and `backend.gpu` is `null`. The `ctranslate2` backend needs the `cuda` extra, also on the CPU; with a ROCm build of torch `transformers` runs instead, although `settings.asr_backend` still says `ctranslate2` (see [ASR backend](../usage.md#asr-backend)).
+
+A clip needs no `de.srt`. The report has CER, timing, the [unmatched cues by cause](#unmatched-cues-by-cause), the ASR filter counts, the [vocalization scores](vocalizations.md) and the [ASR load and decode seconds](#runtime), and writes the `ja` [subtitle files](#subtitle-files). These show `n/a`:
+
+- chrF, also in `CER / chrF per clip`
+- the translation model, `Translation runtime (s)` and `Peak VRAM translation (GiB)` in the summary
+- the [translation counts](#translation-counts) `batch`, `half`, `fb` and `req`
+- every column of the [translation timings](#translation-timings) table
+- `rt_translate`
+
+In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` are `null`, the `translate` counts are 0 and `steps` has no `translate` entry. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context` and `--glossary` have no effect.
 
 ## VAD-only sweep
 
