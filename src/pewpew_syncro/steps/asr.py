@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 SAMPLE_RATE = 16_000
 MAX_SPAN_SECONDS = 30  # Whisper window
 _TIME_TOLERANCE = 1e-6  # seconds; float differences of span times must not miss a limit
+# seconds; faster-whisper's batched pipeline cuts span starts to samples and rounds segment times to 3 decimals
+_CT2_TIME_ROUNDING = 1e-3
 MODELS_DOCS = "docs/usage.md#models"
 
 # Hallucination guards from docs/research/local-ai-stack.md.
@@ -456,7 +458,7 @@ def _transcribe_ct2_batched(
     found_per_span: list[list[Any]] = [[] for _ in spans]
     for s in found:  # finishes the batched decode before any span is decoded again
         # A segment belongs to the last span that starts at or before it.
-        index = max((i for i, (start, _end) in enumerate(spans) if start <= s.start), default=0)
+        index = max((i for i, (start, _end) in enumerate(spans) if start - _CT2_TIME_ROUNDING <= s.start), default=0)
         found_per_span[index].append(s)
     segments: list[Segment] = []
     silent = redecoded = 0
@@ -467,7 +469,7 @@ def _transcribe_ct2_batched(
             segments.extend(_transcribe_ct2_loop(pipeline.model, audio, [span], config))
             continue
         silent += bool(found_in_span and not speech)
-        chunks = [{"text": s.text, "timestamp": (s.start, s.end)} for s in speech]
+        chunks = [{"text": s.text, "timestamp": (max(s.start, span[0]), s.end)} for s in speech]
         segments.extend(to_segments(chunks, 0.0, span[1]))
     if stats is not None:  # set, not added: a retry after out of memory starts over
         stats.silence_dropped_spans, stats.redecoded_spans = silent, redecoded
