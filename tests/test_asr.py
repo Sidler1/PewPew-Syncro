@@ -11,7 +11,7 @@ from pewpew_syncro import fetch
 from pewpew_syncro.config import Config
 from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps import asr
-from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.steps.base import PipelineContext, Segment, Word
 from pewpew_syncro.tools import GpuMemoryError, ToolError
 
 
@@ -894,6 +894,56 @@ def test_merge_spans_is_off_with_a_gap_of_zero():
 def test_snap_to_spans_moves_edges_out_of_gaps(times, snapped):
     spans = [(1.0, 3.0), (4.0, 6.0), (7.0, 9.0)]
     assert asr.snap_to_spans([Segment(*times, "x")], spans) == [Segment(*snapped, "x")]
+
+
+def worded(*words, text, kind="speech"):
+    """A segment from (start, end, text) words, timed by the first and last one."""
+    words = tuple(Word(*word) for word in words)
+    return Segment(words[0].start, words[-1].end, text, kind, words)
+
+
+def test_split_at_gaps_splits_a_segment_across_one_gap():
+    before = (1.5, 2.0, " Hello"), (2.0, 2.8, " there")
+    after = (4.2, 4.8, " good"), (4.8, 5.5, " bye")
+    segment = worded(*before, *after, text="Hello there good bye")
+    assert asr.split_at_gaps([segment], [(1.0, 3.0), (4.0, 6.0)]) == [
+        worded(*before, text="Hello there"),
+        worded(*after, text="good bye"),
+    ]
+
+
+def test_split_at_gaps_splits_across_several_gaps_by_word_midpoint():
+    # The gap middles are 3.5 and 6.5; a word centred on one goes after it.
+    first = (1.0, 2.0, " a"), (2.8, 3.4, " b")
+    second = (3.4, 4.4, " c"), (5.0, 6.0, " d")
+    third = ((6.25, 6.75, " e"),)
+    segment = worded(*first, *second, *third, text="a b c d e")
+    assert asr.split_at_gaps([segment], [(1.0, 3.0), (4.0, 6.0), (7.0, 9.0)]) == [
+        worded(*first, text="a b"),
+        worded(*second, text="c d"),
+        worded(*third, text="e"),
+    ]
+
+
+def test_split_at_gaps_keeps_segments_that_cross_no_gap():
+    segments = [
+        worded((1.2, 1.8, " one"), (2.0, 2.5, " span"), text="one span"),
+        worded((2.5, 2.9, " touching"), (3.1, 3.5, " spans"), text="touching spans"),
+        Segment(4.0, 8.0, "no words"),
+        # Only the segment's own end reaches into the gap, all words are before it.
+        Segment(4.0, 6.0, "early", words=(Word(4.0, 4.5, "early"),)),
+    ]
+    assert asr.split_at_gaps(segments, [(1.0, 3.0), (3.0, 5.0), (7.0, 9.0)]) == segments
+
+
+def test_split_at_gaps_joins_japanese_words_without_spaces_and_classifies_each_part():
+    shout = (1.0, 1.5, "うわ"), (1.5, 2.0, "あ")
+    speech = (4.0, 4.5, "早く"), (4.5, 5.5, "逃げろ")
+    segment = worded(*shout, *speech, text="うわあ早く逃げろ")
+    assert asr.split_at_gaps([segment], [(1.0, 3.0), (4.0, 6.0)]) == [
+        worded(*shout, text="うわあ", kind="vocalization"),
+        worded(*speech, text="早く逃げろ"),
+    ]
 
 
 def test_transcribe_snaps_segments_to_the_unmerged_spans_outside_the_skip_ranges(monkeypatch):
