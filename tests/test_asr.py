@@ -9,6 +9,7 @@ import pytest
 
 from pewpew_syncro import fetch
 from pewpew_syncro.config import Config
+from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import GpuMemoryError, ToolError
@@ -558,6 +559,38 @@ def test_transcribe_records_vad_spans_and_marks_spans_without_text(monkeypatch):
     assert result.asr_stats.vad_spans == spans
     assert result.asr_stats.empty_spans == [(6.0, 9.0)]
     assert result.segments == [Segment(1.5, 2.0, "x")]
+
+
+@pytest.mark.parametrize(
+    "duration, windows",
+    [
+        (75.5, [(0.0, 30.0), (30.0, 60.0), (60.0, 75.5)]),
+        (60.0, [(0.0, 30.0), (30.0, 60.0)]),
+        (0.0, []),
+    ],
+)
+def test_fixed_windows_cover_the_duration_with_a_partial_last_window(duration, windows):
+    assert asr.fixed_windows(duration) == windows
+
+
+def test_without_vad_transcribe_decodes_fixed_windows_outside_the_skip_ranges(monkeypatch):
+    decoded = []
+
+    def decode(model, audio, spans, config):
+        decoded.extend(spans)
+        return [Segment(41.0, 42.0, "x")]
+
+    def detector(audio, config):
+        raise AssertionError("the VAD must not run")
+
+    step, context, _ = run_transcribe(monkeypatch, decode)
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * (asr.SAMPLE_RATE * 75))
+    monkeypatch.setattr(asr, "_speech_spans", detector)
+    config = Config(input_video=Path("a.mp4"), vad=False)
+    result = step().run(replace(context, config=config, skip_ranges=[SkipRange(10, 40, "opening", "manual")]))
+    assert decoded == [(0.0, 10.0), (40.0, 60.0), (60.0, 75.0)]
+    assert result.asr_stats.vad_spans == decoded
+    assert result.asr_stats.empty_spans == [(0.0, 10.0), (60.0, 75.0)]
 
 
 def test_filter_collapses_a_phrase_repeated_three_times_and_counts_it():

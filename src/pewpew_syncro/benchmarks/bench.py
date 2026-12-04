@@ -895,6 +895,12 @@ def _summary_tables(reports: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
+def _vad_line(settings: dict[str, Any]) -> str:
+    if not settings["vad"]:
+        return f"VAD: off (vad false), fixed windows of up to {asr.MAX_SPAN_SECONDS} s"
+    return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true)"
+
+
 def render_report(
     system: dict[str, str],
     reports: list[dict[str, Any]],
@@ -916,9 +922,7 @@ def render_report(
         f"commit: {info('commit')}",
         f"date: {info('date')}",
         f"presets: {', '.join(r['settings']['preset'] for r in reports) or 'unknown'}",
-        f"VAD: threshold {reports[0]['settings']['vad_threshold']}, pad {reports[0]['settings']['vad_pad_ms']} ms"
-        if reports
-        else "VAD: unknown",
+        _vad_line(reports[0]["settings"]) if reports else "VAD: unknown",
         f"GPU: {info('gpu')}, VRAM {info('vram_total')}",
         f"torch: {info('torch')} (HIP {info('torch_hip')}, CUDA {info('torch_cuda')}), system ROCm {info('rocm')} (/opt/rocm, not the torch HIP)",
         f"env: {info('env')}",
@@ -1193,6 +1197,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.vad_only and max(len(args.vad_threshold), len(args.vad_pad_ms)) > 1:
         parser.error("several --vad-threshold or --vad-pad-ms values need --vad-only")
+    if args.vad_only and not args.vad:
+        parser.error("--no-vad cannot be used with --vad-only, which measures the VAD")
     names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
     unknown = set(args.clips or ()) - set(names)
     if unknown:

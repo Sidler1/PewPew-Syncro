@@ -26,9 +26,10 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | --- | --- |
 | `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
 | `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--translation-model`, `--translation-context`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
+| `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold` and `--vad-pad-ms` then have no effect. Not together with `--vad-only` |
 | `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
 | `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
-| `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only` |
+| `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only` or `--no-vad` |
 | `--clips NAME ...` | Benchmark only these clips |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
@@ -52,6 +53,33 @@ To compare the ASR backends on an NVIDIA GPU, add `--asr-backend ctranslate2`. W
 The measured quality and runtime of both presets are in [presets.md](presets.md).
 
 Every run writes its own file in `benchmarks/results/` (git-ignored; the name is the UTC start time, so files sort by date). Compare the files by the same keys, for example `total.cer`, `total.chrf`, `total.seconds` and `total.steps.<step>.vram_gib`. `settings` and `backend` in each file say what produced the numbers, so two files are only comparable when they ran on the same clips and the same machine.
+
+## VAD on and off: GPU comparison
+
+**No GPU numbers exist yet** for [`--no-vad`](../usage.md#without-vad). The comparison uses the two clips with a [`vocalizations.tsv`](vocalizations.md), `dbz-goku-vs-vegeta` and `priest-of-darkness-fight-1936`. First put the local video of `dbz-goku-vs-vegeta` into `benchmarks/clips/dbz-goku-vs-vegeta/` (a single `.mp4`, `.mkv` or `.webm`), fetch the other clip and the models, and have Ollama running:
+
+```bash
+uv run --extra rocm pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936   # or --extra rocm-gfx110x, --extra cuda
+uv run --extra rocm pewpew-syncro-fetch-models
+```
+
+Then run both modes on the same commit and machine:
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output benchmarks/results/vad-on.json
+uv run --extra rocm pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --no-vad --output benchmarks/results/vad-off.json
+```
+
+Check that both clips are under `clips` (not `skipped` or `failed`) and that `settings.vad` is `true` in the first file and `false` in the second. Compare these keys under `total` and under each entry of `clips`:
+
+| What | JSON key | Note |
+| --- | --- | --- |
+| Speech false-drop | `vocalization.asr.speech_false_drop_rate` | Lower is better; read it with `vocalization.asr.vocalization_recall` |
+| Unmatched cue classes | `unmatched_cues.no_vad_span`, `unmatched_cues.empty_span`, `unmatched_cues.text_unmatched`, and their sum `timing.unmatched` | With `--no-vad` the [causes](#unmatched-cues-by-cause) refer to the fixed windows, so `no_vad_span` should be 0; compare the sum |
+| CER | `cer` | Invented text raises it, as does any text in passages the reference left out; see `asr_filter.dropped` and `asr_filter.shortened` too |
+| ASR runtime | `asr_decode_seconds` | Also `steps.transcribe.seconds`, which includes model load, VAD and cleanup. If `asr_batch_size_used` differs between the files, the runtimes are not comparable ([fallback](#asr-batch-size-fallback)) |
+
+Neither clip has a `de.srt`, so `chrf` is `null`. Both references are unchecked machine drafts ([vocalizations.md](vocalizations.md#sources-of-the-current-annotation)), so the numbers show agreement with the drafts, not the true error rates.
 
 ## VAD-only sweep
 
@@ -94,7 +122,7 @@ A measured grid and a proposed default, still to be confirmed by a GPU run, are 
 
 Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REPORT =====` and `===== END REPORT =====` (progress and errors go to stderr). Copy it 1:1 to share a run; it holds everything needed to read the numbers:
 
-- Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets and the VAD settings (`VAD: threshold 0.5, pad 30 ms`), so runs of a VAD sweep can be told apart.
+- Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets and the VAD settings (`VAD: threshold 0.5, pad 30 ms (vad true)`, with `--no-vad` `VAD: off (vad false), fixed windows of up to 30 s`), so runs with different VAD settings can be told apart.
 - GPU and VRAM, torch with its HIP/CUDA build and, next to it, the system ROCm (the install read from `/opt/rocm/.info/version`, `unknown` without it; it is not the HIP version torch was built with), the relevant environment variables.
 - CPU model, cores, RAM, OS and Ollama version. A value that could not be determined shows `unknown`.
 - The tables below (a summary first: models, results, CER/chrF per clip and one line per preset with the minutes per 24-minute episode, see [Realtime factor](#realtime-factor)), the skipped and failed clips with their reasons, the paths of the result files and of the [subtitle folders](#subtitle-files) and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
@@ -123,7 +151,7 @@ In the `TOTAL` row CER and chrF are computed over the concatenated texts of all 
 | Key | Content |
 | --- | --- |
 | `timestamp` | UTC start time (ISO 8601) |
-| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `translation_context`, `asr_backend`, `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
+| `settings` | The full config: `source_lang`, `target_lang`, `asr_model`, `asr_num_beams`, `asr_batch_size`, `translation_model`, `translation_context`, `asr_backend`, `vad` (`false` with `--no-vad`), `vad_threshold`, `vad_pad_ms`, `ollama_host`, `device`, `preset`, plus `glossary` (`true` when `--glossary` was given), `translate_only`, `vram_limit_gb` and `vram_unit` |
 | `system` | The machine as strings: `commit`, `date`, `gpu`, `vram_total`, `torch`, `torch_hip`, `torch_cuda`, `rocm`, `env`, `cpu_model`, `cpu_cores`, `ram_total`, `os`, `ollama` (empty value: `unknown` in the block). `rocm` is the system ROCm from `/opt/rocm/.info/version`, `unknown` when that file is missing; it is independent of `torch_hip` |
 | `crash` | Only after an unexpected error: `preset`, `clip`, `step`, `trace` |
 | `backend` | `torch` (version), `torch_hip` (ROCm build, else `null`), `torch_cuda` (CUDA build, else `null`), `gpu` (device name, `null` without a GPU), `ollama_model`, `ollama_host` |
@@ -186,7 +214,7 @@ Each `ja.srt` cue is matched to the transcript segment that overlaps it most. Th
 
 ### Unmatched cues by cause
 
-Each unmatched cue (no transcript segment overlaps it, see above) is assigned to one cause by the VAD spans the transcribe step handed to Whisper (`AsrStats` of the pipeline context: the Silero spans after the opening and ending ranges were cut out, and those of them that produced no text after the Whisper guards):
+Each unmatched cue (no transcript segment overlaps it, see above) is assigned to one cause by the VAD spans the transcribe step handed to Whisper (`AsrStats` of the pipeline context: the Silero spans, or the fixed windows with `--no-vad`, after the opening and ending ranges were cut out, and those of them that produced no text after the Whisper guards):
 
 | JSON key in `unmatched_cues` | Column | Meaning |
 | --- | --- | --- |
@@ -220,7 +248,7 @@ The `transcribe` step also times two of its parts, for both ASR backends:
 | JSON key | Column | Meaning |
 | --- | --- | --- |
 | `asr_load_seconds` | `asr_load_s` | Loading the Whisper model. The first load of a run also includes importing the ASR library |
-| `asr_decode_seconds` | `asr_decode_s` | Decoding the VAD spans, including [batch size fallback](#asr-batch-size-fallback) retries |
+| `asr_decode_seconds` | `asr_decode_s` | Decoding the spans (VAD spans or fixed windows), including [batch size fallback](#asr-batch-size-fallback) retries |
 
 They do not add up to the `transcribe` step seconds, which also cover reading the audio, the VAD and the cleanup. In `total` each is the sum over the clips, and `null` unless every clip has it. Both are unknown with `--translate-only`.
 

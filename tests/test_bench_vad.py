@@ -83,6 +83,12 @@ def test_a_failing_clip_is_reported_and_the_sweep_goes_on(tmp_path, monkeypatch,
     assert list(report["clips"]) == ["plain"]
 
 
+def test_no_vad_is_rejected_with_vad_only(capsys):
+    with pytest.raises(SystemExit):
+        bench.main(["--vad-only", "--no-vad"])
+    assert "--no-vad cannot be used with --vad-only" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "args",
     [["--vad-threshold", "0.3", "0.7"], ["--vad-pad-ms", "30", "100"], ["--vad-only", "--vad-threshold", "0.3", "1"]],
