@@ -53,6 +53,35 @@ Their own CER is measured and shown, but see [why it is not comparable](clips.md
 
 The measurement of lost speech lines is kept: the speech false-drop rate (source `asr`) is 0.227 (5 of 22 annotated speech lines) in both presets. It comes from the two clips with a [`vocalizations.tsv`](vocalizations.md): `priest-of-darkness-fight-1936` (2 of 6) and `dbz-goku-vs-vegeta` (3 of 16). `sisters-gion-quiet-1936` has no annotation and so no share in it.
 
+## Alpha acceptance run
+
+One [episode run](bench.md#episode-runs) of both presets on a whole 24-minute anime episode, for the [alpha acceptance](../alpha-acceptance.md). The values are taken from the founder's report block, which is not kept in the repository. An episode run has no references, so the output is not scored.
+
+- Date: 2026-12-05 (report time 19:41:25 +01:00)
+- Commit: `7849865`
+- GPU: AMD Radeon RX 9070 (15.9 GiB VRAM), torch `2.15.0+rocm7.14` (HIP `7.14.60850`), Ollama 0.40.21
+- Allocator: no variable set (`env: none`), unlike the [Baseline Stage 1](#baseline-stage-1) run
+- Episode: `episode.mkv`, `audio_s` 1422.1 (about 23.7 min)
+- Settings: models as the preset table above, 1 beam, batch 4 (`best`) and 8 (`fast`), transformers backend, VAD threshold 0.5, pad 30 ms, merge gap 1 s, min speech 250 ms, translation context 0, glossary off
+
+| Preset | audio_s | ASR runtime (s) | Translation runtime (s) | Total runtime (s) | rt_total | Peak VRAM ASR (GiB) | Peak VRAM translation (GiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `fast` | 1422.1 | 143.6 | 33.1 | 178.3 | 8.0 | 3.78 | 2.68 |
+| `best` | 1422.1 | 286.8 | 57.2 | 346.0 | 4.1 | 6.68 | 5.22 |
+
+**Status per preset:** the report status is `ok` and the exit status 0 for the one command that ran both. Neither preset failed; besides the report there were only a `FutureWarning` and `transformers` deprecation warnings.
+
+**Ollama offload: no** for both presets (`offload` false). No step of either preset is over the 8 GiB limit (`over_limit` false).
+
+Against the [acceptance criteria](../alpha-acceptance.md):
+
+- **Whole episode without errors:** yes, with both presets.
+- **Runtime, `fast` under about 3 min:** 178.3 s, about 3.0 min. That is at the target, not clearly under it.
+- **Runtime, `best` under about 5 min:** 346.0 s, about 5.8 min. That is over the target, so this criterion is **not met**.
+- **Peak VRAM under 8 GiB, no Ollama offload:** at most 6.68 GiB (`best`, ASR) and no offload. This was measured on a 15.9 GiB card, not on an 8 GB card.
+
+The report's own `minutes per 24-min episode` line, derived from this episode's realtime factor, says 3.0 (`fast`) and 5.8 (`best`). It was one run of one episode.
+
 ## Results (GPU)
 
 Run of 2026-12-02 (report time 12:33 +01:00), checked against the code and the report's own sums. Six clips ran, none was skipped or failed, and nothing crashed. This block was recorded before the bench printed audio lengths and realtime factors, so it has none (see Speed below); later blocks carry them per clip and in `TOTAL` ([Realtime factor](bench.md#realtime-factor)).
