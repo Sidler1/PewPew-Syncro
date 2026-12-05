@@ -41,6 +41,8 @@ To run the pipeline on the fetched clips and score it against these references, 
 | `sisters-gion-quiet-1936` | Most of the analysed errors lie on the reference side: mainly text the reference probably lacks, and some differences of writing only |
 | `priest-of-darkness-fight-1936` | The reference is an unchecked draft of 62 characters with 11 of 12 cues flagged uncertain, so a few segments move the CER far; no error class dominates |
 
+Both have an unchecked machine reference and are observation only, not in the `TOTAL` CER; the `TOTAL` chrF still covers `sisters-gion-quiet-1936`, which has a `de.srt` ([Baseline Stage 1](presets.md#observation-clips)).
+
 The evidence is in [high-cer-clips.md](high-cer-clips.md); nobody has listened to the audio. Remove the key once a Japanese speaker has checked and corrected the clip's `ja.srt`.
 
 ## Clips
