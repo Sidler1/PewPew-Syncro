@@ -2,7 +2,7 @@
 
 Quality and runtime of the [presets](../usage.md#presets) `best` and `fast` on the [benchmark clips](clips.md), measured with [`pewpew-syncro-bench`](bench.md). Read the [numbers](bench.md#reading-the-numbers) as relative: the references are machine-made.
 
-**Status: measured on GPU, CPU pending.** A run of both presets (2026-12-02) and a [batch size comparison](#batch-size-gpu) (2026-12-03), both on an AMD Radeon RX 9070, are checked below; the raw report of the first is [bench_result.md](bench_result.md) (kept unchanged). Every setting was run once on machine-made references, so read differences of a few points or seconds with care. Values that did not pass the check are marked and explained. Everything not measured says pending.
+**Status: measured on GPU, CPU pending.** The current reference is the [Baseline Stage 1](#baseline-stage-1) (2026-12-05). A run of both presets (2026-12-02) and a [batch size comparison](#batch-size-gpu) (2026-12-03), both on an AMD Radeon RX 9070, are checked below; the raw report of the first is [bench_result.md](bench_result.md) (kept unchanged). Every setting was run once on machine-made references, so read differences of a few points or seconds with care. Values that did not pass the check are marked and explained. Everything not measured says pending.
 
 | Preset | ASR model | Translation model |
 | --- | --- | --- |
@@ -22,6 +22,36 @@ uv run --extra rocm pewpew-syncro-bench --preset fast best
 ```
 
 The run ends with one [report block](bench.md#report-block) on stdout. The founder copies it 1:1 (everything from `===== PEWPEW BENCH REPORT =====` to `===== END REPORT =====`, also after a crash) and hands it over. An agent checks the numbers against the block and fills the tables below, together with the date, GPU, torch/ROCm version, CPU, RAM and Ollama version, all taken from the block. The bench never writes this page.
+
+## Baseline Stage 1
+
+Both presets on all six clips, with every value taken from the two report blocks [bench_best_20261205.md](bench_best_20261205.md) and [bench_fast_20261205.md](bench_fast_20261205.md). Both runs ended with `status: ok`; no clip was skipped or failed.
+
+- Date: 2026-12-05 (report times 16:38:37 `best` and 16:35:31 `fast`, +01:00)
+- Commit: `eea346d-dirty`. Why it is marked dirty is unknown, because the reports do not say; this is for the founder to clarify. Tracked files were modified, so the commit alone does not give the exact code state.
+- GPU: AMD Radeon RX 9070 (15.9 GiB VRAM), torch `2.15.0+rocm7.14` (HIP `7.14.60850`), Ollama 0.40.19
+- Allocator: `PYTORCH_ALLOC_CONF=expandable_segments:False`, so [expandable segments](../usage.md#expandable-segments), the default of the app and the bench, were off
+- Settings: models as the preset table above, 1 beam, batch 4 (`best`) and 8 (`fast`), transformers backend, VAD threshold 0.5, pad 30 ms, merge gap 1 s, min speech 250 ms, translation context 0, glossary off
+
+| Preset | CER | chrF | ASR runtime (s) | Translation runtime (s) | Total runtime (s) | audio_s | rt_total | Peak VRAM ASR (GiB) | Peak VRAM translation (GiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `best` | 0.345 | 53.2 | 62.6 | 43.3 | 106.7 | 945.4 | 8.9 | 6.12 | 5.22 |
+| `fast` | 0.354 | 48.6 | 37.8 | 30.7 | 69.3 | 945.4 | 13.6 | 3.68 | 2.68 |
+
+The values are those of `TOTAL`. The CER leaves out the two [observation clips](#observation-clips). The runtimes, `audio_s`, `rt_total` and VRAM cover all six clips, and the chrF the four with a `de.srt` ([Tables](bench.md#tables)). The `TOTAL` chrF is above every per-clip chrF, so use it only against another `TOTAL`.
+
+**Ollama offload: none.** No step of either run is flagged for offload, and the result JSON has `offload` false and `cpu_bytes` 0 for every step. No step is over the 8 GiB limit.
+
+**Earlier totals are not comparable.** The `TOTAL` CER values of [Results (GPU)](#results-gpu) and [Batch size (GPU)](#batch-size-gpu), 0.476 to 0.583, cannot be compared with this baseline, because they still included the two clips that are not comparable on CER.
+
+### Observation clips
+
+Their own CER is measured and shown, but see [why it is not comparable](clips.md#not-comparable-on-cer).
+
+- `priest-of-darkness-fight-1936`: unchecked machine reference, observation only, not in `TOTAL` CER. CER 1.403 (`best`) and 1.210 (`fast`); no chrF.
+- `sisters-gion-quiet-1936`: unchecked machine reference, observation only, not in `TOTAL` CER. CER 0.869 (`best`) and 0.886 (`fast`). Its chrF, 38.1 and 37.0, is still part of the `TOTAL` chrF.
+
+The measurement of lost speech lines is kept: the speech false-drop rate (source `asr`) is 0.227 (5 of 22 annotated speech lines) in both presets. It comes from the two clips with a [`vocalizations.tsv`](vocalizations.md): `priest-of-darkness-fight-1936` (2 of 6) and `dbz-goku-vs-vegeta` (3 of 16). `sisters-gion-quiet-1936` has no annotation and so no share in it.
 
 ## Results (GPU)
 
@@ -81,6 +111,10 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 
 ### Pending
 
+**Frozen backlog.** The runs in this list are no longer a prerequisite for Stage 1; the [Baseline Stage 1](#baseline-stage-1) stands without them.
+
+Anomaly noted in the baseline reports, cause not examined: on `humanity-balloons-1937` the [ASR filter](../usage.md#hallucination-filter) drops 10 segments with `fast` and none with `best` (each preset also shortens 1).
+
 - Both presets on an 8 GB card: `uv run --extra rocm pewpew-syncro-bench --preset fast best` on that card. The bench now flags a translation model that Ollama runs partly on the CPU (`offload`, [Ollama CPU offload](bench.md#ollama-cpu-offload)); check that no step is flagged, because the `size_vram` of an offloaded model is below what it needs.
 - More beams and batch 1 on `best` (VRAM headroom): `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1`.
 - Translation model alone (ASR held fixed): `uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b` and `uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b`.
@@ -106,7 +140,7 @@ In priority order, each with its evidence from [bench_result.md](bench_result.md
    - **Cause:** no dominating hallucination pattern (8.4 % of the character errors of both clips are identified as hallucinations). On the quiet clip the reference side dominates (55.9 %), mainly text it probably lacks. On the fight clip no error class dominates, and its reference is an unchecked draft of 62 characters, so a few segments move the CER far (1.403, without three hallucinated segments 1.000).
    - **Action:** both clips are [not comparable on CER](clips.md#not-comparable-on-cer). The bench still measures and shows their CER, but leaves them out of the `TOTAL` CER. The hallucination filter is unchanged.
    - **New `TOTAL` CER:** over the other three fetched clips (`humanity-balloons-1937`, `mr-thank-you-1936`, `sisters-gion-1936`) **at most 0.323, derived and not measured** ([derivation](high-cer-clips.md#action-taken)), against 0.4227 measured over all five fetched clips (CPU int8, `fast`; neither includes `dbz-goku-vs-vegeta`). The fall comes from leaving clips out, not from better recognition.
-   - **Not updated:** the `TOTAL` CER values in the tables of this page are from earlier runs and still include both clips, so do not compare them with the `TOTAL` CER of newer runs. A measured GPU value without the two clips is pending.
+   - **Not updated:** the `TOTAL` CER values of the earlier runs on this page still include both clips, so do not compare them with the `TOTAL` CER of newer runs. The measured GPU values without the two clips are in the [Baseline Stage 1](#baseline-stage-1).
 4. **Measure on an 8 GB card and with more beams.** Evidence: the verdict above rests on a 15.9 GiB card with 1 beam; use the first two commands of the pending list.
 5. **Separate ASR and translation in the `best` vs `fast` gap.** Evidence: `best` has the better chrF on all four clips (+1.3 to +8.1) but also the better ASR, so the gain cannot be assigned to one model. Use the swapped-model commands of the pending list. Repeat the run once to see the spread (single run now).
 6. **Make the report block easier to read (done).** Evidence: the block said "ROCm 10.1.0" next to HIP 7.14 and had no audio length, so no realtime factor. The bench now labels the system ROCm and prints `audio_s`, `rt_transcribe`, `rt_translate` and `rt_total` per clip and in `TOTAL`, plus a derived `minutes per 24-min episode` line per preset ([Realtime factor](bench.md#realtime-factor)). Nothing left to do except reading them in the next run.
