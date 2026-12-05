@@ -80,6 +80,11 @@ def run_msst(model_dir: Path, in_dir: Path, out_dir: Path, cpu: bool) -> None:
 
 def separate(args: argparse.Namespace, report: dict) -> None:
     """Write voice.wav and rest.wav to the output folder and fill in the measurements."""
+    if not args.input.is_file():
+        raise FileNotFoundError(
+            f"input {args.input} not found; fetch public clips with pewpew-syncro-fetch-clips, "
+            "copy local-only clips in by hand (docs/benchmarks/clips.md)"
+        )
     missing = [name for name in (CHECKPOINT, CONFIG) if not (args.model_dir / name).is_file()]
     if missing:
         raise FileNotFoundError(f"{', '.join(missing)} not found in {args.model_dir}")
