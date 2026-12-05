@@ -181,7 +181,8 @@ def test_span_merging_gap_defaults_to_one_second_and_is_set_by_cli():
 
 
 @pytest.mark.parametrize(
-    "field, value", [("vad_threshold", 0), ("vad_threshold", 1), ("vad_pad_ms", -1), ("vad_merge_gap_s", -0.1)]
+    "field, value",
+    [("vad_threshold", 0), ("vad_threshold", 1), ("vad_pad_ms", -1), ("vad_min_speech_ms", -1), ("vad_merge_gap_s", -0.1)],
 )
 def test_vad_settings_must_be_in_range(field, value):
     with pytest.raises(ValueError, match=field):
