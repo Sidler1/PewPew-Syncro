@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from pewpew_syncro import skip
+from pewpew_syncro.allocator import set_allocator_default
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
 from pewpew_syncro.benchmarks.sysinfo import collect_system_info
@@ -1316,6 +1317,7 @@ def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the benchmark; stdout gets exactly one report block, also after an unexpected error."""
+    set_allocator_default()  # as in the app; torch is only imported later
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.vad_only and max(len(args.vad_threshold), len(args.vad_pad_ms), len(args.vad_merge_gap_s)) > 1:
