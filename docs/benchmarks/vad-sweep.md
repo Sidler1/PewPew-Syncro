@@ -1051,7 +1051,7 @@ The checkout of the run had one untracked file in the clip folder, `clip.range`.
 **On this clip the VAD finds less on the voice stem than on the original mix:** two more cues have no span (net one speech line and one vocalization), and the spans shrink from 16.2 to 5.0 s. The counts do not say which cues lost or gained a span.
 
 - The original mix gives the same counts, spans and span seconds as the [250 ms row](#cpu-vad-minimum-speech-duration) at merge gap 1 s, measured with torch 2.15.0.
-- The stem has as many samples as the original audio and is quieter: mean volume -41.5 dB against -27.0 dB, peak -6.4 dB against -2.4 dB (`ffmpeg -i FILE -vn -ac 1 -ar 16000 -af volumedetect -f null -`). Whether the level affects the counts was not tested.
+- The stem has as many samples as the original audio and is quieter: mean volume -41.5 dB against -27.0 dB, peak -6.4 dB against -2.4 dB (`ffmpeg -i FILE -vn -ac 1 -ar 16000 -af volumedetect -f null -`). Whether the level affects the counts was [tested afterwards](#level-normalised-stem-priest-of-darkness-fight-1936).
 - The separation took 1047.5 s for the 150 s (`wall_seconds`, 419 s per audio minute), with a peak host RSS of 2.24 GiB and no error.
 
 ### Result: `dbz-goku-vs-vegeta`
@@ -1084,3 +1084,59 @@ From the founder's two report blocks, which are not kept in the repository.
 - The numbers do not rule out the VAD as the place to fix the loss either: on `dbz-goku-vs-vegeta`, at the same settings, the stem as input left only 1 instead of 3 speech lines without a span. Why the other clip gets worse is not known.
 
 Limits of this evidence: two clips with unchecked annotations, VAD only (a span does not mean that Whisper writes the line), default settings only, the two stems separated on different devices, and nobody listened to them for this measurement. No pipeline code, default or config changed.
+
+### Level-normalised stem: `priest-of-darkness-fight-1936`
+
+Whether the VAD finds more on the priest voice stem when the stem is raised to the mean level of the original mix. The stem was separated again, and the VAD ran at the default settings on it as it is (sanity run) and on a normalised copy.
+
+| | |
+| --- | --- |
+| Date | 2026-12-05 |
+| Commit | `9ec64c4` |
+| Run by | agent |
+| Machine and software | CPU (Intel i5-14600KF, 14 cores, 20 threads), Linux 7.3.3; Python 3.12.16, `uv` with the extra `separation-cpu`: torch 2.11.0+cpu, msst 0.1.0, silero-vad 6.3, imageio-ffmpeg 0.8.2 (ffmpeg 9.0.2) in the bench and the separation, a system ffmpeg 9.0.2 for wrapping, gain and levels |
+| Separation | as [above](#commands-priest-of-darkness-fight-1936), on the CPU: 1079.6 s, peak host RSS 2.19 GiB, no error. The audio stream is identical to that of the first separation (same MD5) |
+| Normalisation | one static gain over the whole stem, ffmpeg `volume=15.8dB`, written as 32-bit float |
+| Runs | One separation, one VAD run per input |
+| Report blocks | [not normalised](bench_vad-stem-priest_20261205.md), [normalised](bench_vad-stem-priest_normalised_20261205.md) |
+
+From the repository root, with the clip fetched and the weights in place:
+
+```bash
+export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=""
+CLIP=priest-of-darkness-fight-1936
+STEM=benchmarks/results/voice-separation/priest-cpu-regen
+OUT=benchmarks/results/vad-stem-norm
+uv run --extra separation-cpu python -m pewpew_syncro.benchmarks.voice_separation \
+  benchmarks/media/$CLIP/clip.mkv $STEM --cpu
+mkdir -p $OUT/raw/$CLIP $OUT/normalised/$CLIP
+ffmpeg -i $STEM/voice.wav -c:a copy $OUT/raw/$CLIP/clip.mkv
+ffmpeg -i $STEM/voice.wav -af volume=15.8dB -c:a pcm_f32le $OUT/normalised/$CLIP/clip.mkv
+for FILE in benchmarks/media/$CLIP/clip.mkv $OUT/raw/$CLIP/clip.mkv $OUT/normalised/$CLIP/clip.mkv; do
+  # levels of the file
+  ffmpeg -i $FILE -vn -ac 1 -ar 16000 -af volumedetect -f null -
+  # levels of the audio as the bench extracts it
+  ffmpeg -i $FILE -vn -af aresample=16000,aformat=sample_fmts=s16:channel_layouts=mono,volumedetect -f null -
+done
+for INPUT in raw normalised; do
+  uv run --extra separation-cpu pewpew-syncro-bench --vad-only --clips $CLIP \
+    --media $OUT/$INPUT --output $OUT/vad-stem-$INPUT.json
+done
+```
+
+Levels in dB from `volumedetect`, mean / peak:
+
+| Input | Of the file | As the bench extracts it (16 kHz mono, 16 bit) |
+| --- | --- | --- |
+| Original mix | -27.0 / -2.4 | -27.0 / -2.6 |
+| Voice stem before normalising | -41.5 / -6.4 | -41.5 / -6.4 |
+| Voice stem after normalising | -27.0 / 0.0 | -27.1 / 0.0 |
+
+The first command measures before its `-ac` and `-ar` conversion, on the 44.1 kHz stereo samples. The gain is larger than the 14.5 dB between the two mean levels because the stem's loudest peaks then exceed full scale and are clipped in the 16-bit conversion, which lowers the mean (with 14.5 dB it reads -27.9 dB). In the extracted audio 2163 of 2400015 samples of the normalised stem are at full scale.
+
+| `priest-of-darkness-fight-1936` | Cues without VAD span (`no_vad_span`, of 12) | Speech false-drop rate (speech lines without a span) | Vocalizations lost (without a span) | Spans (after merging) | Span seconds (of 150 s) |
+| --- | --- | --- | --- | --- | --- |
+| Voice stem, separated again, not normalised (sanity run) | 9 | 0.500 (3 of 6) | 6 of 6 (1.000) | 2 | 5.0 |
+| Voice stem, level-normalised | 9 | 0.500 (3 of 6) | 6 of 6 (1.000) | 2 | 5.1 |
+
+**Level-normalising the stem is not a fix path for the lost speech lines (Phase 3 entry) and can be dropped, as far as a static gain goes.** The sanity run reproduces the recorded 9 of 12 cues without a span and 5.0 s of spans. Raising the stem to the mean level of the original mix changes none of the counts and adds 0.1 s of spans, still far from the 7 of 12 and 16.2 s on the [original mix](#result-priest-of-darkness-fight-1936), so the lower overall level does not explain why the VAD finds less on this stem. This rests on one clip with an unchecked annotation, VAD only at default settings and one method: time-varying normalisation such as ffmpeg's `loudnorm` was not run, the clipping of the peaks was not separated from the effect of the gain, and nobody listened to the audio.
