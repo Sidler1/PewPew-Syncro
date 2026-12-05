@@ -104,6 +104,10 @@ Without merging, Whisper gets one window per speech span, many of them very shor
 
 After the merged windows are decoded, `snap_to_spans` (`steps/asr.py`) snaps segment times back onto the speech spans as they were before merging (skip ranges cut out): a start that falls in a silent gap moves forward to the start of the next speech span, an end in a gap moves back to the end of the previous one. Edges inside speech stay, also when the segment crosses a gap. A segment that overlaps no speech span, for example one entirely in a gap, keeps its times. The [hallucination filter](#hallucination-filter) runs first, on the unsnapped times. With merging off or `--no-vad` nothing changes.
 
+#### Word timestamps
+
+`Config.asr_split_at_gaps` (off by default, no command-line option) makes both backends decode word timestamps and keep them, in video time, in `Segment.words`. Segments are not split at speech gaps yet. The `transformers` pipeline then returns single words instead of segments, so the program forms the segments itself: one ends after a word that ends a sentence (`。` `！` `？` `.` `!` `?`) and before a pause of 0.5 s or more. They can therefore differ from the segments without the setting. When the [hallucination filter](#hallucination-filter) collapses a repeated phrase, it removes the words of the dropped copies too.
+
 #### Without VAD
 
 `--no-vad` (`Config.vad = False`, also a [benchmark](benchmarks/bench.md) option) skips speech detection: Whisper gets consecutive windows of at most `MAX_SPAN_SECONDS` (30 s, `steps/asr.py`) over the whole audio, so speech the VAD would miss still reaches it. A last window shorter than 0.25 s is not decoded, and segments of zero length are dropped. [Skip ranges](#skipping-opening-and-ending) are still removed. `vad_threshold`, `vad_pad_ms` and `vad_merge_gap_s` then have no effect.
