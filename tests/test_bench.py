@@ -1,4 +1,6 @@
+import io
 import json
+import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import replace
@@ -214,6 +216,35 @@ def test_clip_below_limit_is_not_flagged():
         bench.build_report(Config(input_video=VIDEO), 8.0, [result], {}, {}, {},
                            datetime(2026, 12, 1, tzinfo=timezone.utc))
     )
+
+
+def test_peak_rss_is_flushed_around_transcribe_and_lands_in_the_report(monkeypatch):
+    peaks = iter([300 * 1024, 900 * 1024])  # ru_maxrss is in KiB
+    monkeypatch.setattr(bench.resource, "getrusage", lambda who: SimpleNamespace(ru_maxrss=next(peaks)))
+    written = io.BytesIO()  # holds only what was flushed
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(written, encoding="utf-8"))
+    flushed_during_transcribe = []
+
+    class Transcribe(FakeStep):
+        def run(self, context):
+            flushed_during_transcribe.extend(written.getvalue().decode().splitlines())
+            return super().run(context)
+
+    result = bench.benchmark_clip(
+        ClipInput("clip-a", VIDEO, JA, DE), Config(input_video=VIDEO), LIMIT,
+        build_pipeline=lambda config: Pipeline([Transcribe("transcribe")]),
+        meter=fake_meter({}), clock=fake_clock(0, 1), asr_only=True,
+    )
+    before = "clip-a: peak RSS before transcribe 300.0 MiB"
+    assert flushed_during_transcribe == [before]
+    assert written.getvalue().decode().splitlines() == [before, "clip-a: peak RSS after transcribe 900.0 MiB"]
+    report = bench.build_report(
+        Config(input_video=VIDEO), 8.0, [result], {}, {}, {}, datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+    for section in (report["clips"]["clip-a"], report["total"]):
+        assert section["steps"]["transcribe"]["peak_rss_mib"] == 900.0
+    rows = [line.split() for line in bench.format_report(report).splitlines() if " transcribe  " in line]
+    assert [row[-2:] for row in rows] == [["900", "n/a"]] * 2  # peak RSS next to VRAM, clip and TOTAL
 
 
 def test_combine_timing_weights_means_by_matched_cues():
