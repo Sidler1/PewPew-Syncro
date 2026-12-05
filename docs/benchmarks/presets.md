@@ -69,7 +69,7 @@ One [episode run](bench.md#episode-runs) of both presets on a whole 24-minute an
 | `fast` | 1422.1 | 143.6 | 33.1 | 178.3 | 8.0 | 3.78 | 2.68 |
 | `best` | 1422.1 | 286.8 | 57.2 | 346.0 | 4.1 | 6.68 | 5.22 |
 
-**Status per preset:** the report status is `ok` and the exit status 0 for the one command that ran both. Neither preset failed; besides the report there were only a `FutureWarning` and `transformers` deprecation warnings.
+**Status per preset:** the report status is `ok` and the exit status 0 for the one command that ran both. Neither preset failed and the output shows no error. Besides progress lines and the report it has a `uv` warning (ignored `VIRTUAL_ENV`), a `torch` `FutureWarning` and two `transformers` messages (a deprecation and an ignored tokenizer setting).
 
 **Ollama offload: no** for both presets (`offload` false). No step of either preset is over the 8 GiB limit (`over_limit` false).
 
