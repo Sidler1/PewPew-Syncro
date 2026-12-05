@@ -164,9 +164,15 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 
 #### Expandable segments
 
-`pewpew-syncro`, `pewpew-syncro-web` and `pewpew-syncro-bench` set no option of PyTorch's caching allocator. `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and `PYTORCH_HIP_ALLOC_CONF` reach PyTorch as you set them in your environment, and the benchmark report lists them under its environment variables.
+There is no allocator default: `pewpew-syncro`, `pewpew-syncro-web` and `pewpew-syncro-bench` set no option of PyTorch's caching allocator. To set one, such as expandable segments, use `PYTORCH_ALLOC_CONF` (or `PYTORCH_CUDA_ALLOC_CONF` / `PYTORCH_HIP_ALLOC_CONF`) in your environment; your value reaches PyTorch unchanged, and the benchmark report lists these variables under its environment variables. For example, to turn expandable segments off explicitly:
 
-- **ROCm:** do not enable expandable segments. With `expandable_segments:True` the transcribe step crashed on an AMD Radeon RX 9070 (`HSA_STATUS_ERROR_EXCEPTION` in `index_elementwise_kernel`); with `expandable_segments:False` both presets ran ([`best`](benchmarks/bench_best_20261205.md), [`fast`](benchmarks/bench_fast_20261205.md)).
+```bash
+PYTORCH_ALLOC_CONF=expandable_segments:False uv run --extra rocm pewpew-syncro video.mkv
+```
+
+An earlier default that enabled expandable segments was removed because it crashed the transcribe step on ROCm (AMD Radeon RX 9070, `HSA_STATUS_ERROR_EXCEPTION` in `index_elementwise_kernel`). With `expandable_segments:False` the runs of both presets went through ([`best`](benchmarks/bench_best_20261205.md), [`fast`](benchmarks/bench_fast_20261205.md)).
+
+- **ROCm:** do not set `expandable_segments:True`.
 - **CUDA:** not measured. The [CUDA notes](https://github.com/pytorch/pytorch/blob/v2.15.0/docs/source/notes/cuda.md) of the pinned torch 2.15.0 document `expandable_segments` as experimental.
 
 ## Models
