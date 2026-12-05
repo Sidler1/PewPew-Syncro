@@ -17,7 +17,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from pewpew_syncro import skip
-from pewpew_syncro.allocator import set_allocator_default
 from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.steps.translate import LANGUAGE_NAMES
@@ -414,7 +413,6 @@ class JobServer(ThreadingHTTPServer):
 
 
 def main(argv: list[str] | None = None) -> int:
-    set_allocator_default()  # first: torch is only imported later
     parser = argparse.ArgumentParser(
         prog="pewpew-syncro-web", description="Local web interface for pewpew-syncro."
     )
