@@ -1,0 +1,284 @@
+# Voice separation trial: BandIt Plus
+
+State as of 2026-12-05. Candidate and alternatives: [local-ai-stack.md, section 5](local-ai-stack.md#5-voice-separation-remove-speech-keep-music-and-effects). Outcome: BandIt Plus ran on the RX 9070, the separation quality is not rated yet ([recommendation](#recommendation)).
+
+## Purpose
+
+A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are two optional extras in `pyproject.toml` (`separation-rocm`, `separation-cpu`), and the pipeline never imports the trial script [`voice_separation.py`](../../src/pewpew_syncro/benchmarks/voice_separation.py).
+
+## Candidate
+
+BandIt Plus has public code and public weights.
+
+| Part | Source |
+| --- | --- |
+| Code | [`msst` 0.1.0](https://pypi.org/project/msst/0.1.0/) from PyPI ([Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training), MSST), extra `bandit`, model type `bandit` |
+| Weights | [`model_bandit_plus_dnr_sdr_11.47.chpt`](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.3/model_bandit_plus_dnr_sdr_11.47.chpt), 148,891,175 bytes, MSST release [`v.1.0.3`](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v.1.0.3) (2023-12-18) |
+| Config | [`config_dnr_bandit_bsrnn_multi_mus64.yaml`](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.3/config_dnr_bandit_bsrnn_multi_mus64.yaml), same release: stems `speech`, `music`, `effects`; 44.1 kHz stereo; 6 s chunks, batch 1, overlap 4 |
+| Quality (upstream) | DnR test SDR average 11.50: speech 15.64, music 9.18, effects 9.69 ([model list](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/pretrained_models.md)). Not measured here, and not on anime |
+
+If the trial fails, the fallback named in the research is Demucs `htdemucs_ft`; it also lists Bandit v2, TIGER-DnR and BS-Roformer / Mel-Band Roformer.
+
+## Install on ROCm (RX 9070)
+
+The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda` and `separation-cpu`.
+
+**Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the script ran [on the CPU](#cpu-sandbox-check). Under `separation-rocm`, one [run on the RX 9070](#gpu-result) separated a full clip without error. That is the only evidence for torch 2.11.0+rocm7.2 on this card (gfx1201); [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
+
+Needed first:
+
+- The amdgpu driver and GPU groups from [install-rocm.md, section 1](../install-rocm.md#1-kernel-driver), and uv.
+- A C compiler, because the dependency `pesq` is built from source (Ubuntu: `sudo apt install build-essential`).
+- Disk space and time: the ROCm torch wheel alone is 6.2 GB.
+- The [hosts](#hosts-to-allow).
+
+Run all commands in the repository root. Always pass the extra to `uv run`: it switches `.venv` to the trial packages, and the next `uv run --extra rocm` switches it back.
+
+### 1. Packages
+
+```bash
+uv sync --extra separation-rocm
+```
+
+### 2. Verify the GPU
+
+```bash
+uv run --extra separation-rocm python -c "import torch; print(torch.__version__, torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
+```
+
+Expected: `2.11.0+rocm7.2`, a HIP version, `True` and `gfx1201`.
+
+### 3. Weights and config
+
+The checksums are those of the files downloaded on 2026-12-05; the release publishes none. The folder is git-ignored.
+
+```bash
+mkdir -p benchmarks/media/bandit-plus && (
+cd benchmarks/media/bandit-plus
+base=https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.3
+curl -L --fail -O "$base/model_bandit_plus_dnr_sdr_11.47.chpt" -O "$base/config_dnr_bandit_bsrnn_multi_mus64.yaml"
+sha256sum -c <<'EOF'
+c48284779f7d1258a6527d3aaa18a532d45c1f506e2dcc25d5ab179a8c5e2573  model_bandit_plus_dnr_sdr_11.47.chpt
+c62d316a8ac066b78120f648665b81d33b507d25e2d9096f048ccc1bd91b1a78  config_dnr_bandit_bsrnn_multi_mus64.yaml
+EOF
+)
+```
+
+### 4. Separate a clip
+
+```bash
+uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation INPUT OUTPUT_DIR --start 0 --length 45
+```
+
+`INPUT` is an existing video or audio file; the Japanese audio track is used, picked as the pipeline picks it. Without `--start` and `--length` (seconds) the whole file is separated. `--model-dir` names another folder with the weights and config. `--cpu`, with `--extra separation-cpu`, runs without a GPU, much slower.
+
+`OUTPUT_DIR` then holds:
+
+- `voice.wav`: the `speech` stem.
+- `rest.wav`: `music` plus `effects`, the track without speech.
+- `trial.json`, also printed:
+
+| Field | Meaning |
+| --- | --- |
+| `audio_seconds`, `wall_seconds` | length of the excerpt; time of `msst inference`, including model loading and writing the stems, without audio extraction and mixing |
+| `seconds_per_audio_minute`, `episode_24min_seconds` | that rate per audio minute and for a 24-minute episode; a short excerpt overstates it, because model loading counts |
+| `device` | `cpu` or the GPU name |
+| `peak_vram_reserved_gib`, `peak_vram_allocated_gib` | torch's `max_memory_reserved` and `max_memory_allocated`; `null` on the CPU. Memory outside torch's allocator is not counted ([Peak VRAM and the limit](../benchmarks/bench.md#peak-vram-and-the-limit)) |
+| `vram_limit_gib`, `vram_within_limit` | the 8 GiB limit and whether the reserved peak is within it; `null` on the CPU |
+| `peak_rss_gib` | peak host memory of the Python process (`ru_maxrss`), without ffmpeg |
+| `error` | `null`, or the exception; the exit status is then 1. A process that the system kills writes no report |
+
+The script sets no allocator variables.
+
+## Hosts to allow
+
+For the founder: Settings → Sandbox network.
+
+| Needed for | Hosts | Step |
+| --- | --- | --- |
+| Python packages, including the `pesq` source | `pypi.org`, `files.pythonhosted.org` | 1 |
+| torch, torchaudio, triton-rocm | `download.pytorch.org` (index), `download-r2.pytorch.org` (wheel files) | 1 |
+| Weights and config | `github.com`, `release-assets.githubusercontent.com` (redirect target) | 3 |
+| Python 3.12, only if uv has to download it | `releases.astral.sh`; with it blocked, uv 0.13.13 still got Python with the two GitHub hosts open | 1 |
+
+Not needed for these steps: `repo.amd.com` (the trial extras take packages only from PyPI and the PyTorch index), `huggingface.co` and `zenodo.org`.
+
+## Licences
+
+| Item | Licence |
+| --- | --- |
+| `msst` 0.1.0 / MSST | MIT ([PyPI](https://pypi.org/project/msst/0.1.0/), [LICENSE](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/LICENSE)) |
+| Original BandIt code ([kwatcharasupat/bandit](https://github.com/kwatcharasupat/bandit)) | Apache-2.0 ([LICENSE](https://github.com/kwatcharasupat/bandit/blob/main/LICENSE)) |
+| BandIt Plus weights and config (release `v.1.0.3`) | **Not stated.** The release has no description and no licence file among its assets, and the [model list](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/pretrained_models.md) names no licence |
+| Authors' own checkpoints ([Zenodo record 10160698](https://zenodo.org/records/10160698), linked from the BandIt README) | **Not checked** (host not reachable). Nothing read says that the MSST checkpoint is one of them |
+| Other dependencies | Not audited |
+
+The code licences do not cover the weights. Use them for this local trial only, do not redistribute them, and clarify their licence before any integration.
+
+## CPU sandbox check
+
+**CPU only: says nothing about the GPU or about separation quality.** Run on 2026-12-05 in the agent sandbox (20 logical CPUs, `separation-cpu`, torch 2.11.0+cpu). `dbz-goku-vs-vegeta` is only on the founder's machine, so the input was the first 45 s of the [bench clip](../benchmarks/clips.md) `humanity-balloons-1937`:
+
+```bash
+HF_HUB_OFFLINE=1 uv run --extra separation-cpu python -m pewpew_syncro.benchmarks.voice_separation \
+  benchmarks/media/humanity-balloons-1937/clip.mkv benchmarks/results/voice-separation/cpu --start 0 --length 45 --cpu
+```
+
+| Value | Result (CPU only) |
+| --- | --- |
+| Audio | 44.98 s |
+| Wall time | 365.35 s |
+| Per audio minute | 487 s |
+| Extrapolated to a 24-minute episode | 11,697 s (about 3 h 15 min) |
+| Peak host RSS | 1.88 GiB |
+| Peak VRAM | `null` (CPU) |
+| Error | none |
+
+`voice.wav` and `rest.wav` were written and neither is silent. Nobody listened to them.
+
+## Founder GPU measurement
+
+The founder ran the trial on the RX 9070: one [successful run](#gpu-result), after a [first attempt](#first-attempt-setup-failure) that failed on setup. To repeat it, do steps 1 to 3 and set no allocator variable:
+
+```bash
+unset PYTORCH_ALLOC_CONF PYTORCH_HIP_ALLOC_CONF PYTORCH_CUDA_ALLOC_CONF
+```
+
+### Input clip
+
+The input is the local clip [`dbz-goku-vs-vegeta`](../benchmarks/clips.md). **No command fetches it:** it is not in git, and `pewpew-syncro-fetch-clips` skips it. Copy your own `Vegeta-Vs-Goku.mp4` to `benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4` in the checkout the commands run in; another checkout does not have it. Then check it against the size and SHA-256 in its [`metadata.json`](../../benchmarks/clips/dbz-goku-vs-vegeta/metadata.json) (11,712,620 bytes):
+
+```bash
+cp /path/to/Vegeta-Vs-Goku.mp4 benchmarks/clips/dbz-goku-vs-vegeta/
+sha256sum -c <<'EOF'
+69a4cabe7a1dda90c158bfbb7e34edb3336bee285c137438c5303cf9447f4259  benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4
+EOF
+```
+
+Go on only if it prints `OK`.
+
+### Measurement
+
+On the full clip (195.3 s):
+
+```bash
+uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation \
+  benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4 benchmarks/results/voice-separation/dbz-gpu
+```
+
+### GPU result
+
+Reported by the founder on 2026-12-05; no separate run date was given.
+
+| Item | Value |
+| --- | --- |
+| GPU | RX 9070, reported as `cuda:0 (AMD Radeon Graphics)`, extra `separation-rocm` |
+| [Step 2](#2-verify-the-gpu) output | not handed over, so no output shows the torch version or the GPU architecture |
+| Runs | 1 successful, after the failed setup attempt |
+| Crashes or instability | none reported |
+| Input | full clip, 195.3 s |
+| Model load | 7.62 s |
+| Separation (`Elapsed time`, 1 BigShifts pass) | 59.70 s |
+| Wall time (`wall_seconds`) | 68.39 s |
+| Per audio minute | 21.01 s |
+| Extrapolated to a 24-minute episode | 504.3 s (about 8.4 min) |
+| Peak VRAM, reserved / allocated | 0.97 GiB / 0.71 GiB, within the 8 GiB limit |
+| Peak host RSS | 3.55 GiB |
+| Error | none |
+
+The printed JSON:
+
+```json
+{
+  "input": "benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4",
+  "start": null,
+  "length": null,
+  "device": "cuda:0 (AMD Radeon Graphics)",
+  "audio_seconds": 195.3,
+  "wall_seconds": 68.39,
+  "seconds_per_audio_minute": 21.01,
+  "episode_24min_seconds": 504.3,
+  "peak_vram_reserved_gib": 0.97,
+  "peak_vram_allocated_gib": 0.71,
+  "vram_limit_gib": 8,
+  "vram_within_limit": true,
+  "peak_rss_gib": 3.55,
+  "error": null
+}
+```
+
+The run printed these warnings (paths shortened, source lines left out). The output also began with `(null): No such file or directory`, as in the first attempt; this run still finished without error.
+
+```text
+torchmetrics/utilities/imports.py:22: UserWarning: pkg_resources is deprecated as an API. [...]
+asteroid/masknn/tac.py:15: SyntaxWarning: invalid escape sequence '\_'
+asteroid/masknn/tac.py:42: SyntaxWarning: invalid escape sequence '\_'
+msst/models/bandit/core/model/bsrnn/maskestim.py:291: UserWarning: ComplexHalf support is experimental and many operators don't support it yet. [...]
+```
+
+The first two kinds come from dependencies at import. The `ComplexHalf` warning comes from the model's mask estimation: it is a **possible precision or quality risk**, and its effect was not checked.
+
+### First attempt: setup failure
+
+The first run of the measurement command on the RX 9070 stopped before the separation because the input clip was missing. This is a **setup failure, not a BandIt Plus failure**, and gives no runtime, VRAM or quality result.
+
+Lines from the output (traceback and ffmpeg banner left out; `FfmpegError`, raised in `extract_excerpt`):
+
+```text
+(null): No such file or directory
+pewpew_syncro.steps.ffmpeg.FfmpegError: ffmpeg failed with exit code 254:
+[in#0 @ 0x55bfabf6c900] Error opening input: No such file or directory
+Error opening input file benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4.
+Error opening input files: No such file or directory
+```
+
+The printed JSON, with the ffmpeg output in `error` shortened to `[...]`:
+
+```json
+{
+  "input": "benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4",
+  "start": null,
+  "length": null,
+  "device": "cuda:0 (AMD Radeon Graphics)",
+  "audio_seconds": null,
+  "wall_seconds": null,
+  "seconds_per_audio_minute": null,
+  "episode_24min_seconds": null,
+  "peak_vram_reserved_gib": null,
+  "peak_vram_allocated_gib": null,
+  "vram_limit_gib": 8,
+  "vram_within_limit": null,
+  "peak_rss_gib": 0.72,
+  "error": "FfmpegError: ffmpeg failed with exit code 254:\n[...]\nError opening input files: No such file or directory"
+}
+```
+
+## Founder listening rating
+
+The founder gave no rating, so nothing is known about the separation quality. Scale: 1 to 5 (5 = best) with a short comment, after listening to `voice.wav` and `rest.wav`.
+
+| Point | Question | Rating |
+| --- | --- | --- |
+| Voice clean | Is `voice.wav` free of music and effects? | not provided |
+| Artefacts | Are both files free of distortion, warbling or dropouts? (5 = none) | not provided |
+| Dialogue kept out of rest | Is `rest.wav` free of speech? | not provided |
+| Overall | Good enough to continue with BandIt Plus? Does `rest.wav` keep music and effects well? | not provided |
+
+## Recommendation
+
+**Continue with BandIt Plus, up to a listening check; do not integrate it before that check passes.** No alternative needs testing now.
+
+| Criterion | Finding | Verdict |
+| --- | --- | --- |
+| Runtime against a 24-minute episode | 504.3 s (about 8.4 min), about 2.9 times faster than real time. It would add to ASR and translation, which the bench derives as [2.7 min per episode for `best`](../benchmarks/bench_best_20261205.md) on the RX 9070 | Fast enough to continue, though it would be the larger share of the run |
+| Peak VRAM against 8 GiB | 0.97 GiB reserved by torch | Passes with a wide margin |
+| Stability | One successful run on a 195.3 s clip, no crash or instability reported | No problem seen; one short run says little about long or repeated runs |
+| Founder's rating | not provided | **Open, and decisive** |
+
+Runtime, VRAM and stability give no reason to switch. Quality is the purpose of the trial and is still unjudged, and the `ComplexHalf` [warning](#gpu-result) is a possible quality risk.
+
+Next:
+
+1. Listen to `voice.wav` and `rest.wav` in `benchmarks/results/voice-separation/dbz-gpu/` on the founder's machine and fill in the [rating](#founder-listening-rating). No new run is needed while the files are there.
+2. If the overall answer is yes, continue. Before an integration: clarify the [weights licence](#licences), solve the [torch version conflict](#install-on-rocm-rx-9070) with the project, and run a whole episode.
+3. If it is no, test Demucs `htdemucs_ft`, the [fallback in the research](local-ai-stack.md#5-voice-separation-remove-speech-keep-music-and-effects), on the same clip. It is trained on music, so listen for what lands in the wrong stem.
