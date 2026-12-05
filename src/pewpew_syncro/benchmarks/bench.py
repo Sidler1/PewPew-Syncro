@@ -64,6 +64,7 @@ POLL_INTERVAL_S = 0.5
 EPISODE_S = 24 * 60
 BLOCK_START = "===== PEWPEW BENCH REPORT ====="
 BLOCK_END = "===== END REPORT ====="
+NOT_COMPARABLE_NOTE = "* CER not comparable (unreliable reference, see docs/benchmarks/clips.md): left out of the TOTAL CER"
 
 PipelineFactory = Callable[[Config], Pipeline]
 MeterFactory = Callable[[str, Config], AbstractContextManager["Reading"]]
@@ -109,6 +110,7 @@ class ClipInput:
     de: list[Segment]
     glossary: Path | None = None
     annotation: list[Annotated] = field(default_factory=list)
+    cer_comparable: bool = True
 
 
 @dataclass
@@ -130,6 +132,7 @@ class ClipResult:
     asr_batch_size_used: int | None = None
     asr_load_seconds: float | None = None
     asr_decode_seconds: float | None = None
+    cer_comparable: bool = True
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -427,6 +430,7 @@ def benchmark_clip(
         asr_batch_size_used=context.asr_stats.batch_size_used,
         asr_load_seconds=context.asr_stats.load_seconds,
         asr_decode_seconds=context.asr_stats.decode_seconds,
+        cer_comparable=clip.cer_comparable,
     )
 
 
@@ -588,7 +592,7 @@ def _translate_timing(stats: TranslateStats) -> dict[str, float | None]:
 
 def _section(
     steps: list[StepResult],
-    cer_value: float,
+    cer_value: float | None,
     chrf_value: float | None,
     timing: dict,
     translate: TranslateStats,
@@ -604,7 +608,7 @@ def _section(
     seconds = {step.name: step.seconds for step in steps}
     total = sum(seconds.values())
     return {
-        "cer": round(cer_value, 4),
+        "cer": None if cer_value is None else round(cer_value, 4),
         "chrf": None if chrf_value is None else round(chrf_value, 2),
         "timing": timing,
         "unmatched_cues": unmatched_cues,
@@ -630,7 +634,7 @@ def _section(
 
 
 def clip_section(result: ClipResult) -> dict[str, Any]:
-    return _section(
+    section = _section(
         result.steps,
         cer(result.ja_ref, result.ja_hyp),
         chrf(result.de_ref, result.de_hyp) if result.de_ref else None,
@@ -645,6 +649,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.asr_load_seconds,
         result.asr_decode_seconds,
     )
+    return {**section, "cer_comparable": result.cer_comparable}
 
 
 def _sum_scores(scores: list[VocalScore]) -> VocalScore | None:
@@ -659,15 +664,17 @@ def _sum_known(values: list[float | None]) -> float | None:
 def total_section(results: list[ClipResult]) -> dict[str, Any]:
     """Totals over all clips; CER and chrF are computed over the concatenated texts.
 
+    Clips marked as not comparable on CER are left out of the CER, which is None without another one.
     Clips without a German reference are left out of chrF; vocalization counts are summed over the
     clips that have an annotation. Audio, ASR load and ASR decode seconds are summed only when every
     clip has them, so the realtime factors are total audio over total processing seconds.
     """
     german = [r for r in results if r.de_ref]
+    comparable = [r for r in results if r.cer_comparable]
     asr = _sum_scores([r.vocal_asr for r in results if r.vocal_asr])
     return _section(
         aggregate_steps([r.steps for r in results]),
-        cer("\n".join(r.ja_ref for r in results), "\n".join(r.ja_hyp for r in results)),
+        cer("\n".join(r.ja_ref for r in comparable), "\n".join(r.ja_hyp for r in comparable)) if comparable else None,
         chrf("\n".join(r.de_ref for r in german), "\n".join(r.de_hyp for r in german)) if german else None,
         combine_timing([r.timing for r in results]),
         sum_translate([r.translate for r in results]),
@@ -751,6 +758,18 @@ def _pair(timing: dict, mean_key: str, max_key: str) -> str:
 
 def _rate(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.3f}"
+
+
+def _cer_cell(section: dict[str, Any]) -> str:
+    """The CER, marked with * for a clip that is not comparable on it."""
+    mark = "" if section.get("cer_comparable", True) else "*"
+    return _rate(section["cer"]) + mark
+
+
+def _not_comparable_line(reports: list[dict[str, Any]]) -> str:
+    """The footnote of the * marks; empty without any."""
+    marked = any(not s["cer_comparable"] for r in reports for s in r["clips"].values())
+    return NOT_COMPARABLE_NOTE if marked else ""
 
 
 def _seconds_cell(value: float | None) -> str:
@@ -848,7 +867,7 @@ def format_report(report: dict[str, Any]) -> str:
     asr_only = report["settings"]["asr_only"]
     metric_rows = [
         [
-            name, f"{s['cer']:.3f}", "n/a" if s["chrf"] is None else f"{s['chrf']:.1f}",
+            name, _cer_cell(s), "n/a" if s["chrf"] is None else f"{s['chrf']:.1f}",
             _pair(s["timing"], "mean_start", "max_start"), _pair(s["timing"], "mean_end", "max_end"),
             str(s["timing"]["unmatched"]), f"{s['seconds']:.1f}",
             *("n/a" if asr_only else str(s["translate"][key]) for key in TRANSLATE_COLUMNS.values()),
@@ -870,7 +889,8 @@ def format_report(report: dict[str, Any]) -> str:
     )
     steps = format_table(["clip", "step", "time s", "peak RSS MiB", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections, asr_only)
-    preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
+    heading = [f"preset: {report['settings']['preset']}", _fallback_line(report), _not_comparable_line([report])]
+    preset = "\n".join(filter(None, heading))
     text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_counts_table(sections, 'asr_filter', FILTER_COUNTS)}\n\nASR guards of the batched ctranslate2 path: spans dropped as silence and decoded again\n{_counts_table(sections, 'asr_guards', GUARD_COUNTS)}\n\n{steps}\n\nOllama timings of translation, summed over its chat requests\n{_timing_table(sections, asr_only)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
     vocal_rows = [
         [name, source, *_vocal_cells(scores)]
@@ -929,7 +949,7 @@ def _offloaded(total: dict[str, Any], step: str) -> bool:
 def _clip_cell(section: dict[str, Any] | None) -> str:
     if section is None:
         return "n/a"
-    return f"{section['cer']:.3f} / {'n/a' if section['chrf'] is None else format(section['chrf'], '.1f')}"
+    return f"{_cer_cell(section)} / {'n/a' if section['chrf'] is None else format(section['chrf'], '.1f')}"
 
 
 def _episode_line(report: dict[str, Any]) -> str:
@@ -961,7 +981,7 @@ def _summary_tables(reports: list[dict[str, Any]]) -> str:
         ]
         rows = [
             [
-                r["settings"]["preset"], f"{r['total']['cer']:.3f}",
+                r["settings"]["preset"], _cer_cell(r["total"]),
                 "n/a" if r["total"]["chrf"] is None else f"{r['total']['chrf']:.1f}",
                 _step_cell(r["total"], "transcribe", "seconds"), _step_cell(r["total"], "translate", "seconds"),
                 f"{r['total']['seconds']:.1f}",
@@ -975,7 +995,8 @@ def _summary_tables(reports: list[dict[str, Any]]) -> str:
         clip_rows = [
             [name, *(_clip_cell(r["clips"].get(name)) for r in done)] for name in names
         ] + [["TOTAL", *(_clip_cell(r["total"]) for r in done)]]
-        parts.append("CER / chrF per clip\n" + format_table(["Clip", *(r["settings"]["preset"] for r in done)], clip_rows))
+        per_clip = format_table(["Clip", *(r["settings"]["preset"] for r in done)], clip_rows)
+        parts.append("\n".join(filter(None, ["CER / chrF per clip", per_clip, _not_comparable_line(done)])))
         parts.append("\n".join(_episode_line(r) for r in done))
     return "\n\n".join(parts)
 
@@ -1159,8 +1180,12 @@ def find_clips(
             skipped[name] = f"{' and '.join(missing)} missing or empty"
         else:
             glossary = metadata.parent / GLOSSARY_NAME
+            comparable = json.loads(metadata.read_text(encoding="utf-8")).get("cer_comparable", True)
             found.append(
-                ClipInput(name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None, annotation)
+                ClipInput(
+                    name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None,
+                    annotation, comparable,
+                )
             )
     return found, skipped
 

@@ -190,6 +190,31 @@ def test_missing_probe_values_show_unknown(tmp_path, monkeypatch, capsys):
 
 
 
+@pytest.mark.parametrize(("only", "total_cer", "cell"), [([], 0.1, "0.100"), (["--clips", "b"], None, "n/a")])
+def test_total_cer_leaves_out_clips_marked_not_comparable(tmp_path, monkeypatch, capsys, only, total_cer, cell):
+    clips, media = tmp_path / "clips", tmp_path / "media"
+    # a: one wrong character of ten; b: a one-character reference, so its CER is huge
+    write_clip(clips, media, "a", ja="1\n00:00:00,000 --> 00:00:02,000\nこんにちわさようなら\n")
+    write_clip(clips, media, "b")
+    (clips / "b" / "metadata.json").write_text('{"cer_comparable": false}')
+    monkeypatch.setattr(bench, "CLIPS_DIR", clips)
+    monkeypatch.setattr(bench, "default_pipeline", fake_pipeline)
+    monkeypatch.setattr(bench, "vram_meter", fake_meter({}))
+    monkeypatch.setattr(bench, "collect_system_info", lambda host=None, ollama=True: SYSTEM)
+
+    assert bench.main([*only, "--media", str(media), "--output", str(tmp_path / "out.json")]) == 0
+    block = the_block(capsys.readouterr().out)
+
+    report = compact_json(block)
+    assert report["total"]["cer"] == total_cer
+    assert (report["clips"]["b"]["cer"], report["clips"]["b"]["cer_comparable"]) == (10.0, False)
+    rows = [line.split() for line in block.splitlines()]
+    assert [row[1] for row in rows if row[:1] == ["b"]][0] == "10.000*"
+    assert ["TOTAL", cell] in [row[:2] for row in rows]
+    assert cell in [row[1] for row in rows if row[:1] == ["best"]]  # results table of the presets
+    assert "* CER not comparable" in block
+
+
 def write_wav(path, seconds, rate=1000):
     with wave.open(str(path), "wb") as out:
         out.setnchannels(1)
