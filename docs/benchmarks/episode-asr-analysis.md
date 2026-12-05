@@ -44,7 +44,7 @@ Why speech recognition with `best` took about 3 times as long per audio second (
 From `steps/asr.py`:
 
 - The VAD spans are at most `MAX_SPAN_SECONDS` (30 s, one Whisper window), merged across gaps up to 1 s within that limit. Each window is one input of the pipeline, decoded in batches of the preset size.
-- `HALLUCINATION_GUARDS` sets `temperature` (0.0, 0.2, 0.4, 0.6, 0.8, 1.0), `compression_ratio_threshold` 1.35 and `logprob_threshold` -1.0. A decode that fails a threshold is repeated at the next temperature, so hard audio can be decoded up to six times. The time of these repeats is inside `asr_decode_s`, and nothing counts them.
+- `HALLUCINATION_GUARDS` sets `temperature` (0.0, 0.2, 0.4, 0.6, 0.8, 1.0), `compression_ratio_threshold` 1.35 and `logprob_threshold` -1.0. A decode that fails a threshold is repeated at the next temperature, so hard audio can be decoded up to six times. The time of these repeats is inside `asr_decode_s`, and the runs analysed here did not count them (the bench now reports [ASR counts](bench.md#asr-counts)).
 - Weights are `float16` on the GPU in both runs, so precision is no difference.
 - An out-of-memory [batch size fallback](bench.md#asr-batch-size-fallback) would also add decode time. It logs a warning, and the recorded output of the episode run has [none](presets.md#alpha-acceptance-run).
 
