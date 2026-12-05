@@ -46,7 +46,15 @@ The Ollama address comes from the `OLLAMA_HOST` environment variable (default `h
 2. else the first track with the default flag;
 3. else the first audio track.
 
-The chosen track (stream number, language tag and, if ffmpeg lists them, channels) is logged at info level. If a video has several audio tracks and none is tagged with the source language, a warning names the track used. The output video keeps all audio tracks.
+The chosen track (stream number, language tag and, if ffmpeg lists them, channels) is logged at info level, which the command line does not show. If a video has several audio tracks and none is tagged with the source language, a warning names the track used instead. The output video keeps all audio tracks.
+
+If that warning names the wrong track, tag the right one and process the new file. With any ffmpeg, this copies all streams without re-encoding and tags stream `0:2` as Japanese (use your stream's number after `-metadata:s:`, and the input's file extension):
+
+```bash
+ffmpeg -i video.mkv -map 0 -c copy -metadata:s:2 language=jpn tagged.mkv
+```
+
+`ffmpeg -i video.mkv` lists the streams and their numbers.
 
 ### Presets
 
