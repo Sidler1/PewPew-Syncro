@@ -28,7 +28,7 @@ The run ends with one [report block](bench.md#report-block) on stdout. The found
 Both presets on all six clips, with every value taken from the two report blocks [bench_best_20261205.md](bench_best_20261205.md) and [bench_fast_20261205.md](bench_fast_20261205.md). Both runs ended with `status: ok`; no clip was skipped or failed.
 
 - Date: 2026-12-05 (report times 16:38:37 `best` and 16:35:31 `fast`, +01:00)
-- Commit: `eea346d-dirty`. Why it is marked dirty is unknown, because the reports do not say; this is for the founder to clarify. Tracked files were modified, so the commit alone does not give the exact code state.
+- Commit: `eea346d-dirty`. The founder confirmed that the only modified tracked files were the two report documents `docs/benchmarks/bench_best_20261205.md` and `docs/benchmarks/bench_fast_20261205.md`, so no code was changed and the code state is that of `eea346d`. These two reports do not list the files; bench reports now do so in a [`modified:` line](bench.md#report-block) when the commit is dirty.
 - GPU: AMD Radeon RX 9070 (15.9 GiB VRAM), torch `2.15.0+rocm7.14` (HIP `7.14.60850`), Ollama 0.40.19
 - Allocator: the run set `PYTORCH_ALLOC_CONF=expandable_segments:False` ([expandable segments](../usage.md#expandable-segments))
 - Settings: models as the preset table above, 1 beam, batch 4 (`best`) and 8 (`fast`), transformers backend, VAD threshold 0.5, pad 30 ms, merge gap 1 s, min speech 250 ms, translation context 0, glossary off
