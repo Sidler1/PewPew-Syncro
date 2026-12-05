@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last five sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans), the [guards of the batched path](#cpu-int8-guards-on-the-batched-path), [VAD thresholds](#cpu-int8-vad-threshold) and [VAD padding](#cpu-int8-vad-padding) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans), except the [minimum speech duration](#cpu-vad-minimum-speech-duration), which shows both; `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [End to end: 100 against 250 ms](#end-to-end-100-against-250-ms), [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges), [With splitting at silent gaps](#with-splitting-at-silent-gaps) and in the sections on the guards, the VAD thresholds and the VAD padding.
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. Five later sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans), the [guards of the batched path](#cpu-int8-guards-on-the-batched-path), [VAD thresholds](#cpu-int8-vad-threshold) and [VAD padding](#cpu-int8-vad-padding) on the CPU. The last section runs the VAD on a [separated voice stem](#cpu-vad-on-the-separated-voice-stem). All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans), except the [minimum speech duration](#cpu-vad-minimum-speech-duration), which shows both; `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [End to end: 100 against 250 ms](#end-to-end-100-against-250-ms), [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges), [With splitting at silent gaps](#with-splitting-at-silent-gaps) and in the sections on the guards, the VAD thresholds and the VAD padding.
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. The grid and its findings rest on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -979,3 +979,56 @@ The rule: raise the value to 200 or 400 only if, in both passes, neither the ben
 Because 200 misses so narrowly and only one backend on a CPU was run, a [GPU run of 200 against 30](presets.md#pending) is pending. `Config.vad_pad_ms` stays 30.
 
 Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; values between and above these were not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)) and nobody listened to the audio.
+
+## CPU: VAD on the separated voice stem
+
+The [VAD-only](bench.md) counts of `priest-of-darkness-fight-1936` on the original mix and on the voice stem that [BandIt Plus](../research/voice-separation-trial.md) separates from it. Both at the default VAD settings (threshold 0.5, pad 30 ms, minimum speech 250 ms, merge gap 1 s).
+
+| | |
+| --- | --- |
+| Date | 2026-12-05 |
+| Commit | `c3f13ee` |
+| Machine | CPU only (Intel i5-14600KF, 14 cores, 20 threads), Linux 7.3.3; not an idle machine |
+| Software | Python 3.12.16, `uv` with the extra `separation-cpu`: torch 2.11.0+cpu, msst 0.1.0, silero-vad 6.3, ffmpeg 9.0.2 (imageio-ffmpeg 0.8.2 in the bench and the separation, a system ffmpeg 9.0.2 for the wrapping) |
+| Clip | `priest-of-darkness-fight-1936` only, 150 s, fetched with the command below (source verified) |
+| Runs | One separation, one VAD run per input |
+
+### Commands
+
+From the repository root, after [downloading the weights and config](../research/voice-separation-trial.md#3-weights-and-config):
+
+```bash
+export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=""
+CLIP=priest-of-darkness-fight-1936
+uv run --extra separation-cpu pewpew-syncro-fetch-clips --only $CLIP
+uv run --extra separation-cpu python -m pewpew_syncro.benchmarks.voice_separation \
+  benchmarks/media/$CLIP/clip.mkv benchmarks/results/voice-separation/priest-cpu --cpu
+mkdir -p benchmarks/results/vad-stem/$CLIP
+ffmpeg -i benchmarks/results/voice-separation/priest-cpu/voice.wav -c:a copy benchmarks/results/vad-stem/$CLIP/clip.mkv
+# original mix
+uv run --extra separation-cpu pewpew-syncro-bench --vad-only --clips $CLIP \
+  --output benchmarks/results/vad-stem/vad-original.json
+# voice stem
+uv run --extra separation-cpu pewpew-syncro-bench --vad-only --clips $CLIP \
+  --media benchmarks/results/vad-stem --output benchmarks/results/vad-stem/vad-stem.json
+```
+
+`--media` only changes where the bench looks for `<clip>/clip.mkv`. `ja.srt` and `vocalizations.tsv` come from `benchmarks/clips/<clip>/` in both runs.
+
+### Result
+
+| `priest-of-darkness-fight-1936` | Original mix (before) | Voice stem (after) |
+| --- | --- | --- |
+| Cues without VAD span (`no_vad_span`, of 12) | 7 | 9 |
+| Speech false-drop rate (speech lines without a span) | 0.333 (2 of 6) | 0.500 (3 of 6) |
+| Vocalizations lost (without a span) | 5 of 6 (0.833) | 6 of 6 (1.000) |
+| Spans (after merging) | 8 | 2 |
+| Span seconds (of 150 s) | 16.2 | 5.0 |
+
+**On this clip the VAD finds less on the voice stem than on the original mix:** two more cues have no span (net one speech line and one vocalization), and the spans shrink from 16.2 to 5.0 s. The counts do not say which cues lost or gained a span.
+
+- The original mix gives the same counts, spans and span seconds as the [250 ms row](#cpu-vad-minimum-speech-duration) at merge gap 1 s, measured with torch 2.15.0.
+- The stem has as many samples as the original audio and is quieter: mean volume -41.5 dB against -27.0 dB, peak -6.4 dB against -2.4 dB (`ffmpeg -i FILE -vn -ac 1 -ar 16000 -af volumedetect -f null -`). Whether the level affects the counts was not tested.
+- The separation took 1047.5 s for the 150 s (`wall_seconds`, 419 s per audio minute), with a peak host RSS of 2.24 GiB and no error.
+
+Limits of this evidence: one clip with an [unchecked annotation](vocalizations.md#sources-of-the-current-annotation) (11 of 12 cues ambiguous), VAD only (no ASR), default settings only, and nobody listened to the stem. No pipeline code, default or config changed.
