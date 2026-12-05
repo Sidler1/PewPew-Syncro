@@ -1031,6 +1031,23 @@ def test_ct2_batched_pipeline_fills_words_within_their_span(monkeypatch):
     assert segments == [Segment(90.12345, 95.0, "a b", words=(Word(90.12345, 91.0, " a"), Word(91.0, 95.0, " b")))]
 
 
+@pytest.mark.parametrize("batch_size", [1, 4])
+def test_ct2_times_are_plain_floats_with_numpy_word_times(monkeypatch, batch_size):
+    """faster-whisper returns numpy times with word timestamps; counts made from them cannot be written as JSON."""
+    np = pytest.importorskip("numpy")
+    start, end = np.float64(10.5), np.float64(11.5)
+    words = ct2_words((start, end, " a"))
+    if batch_size == 1:
+        fake_faster_whisper(monkeypatch, [(start - 10, end - 10, "a", words)])
+    else:
+        fake_batched_pipeline(monkeypatch, [(start, end, "a", {"words": words})])
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=batch_size, asr_split_at_gaps=True)
+    audio = [0.0] * asr.SAMPLE_RATE * 30
+    (segment,) = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), audio, [(10.0, 16.0)], config)
+    (word,) = segment.words
+    assert [type(time) for time in (segment.start, segment.end, word.start, word.end)] == [float] * 4
+
+
 @pytest.mark.parametrize(
     "words, kept",
     [
