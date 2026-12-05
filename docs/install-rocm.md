@@ -5,7 +5,7 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 | Part | Version | Provided by |
 | --- | --- | --- |
 | amdgpu kernel driver | 31.70.0 or 31.60.0 (ROCm 10.2 matrix) | system |
-| PyTorch + ROCm runtime | torch 2.15.0, torchaudio 2.11.1, ROCm 7.14.1 (`rocm7.14` wheels) | `uv sync --extra <extra>` |
+| PyTorch + ROCm runtime | torch 2.15.0, torchaudio 2.11.1, ROCm 7.14.1 (`rocm7.14` wheels) | `uv sync --extra rocm` |
 | Python | 3.12 | uv downloads it |
 | ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
 | Ollama | 0.40.19 or newer, with the ROCm archive | system |
@@ -13,7 +13,7 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 
 The ctranslate2 ASR backend is NVIDIA-only; on ROCm, speech recognition always uses transformers (see [usage.md](usage.md#asr-backend)).
 
-Target: Ubuntu 24.04. Choose `<extra>` from the table in [section 2](#2-uv-and-the-python-packages).
+Target: Ubuntu 24.04. Choose `rocm` from the table in [section 2](#2-uv-and-the-python-packages).
 
 ## Network access during setup
 
@@ -63,12 +63,12 @@ The `rocm`, `rocm-gfx110x` and `cuda` extras exclude each other. Each ROCm extra
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv sync --extra <extra>
+uv sync --extra rocm
 ```
 
 This installs Python 3.12, torch with the ROCm 7.14.1 runtime and the bundled ffmpeg. The download is several GB. The torch, ROCm SDK and device wheels come from the PyTorch index `https://download.pytorch.org/whl/rocm7.14`, which links the ROCm wheels hosted at `repo.amd.com`. `uv.lock` is committed, so versions are reproducible.
 
-Run every command with the extra, for example `uv run --extra <extra> …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra <extra>`.
+Run every command with the extra, for example `uv run --extra rocm …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra rocm`.
 
 ## 3. Ollama
 
@@ -98,9 +98,9 @@ To use another model, see [usage.md](usage.md#models).
 ## 5. Verify
 
 ```bash
-uv run --extra <extra> python -c "import torch; print(torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
+uv run --extra rocm python -c "import torch; print(torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
 ollama list
-uv run --extra <extra> pewpew-syncro --help
+uv run --extra rocm pewpew-syncro --help
 ```
 
 The first command must print a HIP version, `True` and your GPU architecture (for example `gfx1201`). `ollama list` must show `qwen3.5:9b` and `translategemma:4b`. When you process a video, ffmpeg and Ollama are checked before any work starts; see [Troubleshooting](usage.md#troubleshooting).
@@ -108,7 +108,7 @@ The first command must print a HIP version, `True` and your GPU architecture (fo
 ## 6. Download the models
 
 ```bash
-uv run --extra <extra> pewpew-syncro-fetch-models
+uv run --extra rocm pewpew-syncro-fetch-models
 ```
 
 This downloads the Whisper models of both presets from Hugging Face (whisper-large-v3: about 3.1 GB, whisper-large-v3-turbo: about 1.6 GB; the ctranslate2 models are skipped because faster-whisper is not installed on ROCm) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
