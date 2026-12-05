@@ -53,11 +53,14 @@ _CT2_REPOS = {"large-v3": "Systran/faster-whisper-large-v3", "large-v3-turbo": "
 
 
 def _video_times(timestamp: tuple[float, float | None], offset: float, span_end: float) -> tuple[float, float]:
-    """A span-relative (start, end) in video time, clamped to the span end; a missing end is the span end."""
+    """A span-relative (start, end) in video time, clamped to the span end; a missing end is the span end.
+
+    Returns plain floats: faster-whisper's word timestamps are numpy values, which spread into the bench report.
+    """
     start, end = timestamp
     start = min(offset + start, span_end)
     end = span_end if end is None else min(offset + end, span_end)
-    return start, max(end, start, offset)
+    return float(start), float(max(end, start, offset))
 
 
 def to_segments(chunks: list[dict], offset: float, span_end: float) -> list[Segment]:
