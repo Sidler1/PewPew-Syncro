@@ -41,7 +41,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync --extra cuda
 ```
 
-This installs Python 3.12, torch with CUDA 13.2 and the bundled ffmpeg. The `cuda` and `rocm` extras exclude each other.
+This installs Python 3.12, torch with CUDA 13.2 and the bundled ffmpeg. The `cuda`, `rocm`, `rocm-gfx110x`, `separation-rocm` and `separation-cpu` extras exclude each other: only one of them can be installed in a `.venv` at a time.
 
 Run every command with the extra: `uv run --extra cuda …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra cuda`.
 
