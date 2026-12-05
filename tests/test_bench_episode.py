@@ -1,0 +1,145 @@
+import json
+import wave
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from test_bench import fake_meter, offload_meter
+
+from pewpew_syncro import pipeline as pipeline_module
+from pewpew_syncro.benchmarks import bench
+from pewpew_syncro.steps import asr, ffmpeg, sections, translate
+from pewpew_syncro.steps.base import Segment, TranslateStats
+
+STEPS = ["extract_audio", "transcribe", "write_source_srt", "translate", "write_srt", "mux_subtitles"]
+REFERENCE_KEYS = {"cer", "chrf", "cer_comparable", "timing", "unmatched_cues", "vocalization"}
+
+
+@pytest.fixture
+def episode(tmp_path, monkeypatch):
+    """A video file and the real pipeline with ffmpeg, the models, Ollama and the machine probes faked."""
+
+    def run_ffmpeg(args):
+        out = Path(args[-1])
+        if out.suffix != ".wav":
+            out.write_bytes(b"mkv")
+            return
+        with wave.open(str(out), "wb") as audio:  # 10 s
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(1000)
+            audio.writeframes(b"\0\0" * 10_000)
+
+    def translated(self, context):
+        lines = [replace(segment, text="Hallo") for segment in context.segments]
+        return replace(context, translated_segments=lines, translate_stats=TranslateStats(1, 0, 0, 1))
+
+    for name in ("check_ffmpeg", "check_asr_model", "check_ollama", "free_ollama_vram"):
+        monkeypatch.setattr(pipeline_module, name, lambda *args: "ffmpeg")
+    monkeypatch.setattr(ffmpeg, "check_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(ffmpeg, "probe_listing", lambda *args: "")
+    monkeypatch.setattr(ffmpeg, "run_ffmpeg", run_ffmpeg)
+    monkeypatch.setattr(sections, "check_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(sections, "read_chapters", lambda *args: {"chapters": []})
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * (asr.SAMPLE_RATE * 10))
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0)])
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: object())
+    monkeypatch.setattr(asr, "_transcribe", lambda *args: [Segment(1.0, 4.0, "こんにちは")])
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+    monkeypatch.setattr(translate.Translate, "run", translated)
+    monkeypatch.setattr(bench, "CLIPS_DIR", tmp_path / "no-clips")  # no clip, so no reference
+    monkeypatch.setattr(bench, "vram_meter", fake_meter({"transcribe": 5 * bench.GIB, "translate": 6 * bench.GIB}))
+    monkeypatch.setattr(bench, "collect_system_info", lambda host=None, ollama=True: {})
+    monkeypatch.setattr(bench, "backend_info", lambda config: {})
+    video = tmp_path / "ep01.mp4"
+    video.write_bytes(b"video")
+    return video
+
+
+def run_episode(video, capsys, *args):
+    code = bench.main(["--episode", str(video), "--output", str(video.parent / "out.json"), *args])
+    return code, capsys.readouterr().out
+
+
+def reports_in(block):
+    return [json.loads(line) for line in block.splitlines() if line.startswith('{"timestamp"')]
+
+
+def keys_of(value):
+    if not isinstance(value, dict):
+        return set()
+    return set(value).union(*(keys_of(item) for item in value.values()))
+
+
+def test_both_presets_run_the_whole_pipeline_without_references(episode, capsys):
+    code, out = run_episode(episode, capsys)
+    assert code == 0
+    assert "status: ok" in out
+    assert [report["settings"]["preset"] for report in reports_in(out)] == ["fast", "best"]
+    for preset in ("fast", "best"):
+        folder = episode.parent / f"out-{preset}"
+        assert {"ep01.ja.srt", "ep01.de.srt", "ep01.de.mkv"} <= {path.name for path in folder.iterdir()}
+        assert "こんにちは" in (folder / "ep01.ja.srt").read_text(encoding="utf-8")
+        assert "Hallo" in (folder / "ep01.de.srt").read_text(encoding="utf-8")
+        report = json.loads((episode.parent / f"out-{preset}.json").read_text(encoding="utf-8"))
+        assert list(report["total"]["steps"]) == STEPS
+
+
+def test_the_report_has_runtimes_and_memory_but_no_scores(episode, capsys):
+    code, out = run_episode(episode, capsys, "--preset", "fast")
+    assert code == 0
+    assert "CER" not in out and "chrF" not in out
+    (report,) = reports_in(out)
+    assert not REFERENCE_KEYS & keys_of(report)
+    assert (report["mode"], report["episode"]) == ("episode", "ep01.mp4")
+    total = report["total"]
+    assert report["clips"] == {"ep01": total}
+    assert total["audio_seconds"] == 10.0
+    assert total["seconds"] >= 0 and "total" in total["realtime"]
+    assert all("seconds" in step and "vram_gib" in step for step in total["steps"].values())
+    assert [total["steps"][name]["vram_gib"] for name in ("transcribe", "translate")] == [5.0, 6.0]
+    assert report["offload"] is False and total["steps"]["translate"]["offload"] is False
+    rows = [line.split() for line in out.splitlines()]
+    summary = next(i for i, line in enumerate(rows) if line[:2] == ["Preset", "audio_s"])
+    assert "rt_total" in rows[summary]
+    assert (rows[summary + 1][:2], rows[summary + 1][-3:]) == (["fast", "10.0"], ["5.00", "6.00", "no"])
+    assert [row[1] for row in rows if row[:1] == ["ep01"] and row[1:2] and row[1] in (*STEPS, "total")] == [*STEPS, "total"]
+
+
+@pytest.mark.parametrize(("extra", "code"), [([], 0), (["--fail-over-limit"], 1)])
+@pytest.mark.parametrize("meter", [fake_meter({"transcribe": 9 * bench.GIB}), offload_meter(10, 6)], ids=["limit", "offload"])
+def test_fail_over_limit_fails_the_episode_run(episode, capsys, monkeypatch, meter, extra, code):
+    monkeypatch.setattr(bench, "vram_meter", meter)
+    exit_code, out = run_episode(episode, capsys, "--preset", "fast", *extra)
+    assert exit_code == code
+    (report,) = reports_in(out)
+    assert report["over_limit"] or report["offload"]
+    assert "Warning:" in out
+
+
+def test_a_failing_step_is_reported_as_a_failed_episode(episode, capsys, monkeypatch):
+    def broken(self, context):
+        raise translate.TranslationError("model gone")
+
+    monkeypatch.setattr(translate.Translate, "run", broken)
+    code, out = run_episode(episode, capsys, "--preset", "fast")
+    assert code == 1
+    assert "status: completed with failed clips" in out
+    assert "failed fast/ep01: model gone" in out
+    assert reports_in(out)[0]["total"] is None
+
+
+@pytest.mark.parametrize("other", [["--asr-only"], ["--translate-only"], ["--vad-only"], ["--glossary"], ["--clips", "a"]])
+def test_episode_excludes_the_clip_options(episode, capsys, other):
+    with pytest.raises(SystemExit) as stopped:
+        run_episode(episode, capsys, *other)
+    assert stopped.value.code == 2
+    assert "--episode" in capsys.readouterr().err
+
+
+def test_a_missing_episode_file_is_a_usage_error(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--episode", str(tmp_path / "none.mkv")])
+    assert stopped.value.code == 2
+    assert "file not found" in capsys.readouterr().err
