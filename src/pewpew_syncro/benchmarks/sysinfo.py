@@ -25,6 +25,7 @@ ENV_VARS = (
 )
 ROCM_VERSION_FILE = Path("/opt/rocm/.info/version")
 _GIB = 1024**3
+_MAX_MODIFIED = 10
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> str:
@@ -38,11 +39,21 @@ def _torch():
     return torch
 
 
-def _git_commit() -> str:
+def _modified_paths(porcelain: str) -> str:
+    """The paths in `git status --porcelain` output, capped; a rename counts as its new path."""
+    # Split on whitespace, not on columns: `_run` strips the leading blank of the first status code.
+    paths = [line.split(maxsplit=1)[1].split(" -> ")[-1] for line in porcelain.splitlines()]
+    if len(paths) > _MAX_MODIFIED:
+        paths[_MAX_MODIFIED:] = [f"+{len(paths) - _MAX_MODIFIED} more"]
+    return ", ".join(paths)
+
+
+def _git_state() -> tuple[str, str]:
+    """Return (short commit, modified tracked files); the latter is empty for a clean tree."""
     here = Path(__file__).resolve().parent
     sha = _run(["git", "rev-parse", "--short", "HEAD"], here)
-    dirty = _run(["git", "status", "--porcelain", "--untracked-files=no"], here)
-    return f"{sha}-dirty" if dirty else sha
+    modified = _modified_paths(_run(["git", "status", "--porcelain", "--untracked-files=no"], here))
+    return (f"{sha}-dirty" if modified else sha), modified
 
 
 def _gpu() -> tuple[str, str]:
@@ -116,6 +127,7 @@ def _probe(fn: Callable[[], str]) -> str:
 def collect_system_info(ollama_host: str | None = None, ollama: bool = True) -> dict[str, str]:
     """Collect the facts a bench report needs; never raises, undetectable values are "unknown".
 
+    The key "modified" is present only for a dirty commit.
     With `ollama` False the server is not asked for its version.
     """
     host = ollama_host or os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST
@@ -123,8 +135,13 @@ def collect_system_info(ollama_host: str | None = None, ollama: bool = True) -> 
         gpu = _gpu()
     except Exception:
         gpu = (UNKNOWN, UNKNOWN)
+    try:
+        commit, modified = _git_state()
+    except Exception:
+        commit, modified = UNKNOWN, ""
     return {
-        "commit": _probe(_git_commit),
+        "commit": commit,
+        **({"modified": modified} if modified else {}),
         "date": _probe(lambda: datetime.now().astimezone().isoformat(timespec="seconds")),
         "gpu": gpu[0],
         "vram_total": gpu[1],

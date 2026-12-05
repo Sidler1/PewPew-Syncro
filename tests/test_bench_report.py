@@ -95,6 +95,15 @@ def test_normal_run_prints_one_block_with_all_fields_and_the_presets_doc_columns
     assert PRESETS_DOC.read_bytes() == doc_before
 
 
+def test_modified_files_follow_the_commit_line_only_for_a_dirty_commit():
+    dirty = {**SYSTEM, "commit": "abc1234-dirty", "modified": "a.py, b.py"}
+    vad = {"clips": {}, "total": [], "skipped": {}, "failed": {}}
+    for render in (lambda s: bench.render_report(s, []), lambda s: bench.render_vad_report({**vad, "system": s})):
+        lines = render(dirty).splitlines()
+        assert lines[lines.index("commit: abc1234-dirty") + 1] == "modified: a.py, b.py"
+        assert "modified:" not in render(SYSTEM)
+
+
 @pytest.mark.parametrize(("extra", "code"), [([], 0), (["--fail-over-limit"], 1)])
 def test_offload_is_warned_in_the_block_and_fails_only_with_fail_over_limit(tmp_path, monkeypatch, capsys, extra, code):
     meter = offload_meter(10, 6)
