@@ -132,6 +132,20 @@ def test_negative_translation_context_is_rejected():
         Config(input_video=Path("clip.mp4"), translation_context=-1)
 
 
+def test_translation_context_mode_is_translated_by_default_and_set_by_cli():
+    parser = build_parser()
+    assert config_from_args(parser.parse_args(["clip.mp4"])).translation_context_mode == "translated"
+    args = parser.parse_args(["clip.mp4", "--translation-context-mode", "source"])
+    assert config_from_args(args).translation_context_mode == "source"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["clip.mp4", "--translation-context-mode", "both"])
+
+
+def test_unknown_translation_context_mode_is_rejected():
+    with pytest.raises(ValueError, match="translation_context_mode 'both'.*source"):
+        Config(input_video=Path("clip.mp4"), translation_context_mode="both")
+
+
 def test_asr_redecode_is_off_by_default_and_set_by_cli():
     parser = build_parser()
     assert Config(input_video=Path("clip.mp4")).asr_redecode is False
