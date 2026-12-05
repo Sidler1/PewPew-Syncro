@@ -11,6 +11,20 @@ Why the [bench CER](bench.md#cer) of `priest-of-darkness-fight-1936` and `sister
 
 Neither CER says much about recognition quality until a Japanese speaker has checked the references, first at 24 to 27 s, 44.5 to 50.5 s and 98 to 100 s of the quiet clip.
 
+## Action taken
+
+Both clips are [not comparable on CER](clips.md#not-comparable-on-cer): the bench still measures them but leaves them out of the `TOTAL` CER. The hallucination filter is unchanged. The identified hallucinations are one stock thanks and one loop on one clip, judged without listening, and the bare thanks is also normal speech.
+
+**Re-run of the two clips** with the marks (commit `42aa808`, the first command under [Run](#run), same machine and settings):
+
+| CER | Before | After |
+| --- | --- | --- |
+| priest-of-darkness-fight-1936 | 1.403 | 1.403, marked `*` |
+| sisters-gion-quiet-1936 | 0.809 | 0.809, marked `*` |
+| TOTAL of this run | 0.929 | `n/a`: no comparable clip |
+
+**`TOTAL` over the five fetched clips.** Before: 0.4227 ([CPU int8 run](vad-sweep.md#per-run) at `58bb3f6`; the ASR step has not changed up to the re-run). After, over the other three clips: **at most 0.323, derived and not measured.** It adds up the per-clip errors of that run (CER times reference characters: 141 of 338, 61 of 247 and 211 of 695, together 413 of 1280). The bench aligns the concatenated texts, which can only find as many errors or fewer. The three clips were not run again, because their sources (3.4 GB) downloaded too slowly. The fall comes from leaving clips out, not from better recognition.
+
 ## Run
 
 | | |
