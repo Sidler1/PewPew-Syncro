@@ -55,7 +55,7 @@ The measurement of lost speech lines is kept: the speech false-drop rate (source
 
 ## Alpha acceptance run
 
-One [episode run](bench.md#episode-runs) of both presets on a whole 24-minute anime episode, for the [alpha acceptance](../alpha-acceptance.md). The values are taken from the founder's report block, which is not kept in the repository. An episode run has no references, so the output is not scored.
+One [episode run](bench.md#episode-runs) of both presets on a whole 24-minute anime episode, for the [alpha acceptance](../alpha-acceptance.md). The values are taken from the founder's report block, [bench_episode_20261205.md](bench_episode_20261205.md). An episode run has no references, so the output is not scored.
 
 - Date: 2026-12-05 (report time 19:41:25 +01:00)
 - Commit: `7849865`
