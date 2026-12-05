@@ -30,7 +30,7 @@ A mismatch (`size ... differs`, `SHA-1 ... differs` or `SHA-256 ... differs` in 
 
 The reference subtitles of a clip belong in its folder next to the metadata: `benchmarks/clips/<name>/ja.srt` (Japanese) and `de.srt` (German). They are committed, unlike the media. An optional `glossary.txt` there lists names and recurring terms in the [glossary format](../features/glossary.md), with the German side taken from `de.srt`; `pewpew-syncro-bench --glossary` uses it ([bench.md](bench.md)).
 
-To run the pipeline on the fetched clips and score it against these references, see [bench.md](bench.md).
+To run the pipeline on the fetched clips and score it against these references, see [bench.md](bench.md). Why the CER of the fight and quiet clips is so high: [high-cer-clips.md](high-cer-clips.md).
 
 ## Clips
 
