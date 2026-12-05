@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from pewpew_syncro import glossary, skip
-from pewpew_syncro.config import ASR_BACKENDS, DEFAULT_PRESET, PRESETS, Config
+from pewpew_syncro.config import ASR_BACKENDS, DEFAULT_PRESET, PRESETS, TRANSLATION_CONTEXT_MODES, Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
@@ -49,7 +49,11 @@ def add_model_options(parser: argparse.ArgumentParser, several_presets: bool = F
     parser.add_argument("--translation-model", help="Ollama model tag (default: from the preset)")
     parser.add_argument(
         "--translation-context", type=int, default=defaults.translation_context, metavar="N",
-        help="earlier translated lines passed to the translator as context (default: %(default)s)",
+        help="earlier lines passed to the translator as context (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--translation-context-mode", choices=TRANSLATION_CONTEXT_MODES, default=defaults.translation_context_mode,
+        help="context lines with their translations or source lines only (default: %(default)s)",
     )
     parser.add_argument(
         "--asr-backend", choices=ASR_BACKENDS, default=defaults.asr_backend,
@@ -80,6 +84,7 @@ def model_options(args: argparse.Namespace) -> dict[str, object]:
         "asr_batch_size": args.asr_batch_size,
         "translation_model": args.translation_model,
         "translation_context": args.translation_context,
+        "translation_context_mode": args.translation_context_mode,
         "asr_backend": args.asr_backend,
         "asr_redecode": args.asr_redecode,
         "asr_split_at_gaps": args.asr_split_at_gaps,

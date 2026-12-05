@@ -25,7 +25,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | Option | Meaning |
 | --- | --- |
 | `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
-| `--asr-backend`, `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--asr-redecode`, `--asr-split-at-gaps`, `--translation-model`, `--translation-context`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
+| `--asr-backend`, `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--asr-redecode`, `--asr-split-at-gaps`, `--translation-model`, `--translation-context`, `--translation-context-mode`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
 | `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold`, `--vad-pad-ms` and `--vad-merge-gap-s` then have no effect. Not together with `--vad-only` |
 | `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
 | `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
@@ -108,7 +108,7 @@ A clip needs no `de.srt`. The report has CER, timing, the [unmatched cues by cau
 - every column of the [translation timings](#translation-timings) table
 - `rt_translate`
 
-In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` are `null`, the `translate` counts are 0 and `steps` has no `translate` entry. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context` and `--glossary` have no effect.
+In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` are `null`, the `translate` counts are 0 and `steps` has no `translate` entry. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context`, `--translation-context-mode` and `--glossary` have no effect.
 
 ## VAD-only sweep
 

@@ -22,7 +22,8 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--asr-beams` | preset | Whisper beams; 1 is greedy. Higher values cost much more VRAM |
 | `--asr-batch-size` | preset | Speech spans decoded at once; raise only with spare VRAM |
 | `--translation-model` | preset | Ollama model tag |
-| `--translation-context` | `0` | Earlier translated lines passed to the translator as context, see [Translation context](#translation-context) |
+| `--translation-context` | `0` | Earlier lines passed to the translator as context, see [Translation context](#translation-context) |
+| `--translation-context-mode` | `translated` | `translated`: context lines with their translations; `source`: source lines only |
 | `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
 | `--asr-redecode` | off | `ctranslate2` with batch size 2 or more: decode spans that fail a hallucination guard again, see [Batch size on ctranslate2](#batch-size-on-ctranslate2) |
 | `--asr-split-at-gaps` | off | Decode word timestamps and split segments at silent gaps, see [Word timestamps](#word-timestamps) |
@@ -154,9 +155,16 @@ uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 
 ### Translation context
 
-`--translation-context N` (`Config.translation_context`, also a [benchmark](benchmarks/bench.md) option) passes the N lines before a request, with their translations, to the translation model. The default is `0` for both presets: no earlier lines are sent. N must not be negative. The web interface always uses the default.
+`--translation-context N` (`Config.translation_context`, also a [benchmark](benchmarks/bench.md) option) passes the N lines before a request to the translation model. The default is `0` for both presets: no earlier lines are sent. N must not be negative. The web interface always uses the default.
 
-It is off because in the measurements of 2026-12-03 3 lines scored a lower total chrF than off (`best` 54.61 against 55.90, `fast` 51.40 against 51.90), and with them `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). Off does not reach the 56.82 of `best` with the earlier code, which sent only the preceding Japanese lines. Set N above 0 to measure it again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
+`--translation-context-mode` (`Config.translation_context_mode`, also a benchmark option) chooses what is sent for these lines; it has no effect with N `0`:
+
+- `translated` (default): each line with the translation it got, as `japanese = translation` below `Previous lines (already translated, do not repeat):`.
+- `source`: only the Japanese lines, below `Previous lines (for context only, do not translate):`.
+
+In both modes only the lines of the request are numbered and translated.
+
+It is off because in the measurements of 2026-12-03 3 lines in `translated` mode scored a lower total chrF than off (`best` 54.61 against 55.90, `fast` 51.40 against 51.90), and with them `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). 3 lines in `source` mode (2026-12-05) did not beat off either (`best` 55.58 against 55.90, `fast` 51.87 against 51.90), and `best` made the same error with them. Off does not reach the 56.82 of `best` with the earlier code, which numbered the preceding Japanese lines along with each batch; that is not the `source` mode. Set N above 0 to measure again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
 
 ### Larger translation model
 
