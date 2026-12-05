@@ -32,6 +32,17 @@ The reference subtitles of a clip belong in its folder next to the metadata: `be
 
 To run the pipeline on the fetched clips and score it against these references, see [bench.md](bench.md).
 
+## Not comparable on CER
+
+`"cer_comparable": false` in a clip's `metadata.json` keeps the clip out of the bench [TOTAL CER](bench.md#cer); its own CER is still measured and marked with `*`. A missing key means `true`.
+
+| Clip | Why |
+| --- | --- |
+| `sisters-gion-quiet-1936` | Most of the analysed errors lie on the reference side: mainly text the reference probably lacks, and some differences of writing only |
+| `priest-of-darkness-fight-1936` | The reference is an unchecked draft of 62 characters with 11 of 12 cues flagged uncertain, so a few segments move the CER far; no error class dominates |
+
+The evidence is in [high-cer-clips.md](high-cer-clips.md); nobody has listened to the audio. Remove the key once a Japanese speaker has checked and corrected the clip's `ja.srt`.
+
 ## Clips
 
 | Name | Source | Length | Role |
