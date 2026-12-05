@@ -864,11 +864,11 @@ The VAD loses one or two cues less, but the total CER rises by about 0.05 and 5 
 
 **The result is not too close to call, so no GPU run on the threshold is pending.** Both passes of each setting gave the same CER, and both lower values fail the same condition.
 
-Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)); and not every clip is worse (`mr-thank-you-1936` improves at both values). `vad_pad_ms` was not run end to end and stays at 30.
+Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)); and not every clip is worse (`mr-thank-you-1936` improves at both values). `vad_pad_ms` was run end to end later: [the default stays 30](#decision-the-default-stays-vad_pad_ms--30).
 
 ## CPU int8: VAD padding
 
-End-to-end ASR with `vad_pad_ms` 30 (the default), 200 and 400. The limits of the [threshold decision](#decision-the-default-stays-vad_threshold--05), written before these runs, still say that `vad_pad_ms` was not run end to end. **CPU int8 numbers from the `ctranslate2` backend, not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)). `dbz-goku-vs-vegeta` was not run: its local, copyrighted video is not in its clip folder ([clips.md](clips.md)).
+End-to-end ASR with `vad_pad_ms` 30 (the default), 200 and 400. **CPU int8 numbers from the `ctranslate2` backend, not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)). `dbz-goku-vs-vegeta` was not run: its local, copyrighted video is not in its clip folder ([clips.md](clips.md)).
 
 | | |
 | --- | --- |
@@ -961,4 +961,21 @@ CER, unmatched cues, deviations and filter counts were the same in both passes. 
 - **The lower false-drop at 400 is one line without its words:** `ここで消えた！` is overlapped by `どうもいいね`.
 - **Decode time fell with fewer windows,** by about 19 % at 200 and 28 % at 400 (means of the two passes), although the windows cover more audio. The machine was shared.
 
-Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; values between and above these were not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)) and nobody listened to the audio. These runs change no setting: `Config.vad_pad_ms` is 30.
+### Decision: the default stays `vad_pad_ms = 30`
+
+The rule: raise the value to 200 or 400 only if, in both passes, neither the bench `TOTAL` CER nor the speech-only CER over all five clips rises, and the mean start and end deviations do not get worse. If the two CER totals disagree, the CER counts as risen. **Neither value meets it:**
+
+| Against 30, both passes | 200 | 400 |
+| --- | --- | --- |
+| CER, bench `TOTAL` (30: 0.3203) | 0.3063, falls | 0.3102, falls |
+| CER, speech only, all five clips (30: 0.4227) | 0.4189, falls | 0.4309, rises |
+| Start deviation, mean (30: 0.718 s) | 0.682, better | 0.759, worse |
+| End deviation, mean (30: 0.730 s) | 0.736, worse | 0.754, worse |
+
+- **400 fails** on the five-clip CER, which counts although the bench `TOTAL` falls, and on both deviations.
+- **200 misses narrowly,** only on the mean end deviation, by 0.006 s. Its CER gains are small (0.004 over five clips) and two clips get worse.
+- **Padding also did not do what it was tried for:** no cue is recovered from the VAD, and 18 (200) or 19 (400) instead of 11 cues end up without a segment. The deviations leave these cues out. The shorter decode time on this path is not part of the rule.
+
+Because 200 misses so narrowly and only one backend on a CPU was run, a [GPU run of 200 against 30](presets.md#pending) is pending. `Config.vad_pad_ms` stays 30.
+
+Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; values between and above these were not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)) and nobody listened to the audio.
