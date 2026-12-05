@@ -164,14 +164,10 @@ uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 
 #### Expandable segments
 
-`pewpew-syncro`, `pewpew-syncro-web` and `pewpew-syncro-bench` set `PYTORCH_CUDA_ALLOC_CONF` (CUDA) and `PYTORCH_HIP_ALLOC_CONF` (ROCm) to `expandable_segments:True` before torch is loaded. This lets PyTorch's caching allocator grow its segments instead of leaving unusable slivers in them. The default applies only when you have set neither of the two nor the generic `PYTORCH_ALLOC_CONF`. To override it, set one of them yourself, to an empty value or to your own options; the app then changes none of them, so add `expandable_segments:True` to your options if you want to keep it. To turn it off: `PYTORCH_ALLOC_CONF=expandable_segments:False`. No platform is left out: CUDA and ROCm both get the default. The benchmark report lists the variables under its environment variables. The `ctranslate2` backend does not allocate through PyTorch, so do not expect an effect on its decoding.
+`pewpew-syncro`, `pewpew-syncro-web` and `pewpew-syncro-bench` set no option of PyTorch's caching allocator. `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and `PYTORCH_HIP_ALLOC_CONF` reach PyTorch as you set them in your environment, and the benchmark report lists them under its environment variables.
 
-Support in the pinned torch 2.15.0:
-
-- **CUDA:** the [CUDA notes](https://github.com/pytorch/pytorch/blob/v2.15.0/docs/source/notes/cuda.md) document `expandable_segments` (marked experimental) for `PYTORCH_ALLOC_CONF` and its alias `PYTORCH_CUDA_ALLOC_CONF`.
-- **ROCm:** expandable segments were enabled in [PyTorch 2.12.0](https://github.com/pytorch/pytorch/releases/tag/v2.12.0). The 2.15.0 documentation does not name `PYTORCH_HIP_ALLOC_CONF`.
-
-Not verified: nothing was run on a GPU, so neither that the wheels accept the setting nor its effect on peak VRAM or runtime is measured, and Windows was not checked. The [preset measurements](benchmarks/presets.md) were taken without it, so the batch sizes above do not account for it; `best` stays at batch 4 while its [batch 8 measurement with the setting](benchmarks/presets.md#pending-best-at-batch-8-with-expandable-segments) is pending.
+- **ROCm:** do not enable expandable segments. With `expandable_segments:True` the transcribe step crashed on an AMD Radeon RX 9070 (`HSA_STATUS_ERROR_EXCEPTION` in `index_elementwise_kernel`); with `expandable_segments:False` both presets ran ([`best`](benchmarks/bench_best_20261205.md), [`fast`](benchmarks/bench_fast_20261205.md)).
+- **CUDA:** not measured. The [CUDA notes](https://github.com/pytorch/pytorch/blob/v2.15.0/docs/source/notes/cuda.md) of the pinned torch 2.15.0 document `expandable_segments` as experimental.
 
 ## Models
 
