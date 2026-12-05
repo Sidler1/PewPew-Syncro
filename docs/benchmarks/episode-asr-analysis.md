@@ -1,0 +1,86 @@
+# ASR speed: episode against clips
+
+Why speech recognition with `best` took about 3 times as long per audio second (about 4 times in decoding alone) on the episode of the [alpha acceptance run](presets.md#alpha-acceptance-run) as on the clips of [Baseline Stage 1](presets.md#baseline-stage-1). Analysis of existing figures only; nothing was run for it.
+
+**Result:** model load is not the cause. The extra time is in decoding. The most likely main cause is extra decoding work that depends on the audio, above all the temperature fallback (low to moderate confidence; it was not counted).
+
+## Sources
+
+- Clips: the report blocks [`best`](bench_best_20261205.md) and [`fast`](bench_fast_20261205.md), commit `eea346d`, 945.4 s in six clips.
+- Episode: the founder's report block, which is not kept in the repository, commit `7849865`, 1422.1 s. `steps/asr.py` and `config.py` are the same in both commits.
+- Both: RX 9070, `transformers` backend, same torch, 1 beam, batch 4 (`best`) and 8 (`fast`). One run each. The clip run set `PYTORCH_ALLOC_CONF=expandable_segments:False`, the episode run set no allocator variable.
+
+## Figures
+
+| | `best` clips | `best` episode | `fast` clips | `fast` episode |
+| --- | --- | --- | --- | --- |
+| Audio (s) | 945.4 | 1422.1 | 945.4 | 1422.1 |
+| ASR step (s) | 62.6 | 286.8 | 37.8 | 143.6 |
+| ASR load (s) | 10.9 (6 loads) | 2.3 (1 load) | 6.3 (6 loads) | 16.9 (1 load) |
+| ASR decode (s) | 46.8 | 277.9 | 26.6 | 107.1 |
+| Rest of the ASR step (s) | 4.9 | 6.6 | 4.9 | 19.6 |
+| Realtime factor, decode (`rt_transcribe`) | 20.2 | 5.1 | 35.6 | 13.3 |
+| Realtime factor, total (`rt_total`) | 8.9 | 4.1 | 13.6 | 8.0 |
+| Decode seconds per audio second | 0.050 | 0.195 | 0.028 | 0.075 |
+| ASR filter, dropped / shortened | 2 / 2 | 3 / 1 | 13 / 2 | 4 / 1 |
+| ASR guards, silence dropped / redecoded | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| VAD window seconds | 401.0 | unknown | 401.0 | unknown |
+| Decode seconds per VAD window second | 0.117 | unknown, at least 0.195 | 0.066 | unknown, at least 0.075 |
+| Total (s) | 106.7 | 346.0 | 69.3 | 178.3 |
+
+- Per audio second the episode took 3.05 times (`best`) and 2.53 times (`fast`) as long in the ASR step, and 3.95 and 2.68 times as long in decoding.
+- The guard counts exist only for the batched `ctranslate2` path ([Tables](bench.md#tables)). With `transformers` they are always 0 and say **nothing about temperature fallback**.
+- VAD window seconds are the merged spans handed to Whisper, silent gaps up to 1 s included. They are not from the baseline run but from VAD-only runs with the same VAD settings: 360.2 s for the five public clips ([CPU sweep](vad-sweep.md#cpu-vad-minimum-speech-duration)) and 40.8 s for [`dbz-goku-vs-vegeta`](vad-sweep.md#result-dbz-goku-vs-vegeta), 64 windows in total. Pure speech seconds without the merged gaps are not known for all six clips.
+- The lower bounds for the episode assume that the windows covered all of its 1422.1 s.
+
+## Model load: ruled out
+
+- `best` loaded in 2.3 s on the episode, 0.7 % of 346.0 s. Without any load it would still take 343.7 s. The six loads of the clips took 10.9 s, so loading weighs more on the clips, not less.
+- `fast` loaded in 16.9 s (9.5 % of 178.3 s). The first load of a run includes importing the ASR library, and `fast` ran first. The load is not part of the decode figures, and decoding alone is already 2.68 times the clip rate.
+- At the clip decode rate the episode would decode in 70.4 s (`best`) and 40.0 s (`fast`). The excess is 207.5 s and 67.1 s. For `best` that is more than the whole difference of 185.5 s between the measured total and the clip total scaled to 1422.1 s (160.5 s).
+
+## How decoding spends time
+
+From `steps/asr.py`:
+
+- The VAD spans are at most `MAX_SPAN_SECONDS` (30 s, one Whisper window), merged across gaps up to 1 s within that limit. Each window is one input of the pipeline, decoded in batches of the preset size.
+- `HALLUCINATION_GUARDS` sets `temperature` (0.0, 0.2, 0.4, 0.6, 0.8, 1.0), `compression_ratio_threshold` 1.35 and `logprob_threshold` -1.0. A decode that fails a threshold is repeated at the next temperature, so hard audio can be decoded up to six times. The time of these repeats is inside `asr_decode_s`, and nothing counts them.
+- Weights are `float16` on the GPU in both runs, so precision is no difference.
+- An out-of-memory [batch size fallback](bench.md#asr-batch-size-fallback) would also add decode time. It logs a warning, and the recorded output of the episode run has [none](presets.md#alpha-acceptance-run).
+
+## Cause
+
+**Denser speech alone: unlikely for `best`.** The clip windows cover 42 % of the clip audio, so the episode can be at most 2.4 times as dense in window seconds. Even if its windows covered everything, the clip rate would give 166 s of decoding for `best` (measured 277.9 s) and 94 s for `fast` (measured 107.1 s). This holds only as far as decode time follows window seconds, which it does loosely: among the clips `best` needs 0.05 s per window second on `sisters-gion-1936` and 0.21 s on `humanity-balloons-1937`.
+
+The number of lines gives no sign of a denser episode either. It had 16 translation batches without retries, at most 240 lines of speech or about 10 per audio minute. The 14 batches of the six clips allow 126 to 210 lines, 8 to 13 per minute. More text per line, or more windows, could still be part of the cause.
+
+**Temperature fallback on hard audio: most likely main cause, low to moderate confidence.**
+
+- For: the content alone changes the decode rate several times over among the clips. `best` slowed down more than `fast` (3.95 against 2.68 times) although both get the same VAD windows from the same file (their batch sizes differ, which may play a part).
+- Weak: peak ASR VRAM of `best` rose from 6.12 to 6.68 GiB, which would fit longer decodes, but the allocator setting differed too.
+- Against, or not shown: no fallback was counted. The ASR filter changed no more segments per minute than on the clips, but it only sees the final text, not rejected attempts. Longer decodes without any fallback would look the same in these figures.
+
+**Other:** a generally slower machine is not indicated by translation, which took 0.040 s per audio second with `best` against 0.046 s on the clips (0.035 s without their model loads). That is Ollama, not torch. ASR times on this machine have [differed between days](presets.md#reading-the-runtimes), and the effect of the allocator setting on speed was not measured.
+
+## Unknown
+
+- VAD window count, window seconds and speech seconds of the episode.
+- How many windows fell back, and how often.
+- Characters or tokens decoded on the episode.
+- Whether the opening and ending were [skipped](../usage.md#skipping-opening-and-ending), or sung parts were decoded.
+- Why `fast` spent 19.6 s of its ASR step outside load and decode, against 6.6 s for `best`. Running first may explain it; not checked.
+- The spread between runs.
+
+The subtitle files of the episode run would show how much text it holds, but not the windows or the fallbacks. They were not used here.
+
+## Lever to test
+
+**Shorten the temperature list of `best` from (0.0, 0.2, 0.4, 0.6, 0.8, 1.0) to (0.0, 0.4, 0.8).**
+
+- Goal: `best` under about 300 s on this episode, so at least 46 s less, which is 17 % of its decode time.
+- It halves the most decodes a failing window can get. The saving is **not estimated**: it is small if windows rarely fail or mostly pass at the second attempt.
+- Risk: more windows may keep a bad transcript, so CER can rise.
+- `HALLUCINATION_GUARDS` is shared by both presets and backends, so the change has to be limited to `best` or checked for all of them.
+- Test it as a separate change with the regression bench: no regression against [Baseline Stage 1](presets.md#baseline-stage-1). The clips can show a quality loss, but not whether the episode gets under 300 s.
+
+Not tested.
