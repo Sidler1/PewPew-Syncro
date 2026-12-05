@@ -7,7 +7,7 @@ The criteria and the scope line are quoted from the company direction (Current f
 1. A whole episode runs through without errors.
    - Evidence: open
 2. A fresh install following docs/install-rocm.md works.
-   - Evidence: open
+   - Evidence: [Fresh-install check 2026-12-05](install-rocm.md#fresh-install-check-2026-12-05): steps 2-6 and one episode run succeeded from a new clone with an empty uv cache and new `.venv`. Step 1 was not part of it; the usual Hugging Face and Ollama stores were used, so model downloads from empty were not shown.
 3. Runtime per episode is under about 5 min with `best` and under about 3 min with `fast`.
    - Evidence: 2.7 min in the [`best` bench report](benchmarks/bench_best_20261205.md) and 1.8 min in the [`fast` bench report](benchmarks/bench_fast_20261205.md) per 24-minute episode, [derived](benchmarks/bench.md#realtime-factor) from the bench clips, not measured on a whole episode.
 4. The pipeline's peak VRAM stays under 8 GiB, with no Ollama offload.
