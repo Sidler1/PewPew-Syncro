@@ -4,7 +4,7 @@ State as of 2026-12-05. Candidate and alternatives: [local-ai-stack.md, section 
 
 ## Purpose
 
-A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. Nothing goes into the app pipeline, its `pyproject.toml`, `uv.lock` or default install. The trial lives in its own uv project outside the repository.
+A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are two optional extras in `pyproject.toml` (`separation-rocm`, `separation-cpu`), and the pipeline never imports the trial script [`voice_separation.py`](../../src/pewpew_syncro/benchmarks/voice_separation.py).
 
 ## Candidate
 
@@ -21,9 +21,9 @@ If the trial fails, the fallback named in the research is Demucs `htdemucs_ft`; 
 
 ## Install on ROCm (RX 9070)
 
-The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. The trial therefore uses torch 2.11.0 from the `rocm7.2` index.
+The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda` and `separation-cpu`.
 
-**Checked so far:** the project file below resolves with uv 0.13.13. Its `cpu` extra was installed, and steps 4 and 5 (with `--force_cpu`) ran on a generated 3 s tone, which shows that the commands work, not how well the model separates. The `rocm` extra was resolved but not installed or run. Support of torch 2.11.0+rocm7.2 for gfx1201 is **unverified**; the research only has reports for other torch versions on ROCm 7. [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
+**Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the script ran [on the CPU](#cpu-sandbox-check). `separation-rocm` was resolved but not installed or run. Support of torch 2.11.0+rocm7.2 for gfx1201 is **unverified**; the research only has reports for other torch versions on ROCm 7. [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
 
 Needed first:
 
@@ -32,86 +32,63 @@ Needed first:
 - Disk space and time: the ROCm torch wheel alone is 6.2 GB.
 - The [hosts](#hosts-to-allow).
 
-### 1. Trial project
+Run all commands in the repository root. Always pass the extra to `uv run`: it switches `.venv` to the trial packages, and the next `uv run --extra rocm` switches it back.
 
-Create an empty folder outside the repository, for example `~/voice-separation-trial`, with this `pyproject.toml`:
-
-```toml
-[project]
-name = "voice-separation-trial"
-version = "0"
-requires-python = ">=3.12,<3.13"
-dependencies = ["imageio-ffmpeg==0.8.2"]
-
-[project.optional-dependencies]
-rocm = ["msst[bandit]==0.1.0", "torch==2.11.0", "torchaudio==2.11.0", "triton-rocm==3.6.0"]
-cpu = ["msst[bandit]==0.1.0", "torch==2.11.0", "torchaudio==2.11.0"]
-
-[tool.uv]
-conflicts = [[{ extra = "rocm" }, { extra = "cpu" }]]
-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
-exclude-newer = "2026-12-06T00:00:00Z"
-
-[tool.uv.sources]
-torch = [{ index = "pytorch-rocm72", extra = "rocm" }, { index = "pytorch-cpu", extra = "cpu" }]
-torchaudio = [{ index = "pytorch-rocm72", extra = "rocm" }, { index = "pytorch-cpu", extra = "cpu" }]
-triton-rocm = [{ index = "pytorch-rocm72", extra = "rocm" }]
-
-[[tool.uv.index]]
-name = "pytorch-rocm72"
-url = "https://download.pytorch.org/whl/rocm7.2"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-```
-
-Run all following commands in that folder. Always pass the extra to `uv run`.
-
-### 2. Packages
+### 1. Packages
 
 ```bash
-uv sync --extra rocm
+uv sync --extra separation-rocm
 ```
 
-### 3. Verify the GPU
+### 2. Verify the GPU
 
 ```bash
-uv run --extra rocm python -c "import torch; print(torch.__version__, torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
+uv run --extra separation-rocm python -c "import torch; print(torch.__version__, torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_properties(0).gcnArchName)"
 ```
 
 Expected: `2.11.0+rocm7.2`, a HIP version, `True` and `gfx1201`.
 
-### 4. Weights and config
+### 3. Weights and config
 
-The checksums are those of the files downloaded on 2026-12-05; the release publishes none.
+The checksums are those of the files downloaded on 2026-12-05; the release publishes none. The folder is git-ignored.
 
 ```bash
+mkdir -p benchmarks/media/bandit-plus && (
+cd benchmarks/media/bandit-plus
 base=https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.3
 curl -L --fail -O "$base/model_bandit_plus_dnr_sdr_11.47.chpt" -O "$base/config_dnr_bandit_bsrnn_multi_mus64.yaml"
 sha256sum -c <<'EOF'
 c48284779f7d1258a6527d3aaa18a532d45c1f506e2dcc25d5ab179a8c5e2573  model_bandit_plus_dnr_sdr_11.47.chpt
 c62d316a8ac066b78120f648665b81d33b507d25e2d9096f048ccc1bd91b1a78  config_dnr_bandit_bsrnn_multi_mus64.yaml
 EOF
+)
 ```
 
-### 5. Separate a clip
+### 4. Separate a clip
 
 ```bash
-mkdir -p in
-ffmpeg=$(uv run --extra rocm python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
-"$ffmpeg" -i /path/to/clip.mkv -map 0:a:0 -vn -ac 2 -ar 44100 in/clip.wav   # pick the Japanese track
-uv run --extra rocm msst inference --model_type bandit \
-  --config_path config_dnr_bandit_bsrnn_multi_mus64.yaml \
-  --start_check_point model_bandit_plus_dnr_sdr_11.47.chpt \
-  --input_folder in --store_dir out --device_ids 0
-"$ffmpeg" -i out/clip/music.wav -i out/clip/effects.wav \
-  -filter_complex amix=inputs=2:normalize=0 -c:a pcm_f32le out/clip/background.wav
+uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation INPUT OUTPUT_DIR --start 0 --length 45
 ```
 
-`out/clip/` then holds `speech.wav`, `music.wav`, `effects.wav` and `background.wav` (music plus effects, the track without speech). Without a GPU, use `--extra cpu` everywhere and replace `--device_ids 0` with `--force_cpu`; this is much slower ([earlier CPU run](speaker-diarization.md#78-runtime-and-memory-cpu)).
+`INPUT` is a video or audio file; the Japanese audio track is used, picked as the pipeline picks it. Without `--start` and `--length` (seconds) the whole file is separated. `--model-dir` names another folder with the weights and config. `--cpu`, with `--extra separation-cpu`, runs without a GPU, much slower.
+
+`OUTPUT_DIR` then holds:
+
+- `voice.wav`: the `speech` stem.
+- `rest.wav`: `music` plus `effects`, the track without speech.
+- `trial.json`, also printed:
+
+| Field | Meaning |
+| --- | --- |
+| `audio_seconds`, `wall_seconds` | length of the excerpt; time of `msst inference`, including model loading and writing the stems, without audio extraction and mixing |
+| `seconds_per_audio_minute`, `episode_24min_seconds` | that rate per audio minute and for a 24-minute episode; a short excerpt overstates it, because model loading counts |
+| `device` | `cpu` or the GPU name |
+| `peak_vram_reserved_gib`, `peak_vram_allocated_gib` | torch's `max_memory_reserved` and `max_memory_allocated`; `null` on the CPU. Memory outside torch's allocator is not counted ([Peak VRAM and the limit](../benchmarks/bench.md#peak-vram-and-the-limit)) |
+| `vram_limit_gib`, `vram_within_limit` | the 8 GiB limit and whether the reserved peak is within it; `null` on the CPU |
+| `peak_rss_gib` | peak host memory of the Python process (`ru_maxrss`), without ffmpeg |
+| `error` | `null`, or the exception; the exit status is then 1. A process that the system kills writes no report |
+
+The script sets no allocator variables.
 
 ## Hosts to allow
 
@@ -119,12 +96,12 @@ For the founder: Settings → Sandbox network.
 
 | Needed for | Hosts | Step |
 | --- | --- | --- |
-| Python packages, including the `pesq` source | `pypi.org`, `files.pythonhosted.org` | 2 |
-| torch, torchaudio, triton-rocm | `download.pytorch.org` (index), `download-r2.pytorch.org` (wheel files) | 2 |
-| Weights and config | `github.com`, `release-assets.githubusercontent.com` (redirect target) | 4 |
-| Python 3.12, only if uv has to download it | `releases.astral.sh`; with it blocked, uv 0.13.13 still got Python with the two GitHub hosts open | 2 |
+| Python packages, including the `pesq` source | `pypi.org`, `files.pythonhosted.org` | 1 |
+| torch, torchaudio, triton-rocm | `download.pytorch.org` (index), `download-r2.pytorch.org` (wheel files) | 1 |
+| Weights and config | `github.com`, `release-assets.githubusercontent.com` (redirect target) | 3 |
+| Python 3.12, only if uv has to download it | `releases.astral.sh`; with it blocked, uv 0.13.13 still got Python with the two GitHub hosts open | 1 |
 
-Not needed for these steps: `repo.amd.com` (the resolved packages come only from PyPI and the PyTorch index), `huggingface.co` and `zenodo.org`.
+Not needed for these steps: `repo.amd.com` (the trial extras take packages only from PyPI and the PyTorch index), `huggingface.co` and `zenodo.org`.
 
 ## Licences
 
@@ -140,11 +117,35 @@ The code licences do not cover the weights. Use them for this local trial only, 
 
 ## CPU sandbox check
 
-Pending.
+**CPU only: says nothing about the GPU or about separation quality.** Run on 2026-12-05 in the agent sandbox (20 logical CPUs, `separation-cpu`, torch 2.11.0+cpu). `dbz-goku-vs-vegeta` is only on the founder's machine, so the input was the first 45 s of the [bench clip](../benchmarks/clips.md) `humanity-balloons-1937`:
+
+```bash
+HF_HUB_OFFLINE=1 uv run --extra separation-cpu python -m pewpew_syncro.benchmarks.voice_separation \
+  benchmarks/media/humanity-balloons-1937/clip.mkv benchmarks/results/voice-separation/cpu --start 0 --length 45 --cpu
+```
+
+| Value | Result (CPU only) |
+| --- | --- |
+| Audio | 44.98 s |
+| Wall time | 365.35 s |
+| Per audio minute | 487 s |
+| Extrapolated to a 24-minute episode | 11,697 s (about 3 h 15 min) |
+| Peak host RSS | 1.88 GiB |
+| Peak VRAM | `null` (CPU) |
+| Error | none |
+
+`voice.wav` and `rest.wav` were written and neither is silent. Nobody listened to them.
 
 ## Founder GPU measurement
 
-Pending.
+Pending. On the RX 9070, after steps 1 to 3, with `Vegeta-Vs-Goku.mp4` in its clip folder, on the full clip (195.3 s):
+
+```bash
+uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation \
+  benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4 benchmarks/results/voice-separation/dbz-gpu
+```
+
+Hand over the printed JSON (also in `benchmarks/results/voice-separation/dbz-gpu/trial.json`), also after an error.
 
 ## Founder listening rating
 
