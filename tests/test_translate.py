@@ -157,6 +157,48 @@ def test_context_is_dropped_oldest_first_and_before_glossary_entries():
     assert "Previous lines" not in with_term
 
 
+def source_block(*numbers):
+    lines = "".join(f"t{i}\n" for i in numbers)
+    return f"Previous lines (for context only, do not translate):\n{lines}"
+
+
+def test_source_context_mode_sends_earlier_source_lines_without_translations(monkeypatch):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    result = run_step(
+        [Segment(i, i + 1, f"t{i}") for i in range(20)], translation_context=3, translation_context_mode="source"
+    )
+    first, second = chat_prompts(fake)
+    assert "Previous lines" not in first
+    head, lines = second.split("\n\n\n")
+    assert f"commentary. {source_block(12, 13, 14)}Please translate" in head
+    assert "de:" not in second and "already translated" not in second
+    assert lines == "1. t15\n2. t16\n3. t17\n4. t18\n5. t19"
+    assert [s.text for s in result.translated_segments] == [f"de:t{i}" for i in range(20)]
+    assert result.translate_stats == TranslateStats(batches=2, requests=2)
+
+
+def test_source_context_mode_without_context_lines_adds_no_block(monkeypatch):
+    fake = FakeOllama(monkeypatch, numbered_translation)
+    run_step([Segment(i, i + 1, f"t{i}") for i in range(20)], translation_context_mode="source")
+    assert "Previous lines" not in chat_prompts(fake)[1]
+
+
+def test_source_context_is_dropped_oldest_first_and_before_glossary_entries():
+    previous = [name * 200 for name in ("old", "mid", "new")]
+
+    def prompt(terms=()):
+        result = translate.build_prompt(["a"], "translategemma:12b", "ja", "de", terms, previous_sources=previous)
+        assert len(result) <= translate.INPUT_LIMIT_CHARS
+        return result
+
+    without_terms = prompt()
+    assert "oldold" not in without_terms
+    assert without_terms.index("midmid") < without_terms.index("newnew")
+    with_term = prompt([("term", "x" * 1200)])
+    assert "term = " in with_term
+    assert "Previous lines" not in with_term
+
+
 def test_falls_back_to_single_segments_on_mismatch(monkeypatch):
     def reply(prompt):
         lines = prompt.split("\n\n\n", 1)[1].splitlines()

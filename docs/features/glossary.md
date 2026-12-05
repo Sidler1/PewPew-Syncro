@@ -26,7 +26,7 @@ Choose the glossary next to the video in the form (at most 1 MiB). It is stored 
 
 ## How entries reach the prompt
 
-The translation runs in batches of 15 lines. Only these lines are numbered and translated. With [`--translation-context N`](../usage.md#translation-context) above 0 (default 0) the N preceding lines go along as context with the translations they already got, one `japanese = translation` line each below `Previous lines (already translated, do not repeat):`, in front of the register and glossary entries. For every request (including the retries when a batch answer cannot be parsed):
+The translation runs in batches of 15 lines. Only these lines are numbered and translated. With [`--translation-context N`](../usage.md#translation-context) above 0 (default 0) the N preceding lines go along as context in front of the register and glossary entries, by default with the translations they already got, one `japanese = translation` line each below `Previous lines (already translated, do not repeat):` ([`--translation-context-mode source`](../usage.md#translation-context) sends the Japanese lines only). For every request (including the retries when a batch answer cannot be parsed):
 
 1. Only entries whose Japanese term occurs in the batch or in its preceding lines (3, or N when the translation context is larger) are selected, longer terms first. A term inside a longer matching term is still listed.
 2. The selected entries are added to the prompt in front of the instruction as `Use these fixed translations for the terms:` followed by one `term = translation` line each.

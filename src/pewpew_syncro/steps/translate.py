@@ -45,6 +45,7 @@ TIMING_FIELDS = {
 GLOSSARY_TITLE = "Use these fixed translations for the terms:\n"
 REGISTER_TITLE = "Character names, spelling and form of address:\n"
 CONTEXT_TITLE = "Previous lines (already translated, do not repeat):\n"
+SOURCE_CONTEXT_TITLE = "Previous lines (for context only, do not translate):\n"
 
 log = logging.getLogger(__name__)
 
@@ -73,12 +74,13 @@ def build_prompt(
     terms: Sequence[tuple[str, str]] = (),
     names: Sequence[str] = (),
     previous: Sequence[tuple[str, str]] = (),
+    previous_sources: Sequence[str] = (),
 ) -> str:
     """Numbered lines in one user message; TranslateGemma gets its fixed template.
 
-    `names` are formatted register lines, `terms` glossary entries (longest first) and `previous`
-    earlier lines with their translation (oldest first). Only what fits the input limit is added:
-    names, then terms, then the newest previous lines.
+    `names` are formatted register lines and `terms` glossary entries (longest first). Earlier lines
+    (oldest first) come as `previous` with their translation or as `previous_sources` without. Only
+    what fits the input limit is added: names, then terms, then the newest earlier lines.
     """
     src, tgt = language_name(source), language_name(target)
     intro = (
@@ -94,13 +96,18 @@ def build_prompt(
             "\nThe text is a numbered list of subtitle lines. Return the same numbers, "
             "one translated line per number, nothing else."
         )
-    lines = "\n".join(f"{i}. {' '.join(text.split())}" for i, text in enumerate(texts, 1))
+    lines = "\n".join(f"{i}. {_one_line(text)}" for i, text in enumerate(texts, 1))
     body = f"{suffix}\n\n\n{lines}"
     budget = INPUT_LIMIT_CHARS - len(intro + instruction + body)
     register = _block(REGISTER_TITLE, list(names), budget)
     glossary_lines = [f"{term} = {translation}" for term, translation in terms]
     block = _block(GLOSSARY_TITLE, glossary_lines, budget - len(register))
-    context = _context_block(previous, budget - len(register) - len(block))
+    if previous_sources:
+        title, earlier = SOURCE_CONTEXT_TITLE, [_one_line(text) for text in previous_sources]
+    else:
+        title = CONTEXT_TITLE
+        earlier = [f"{_one_line(text)} = {_one_line(translation)}" for text, translation in previous]
+    context = _context_block(title, earlier, budget - len(register) - len(block))
     return f"{intro}{context}{register}{block}{instruction}{body}"
 
 
@@ -117,12 +124,16 @@ def _block(title: str, lines: list[str], budget: int) -> str:
     return title + "".join(chosen) if chosen else ""
 
 
-def _context_block(previous: Sequence[tuple[str, str]], budget: int) -> str:
-    """The `ja = de` lines below their title, oldest dropped until it fits `budget`, '' when none does."""
-    lines = [f"{' '.join(text.split())} = {' '.join(translation.split())}\n" for text, translation in previous]
-    while lines and len(CONTEXT_TITLE) + sum(map(len, lines)) > budget:
-        del lines[0]
-    return CONTEXT_TITLE + "".join(lines) if lines else ""
+def _context_block(title: str, lines: list[str], budget: int) -> str:
+    """`lines` below `title`, oldest dropped until it fits `budget`, '' when none does."""
+    kept = [line + "\n" for line in lines]
+    while kept and len(title) + sum(map(len, kept)) > budget:
+        del kept[0]
+    return title + "".join(kept) if kept else ""
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
 
 
 def parse_numbered(content: str, expected: int) -> list[str] | None:
@@ -238,21 +249,28 @@ class _Translator:
         stats: TranslateStats,
         register: Sequence[Mapping[str, str]] = (),
         context_lines: int = 0,
+        context_mode: str = "translated",
     ) -> None:
         self.base, self.model, self.source, self.target = base, model, source, target
         self.sources, self.terms, self.stats, self.register = sources, terms, stats, register
-        self.context_lines = context_lines
+        self.context_lines, self.context_mode = context_lines, context_mode
         self.translations: dict[int, str] = {}
 
     def _ask(self, start: int, end: int) -> str:
         texts = self.sources[start:end]
         earlier = range(max(0, start - self.context_lines), start)
-        previous = [(self.sources[i], self.translations[i]) for i in earlier if i in self.translations]
+        previous: list[tuple[str, str]] = []
+        previous_sources: list[str] = []
+        if self.context_mode == "source":
+            previous_sources = [self.sources[i] for i in earlier]
+        else:
+            previous = [(self.sources[i], self.translations[i]) for i in earlier if i in self.translations]
         # Entries are also selected for terms in the preceding lines.
         nearby = self.sources[max(0, start - max(self.context_lines, TERM_LOOKBACK)) : end]
         names = [glossary.format_register(entry) for entry in glossary.select_register(self.register, nearby)]
         prompt = build_prompt(
-            texts, self.model, self.source, self.target, glossary.select(self.terms, nearby), names, previous
+            texts, self.model, self.source, self.target, glossary.select(self.terms, nearby), names,
+            previous, previous_sources,
         )
         self.stats.requests += 1
         return _chat(self.base, self.model, prompt, len(texts), self.stats)
@@ -354,7 +372,7 @@ class Translate:
         stats = TranslateStats()
         translator = _Translator(
             base, config.translation_model, config.source_lang, config.target_lang, sources, terms, stats, register,
-            config.translation_context,
+            config.translation_context, config.translation_context_mode,
         )
         translated: list[str] = []
         succeeded = False

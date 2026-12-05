@@ -11,6 +11,8 @@ DEFAULT_PRESET = "best"
 # "ctranslate2" runs Whisper through faster-whisper; ROCm always uses "transformers", see steps/asr.py.
 ASR_BACKENDS = ("transformers", "ctranslate2")
 DEFAULT_ASR_BACKEND = ASR_BACKENDS[0]
+# What the translation context holds: the earlier lines with their translations, or the source lines only.
+TRANSLATION_CONTEXT_MODES = ("translated", "source")
 # Greedy decoding keeps VRAM use low; beams multiply the decoder cache.
 # Batch sizes keep recognition below about 7 GiB, see docs/benchmarks/presets.md.
 # Both translation models fit 8 GB with their KV cache; translategemma:12b does not and is opt-in.
@@ -50,8 +52,9 @@ class Config:
     asr_redecode: bool = False
     # Decode word timestamps, which splitting segments at speech gaps needs.
     asr_split_at_gaps: bool = False
-    # Earlier translated lines passed to the translator as context, 0 = none.
+    # Earlier lines passed to the translator as context, 0 = none.
     translation_context: int = 0
+    translation_context_mode: str = TRANSLATION_CONTEXT_MODES[0]
     # False decodes fixed windows over the whole audio instead of the speech spans of the VAD.
     vad: bool = True
     # Silero VAD speech threshold (0 to 1, exclusive) and padding around each span in milliseconds.
@@ -87,6 +90,11 @@ class Config:
                 raise ValueError(f"{name} must be at least 1.")
         if self.translation_context < 0:
             raise ValueError("translation_context must not be negative.")
+        if self.translation_context_mode not in TRANSLATION_CONTEXT_MODES:
+            raise ValueError(
+                f"Unknown translation_context_mode '{self.translation_context_mode}'; "
+                f"choose one of: {', '.join(TRANSLATION_CONTEXT_MODES)}."
+            )
         if not 0 < self.vad_threshold < 1:
             raise ValueError("vad_threshold must be between 0 and 1 (exclusive).")
         if self.vad_pad_ms < 0:

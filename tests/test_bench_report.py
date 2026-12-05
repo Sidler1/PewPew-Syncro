@@ -582,6 +582,12 @@ def test_translation_context_option_reaches_the_report(tmp_path, monkeypatch, ca
     assert compact_json(the_block(out))["settings"]["translation_context"] == 2
 
 
+def test_translation_context_mode_option_reaches_the_report(tmp_path, monkeypatch, capsys):
+    code, out = run_bench(tmp_path, monkeypatch, capsys, ["--translation-context-mode", "source"])
+    assert code == 0
+    assert compact_json(the_block(out))["settings"]["translation_context_mode"] == "source"
+
+
 @pytest.mark.parametrize(("used", "fallback"), [((2, 8), True), ((8, 8), False)])
 def test_an_asr_batch_size_fallback_is_shown_in_the_block_and_the_json(used, fallback):
     config = Config(input_video=Path("clip.mkv"), preset="fast")  # batch size 8
