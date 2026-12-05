@@ -16,7 +16,7 @@ from typing import Any
 
 from pewpew_syncro import skip, vocalization
 from pewpew_syncro.config import ASR_BACKENDS, PRESETS, Config
-from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment
+from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Word
 from pewpew_syncro.tools import GpuMemoryError, _fail
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,9 @@ HALLUCINATION_GUARDS = {
     "temperature": (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
 }
 ASR_SEED = 0  # for the sampling of the temperature fallback
+# Where the word chunks of transformers, which come without segments, are cut into segments.
+_SENTENCE_ENDS = ("。", "！", "？", ".", "!", "?")
+_WORD_PAUSE_SECONDS = 0.5
 
 
 # faster-whisper names of the guards above, where they differ.
@@ -49,18 +52,49 @@ _CT2_MODELS = {"openai/whisper-large-v3": "large-v3", "openai/whisper-large-v3-t
 _CT2_REPOS = {"large-v3": "Systran/faster-whisper-large-v3", "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo"}
 
 
+def _video_times(timestamp: tuple[float, float | None], offset: float, span_end: float) -> tuple[float, float]:
+    """A span-relative (start, end) in video time, clamped to the span end; a missing end is the span end."""
+    start, end = timestamp
+    start = min(offset + start, span_end)
+    end = span_end if end is None else min(offset + end, span_end)
+    return start, max(end, start, offset)
+
+
 def to_segments(chunks: list[dict], offset: float, span_end: float) -> list[Segment]:
-    """Convert pipeline chunks of one span to segments in video time, clamped to the span end."""
+    """Convert pipeline chunks of one span, with their `words` if any, to segments in video time."""
     segments = []
     for chunk in chunks:
         text = chunk["text"].strip()
         if not text:
             continue
-        start, end = chunk["timestamp"]
-        start = min(offset + start, span_end)
-        end = span_end if end is None else min(offset + end, span_end)
-        segments.append(Segment(start, max(end, start, offset), text, vocalization.classify(text)))
+        words = tuple(
+            Word(*_video_times(word["timestamp"], offset, span_end), word["text"]) for word in chunk.get("words", ())
+        )
+        start, end = _video_times(chunk["timestamp"], offset, span_end)
+        segments.append(Segment(start, end, text, vocalization.classify(text), words))
     return segments
+
+
+def _group_words(words: list[dict]) -> list[dict]:
+    """Group word chunks into segment chunks, cut after a sentence end and at a pause."""
+    groups: list[list[dict]] = []
+    for word in words:
+        if groups:
+            last = groups[-1][-1]
+            end = last["timestamp"][1]
+            pause = end is not None and word["timestamp"][0] - end >= _WORD_PAUSE_SECONDS - _TIME_TOLERANCE
+            if not pause and not last["text"].rstrip().endswith(_SENTENCE_ENDS):
+                groups[-1].append(word)
+                continue
+        groups.append([word])
+    return [
+        {
+            "text": "".join(word["text"] for word in group),
+            "timestamp": (group[0]["timestamp"][0], group[-1]["timestamp"][1]),
+            "words": group,
+        }
+        for group in groups
+    ]
 
 
 def _normalise(text: str) -> str:
@@ -85,13 +119,13 @@ DUPLICATE_GAP_SECONDS = 2.5  # same text this close after the previous segment i
 _NUMBER_SEPARATORS = frozenset(",.，．")
 
 
-def _collapse_repeats(text: str) -> str:
-    """Collapse a phrase repeated 3+ times in a row to one copy, shortest phrase first.
+def _kept_ranges(text: str) -> list[tuple[int, int]]:
+    """The character ranges left after collapsing a phrase repeated 3+ times in a row to one copy, shortest first.
 
     A phrase needs 2+ characters, two of them different, and more than digits and number separators,
     so numbers and drawn-out sounds stay.
     """
-    parts: list[str] = []
+    kept: list[tuple[int, int]] = []
     start = 0
     while start < len(text):
         for size in range(2, (len(text) - start) // 3 + 1):
@@ -103,13 +137,28 @@ def _collapse_repeats(text: str) -> str:
             while text.startswith(phrase, end):
                 end += size
             if end - start >= 3 * size:
-                parts.append(phrase)
+                kept.append((start, start + size))
                 start = end
                 break
         else:
-            parts.append(text[start])
+            kept.append((start, start + 1))
             start += 1
-    return "".join(parts)
+    return kept
+
+
+def _cut_words(words: tuple[Word, ...], text: str, kept: list[tuple[int, int]]) -> tuple[Word, ...]:
+    """The words cut to the `kept` ranges of the segment text; none if they do not spell that text."""
+    joined = "".join(word.text for word in words)
+    if joined.strip() != text:
+        return ()
+    position = len(joined.lstrip()) - len(joined)  # of the word in `text`
+    cut = []
+    for word in words:
+        part = "".join(char for start, end in kept for char in word.text[max(start - position, 0) : max(end - position, 0)])
+        position += len(word.text)
+        if part:
+            cut.append(replace(word, text=part))
+    return tuple(cut)
 
 
 def filter_hallucinations(segments: list[Segment]) -> tuple[list[Segment], int, int]:
@@ -121,7 +170,8 @@ def filter_hallucinations(segments: list[Segment]) -> tuple[list[Segment], int, 
     dropped = shortened = 0
     for segment in segments:
         if segment.kind != vocalization.VOCALIZATION:
-            text = _collapse_repeats(segment.text)
+            ranges = _kept_ranges(segment.text)
+            text = "".join(segment.text[start:end] for start, end in ranges)
             key = _normalise(text)
             repeat = bool(kept) and key == _normalise(kept[-1].text) and segment.start - kept[-1].end <= DUPLICATE_GAP_SECONDS
             if key in _OUTRO_HALLUCINATIONS or repeat:
@@ -129,7 +179,7 @@ def filter_hallucinations(segments: list[Segment]) -> tuple[list[Segment], int, 
                 continue
             if text != segment.text:
                 shortened += 1
-                segment = replace(segment, text=text)
+                segment = replace(segment, text=text, words=_cut_words(segment.words, segment.text, ranges))
         kept.append(segment)
     return kept, dropped, shortened
 
@@ -165,6 +215,7 @@ def ct2_kwargs(config: Config) -> dict[str, Any]:
         "task": "transcribe",
         "language": config.source_lang,
         "beam_size": config.asr_num_beams,
+        **({"word_timestamps": True} if config.asr_split_at_gaps else {}),
     }
 
 
@@ -390,11 +441,15 @@ def _integer_ids(generate: Any) -> Any:
     """
     import torch
 
+    def integers(ids: Any) -> Any:
+        return ids.long() if isinstance(ids, torch.Tensor) and ids.is_floating_point() else ids
+
     def generate_ids(*args: Any, **kwargs: Any) -> Any:
-        ids = generate(*args, **kwargs)
-        if isinstance(ids, torch.Tensor) and ids.is_floating_point():
-            return ids.long()
-        return ids
+        result = generate(*args, **kwargs)
+        if isinstance(result, dict):  # with word timestamps: the ids next to the token times
+            result["sequences"] = integers(result["sequences"])
+            return result
+        return integers(result)
 
     return generate_ids
 
@@ -412,10 +467,13 @@ def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: 
         results = asr(
             inputs,
             batch_size=config.asr_batch_size,
-            return_timestamps=True,
+            return_timestamps="word" if config.asr_split_at_gaps else True,
             generate_kwargs=generate_kwargs(config),
         )
-    return collect_segments(spans, [result["chunks"] for result in results])
+    chunks_per_span = [result["chunks"] for result in results]
+    if config.asr_split_at_gaps:
+        chunks_per_span = [_group_words(words) for words in chunks_per_span]
+    return collect_segments(spans, chunks_per_span)
 
 
 def collect_segments(spans: list[tuple[float, float]], chunks_per_span: list[list[dict]]) -> list[Segment]:
@@ -456,13 +514,23 @@ def _transcribe_ct2(
     return _transcribe_ct2_loop(model, audio, spans, config)
 
 
+def _ct2_chunk(segment: Any, earliest: float = 0.0) -> dict:
+    """A faster-whisper segment and its words, if decoded, as a chunk; starts are raised to `earliest`."""
+    words = getattr(segment, "words", None) or ()
+    return {
+        "text": segment.text,
+        "timestamp": (max(segment.start, earliest), segment.end),
+        "words": [{"text": word.word, "timestamp": (max(word.start, earliest), word.end)} for word in words],
+    }
+
+
 def _transcribe_ct2_loop(model: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
     """One transcribe call per span, where faster-whisper applies the guards and the temperature fallback."""
     kwargs = ct2_kwargs(config)
     chunks_per_span = []
     for start, end in spans:
         found, _info = model.transcribe(audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], **kwargs)
-        chunks_per_span.append([{"text": s.text, "timestamp": (s.start, s.end)} for s in found])
+        chunks_per_span.append([_ct2_chunk(s) for s in found])
     return collect_segments(spans, chunks_per_span)
 
 
@@ -510,7 +578,7 @@ def _transcribe_ct2_batched(
             segments.extend(_transcribe_ct2_loop(pipeline.model, audio, [span], config))
             continue
         silent += bool(found_in_span and not speech)
-        chunks = [{"text": s.text, "timestamp": (max(s.start, span[0]), s.end)} for s in speech]
+        chunks = [_ct2_chunk(s, span[0]) for s in speech]
         segments.extend(to_segments(chunks, 0.0, span[1]))
     if stats is not None:  # set, not added: a retry after out of memory starts over
         stats.silence_dropped_spans, stats.redecoded_spans = silent, redecoded
