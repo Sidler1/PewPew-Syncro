@@ -1,15 +1,19 @@
 # Install on AMD (ROCm)
 
-Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-stack.md). For NVIDIA see [install-cuda.md](install-cuda.md). Usage: [usage.md](usage.md).
+Versions as of 2026-12-05. The source column says where each comes from; entries from [research/local-ai-stack.md](research/local-ai-stack.md) date from 2026-12-01 and were not checked again. For NVIDIA see [install-cuda.md](install-cuda.md). Usage: [usage.md](usage.md).
 
-| Part | Version | Provided by |
-| --- | --- | --- |
-| amdgpu kernel driver | 31.70.0 or 31.60.0 (ROCm 10.2 matrix) | system |
-| PyTorch + ROCm runtime | torch 2.15.0, torchaudio 2.11.1, ROCm 7.14.1 (`rocm7.14` wheels) | `uv sync --extra rocm` |
-| Python | 3.12 | uv downloads it |
-| ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
-| Ollama | 0.40.19 or newer, with the ROCm archive | system |
-| Translation models | `qwen3.5:9b` (6.6 GB, preset `best`), `translategemma:4b` (3.3 GB, preset `fast`) | `ollama pull` |
+| Part | Version | Provided by | Source |
+| --- | --- | --- | --- |
+| amdgpu kernel driver | 31.70.0 or 31.60.0 (ROCm 10.2 matrix) | system | research, section 3.1 |
+| PyTorch | torch `2.15.0+rocm7.14`, torchaudio `2.11.1+rocm7.14`, triton-rocm 3.9.0 | `uv sync --extra rocm` | `uv.lock` |
+| ROCm runtime | 7.14.1 (`rocm`, `rocm-sdk-core`, `rocm-sdk-libraries` and device wheels) | `uv sync --extra rocm` | `uv.lock` |
+| Python | 3.12, any patch release | uv, which downloads it if needed | `requires-python` in `pyproject.toml` and `uv.lock` |
+| uv | no version pinned | its installer (step 2) | neither `pyproject.toml` nor `uv.lock` requires one |
+| ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync --extra rocm` | `uv.lock` |
+| Ollama | 0.40.19 or newer, with the ROCm archive | system | research, section 2 |
+| Translation models | `qwen3.5:9b` (6.6 GB, preset `best`), `translategemma:4b` (3.3 GB, preset `fast`) | `ollama pull` | research, section 2 (`qwen3.5:9b`); [translation-models.md](benchmarks/translation-models.md) (`translategemma:4b`) |
+
+The `rocm-gfx110x` extra pins the same versions with the device wheels of its chips.
 
 The ctranslate2 ASR backend is NVIDIA-only; on ROCm, speech recognition always uses transformers (see [usage.md](usage.md#asr-backend)).
 
@@ -40,6 +44,36 @@ After step 6 runs need no Hugging Face access: Whisper loads from the local cach
 
 The 8 GB run of both presets (RX 9060 XT) is pending, see [presets.md](benchmarks/presets.md#pending); the command is `uv run --extra rocm pewpew-syncro-bench --preset fast best`.
 
+### Fresh-install check 2026-12-05
+
+The founder ran steps 2-6 and then one episode. No guide step failed. The entries come from the founder's answer and terminal output.
+
+| Item | Record |
+| --- | --- |
+| Date | 2026-12-05 |
+| Commit | `c1741dae3f4e78f3ffc6490007240698e9ca5345` (`main`, fresh clone from GitHub) |
+| uv | 0.13.13 (x86_64-unknown-linux-gnu), from the step 2 installer |
+| GPU | RX 9070 (`gfx1201`) |
+| Linux distribution | not stated (CachyOS per [earlier reports](benchmarks/presets.md#baseline-stage-1)) |
+| Setup | new clone, new empty uv cache (`UV_CACHE_DIR`), new `.venv` |
+| Step 2 | passed with `--extra rocm`: CPython 3.12.13, 162 packages resolved and 54 installed into the empty cache, among them torch `2.15.0+rocm7.14`, torchaudio `2.11.1+rocm7.14`, triton-rocm 3.9.0, `rocm` 7.14.1 (from `repo.amd.com`), `transformers` 5.24.1, `imageio-ffmpeg` 0.8.2 |
+| Step 3 | passed: the installer replaced an existing Ollama install, downloaded the ROCm archive itself, set up and started the service and reported `AMD GPU ready` |
+| Step 4 | passed: both pulls succeeded |
+| Step 5 | passed: `7.14.60850 True gfx1201`; `ollama list` showed both models; `--help` printed the usage |
+| Step 6 | passed: `All 4 models are ready.` (the ctranslate2 models skipped) |
+| Episode | a real episode (Arifureta S01-E1, `.mkv`) with `pewpew-syncro` and only `--output-dir` (preset `best`, `ja` to `de`): all six steps, exit 0, about 6 min 17 s wall time (shell timer), episode length not given. `.ja.srt`, `.de.srt`, `.de.mkv` and `.wav` written. Only warnings (`torch.jit.load`; `transformers` `generation_config` and `clean_up_tokenization_spaces`) |
+
+Deviations and limits:
+
+- The clone's copy of this guide had older text. The founder was given the commands of the current steps 2-6, which are the same.
+- Step 1 (kernel driver) was not part of the check.
+- uv and Ollama were already installed; the installers of steps 2 and 3 updated them.
+- `HF_HOME` was not set, so the usual Hugging Face store was used. Step 6 reported 0 B downloaded for Whisper: **the weight download was not tested from empty**.
+- The usual Ollama store was used and the models were already partly present. It also held other models, and both pulls of step 4 finished within seconds, so a model download from empty is not shown either.
+- `systemctl start ollama` and the manual ROCm archive of step 3 were not needed.
+- When copying the episode for the run, a first attempt failed on a mistyped path (a quoted `~`); the copy with `$HOME` worked. This is not a guide step.
+- The output names are `*.de.de.srt` and `*.de.de.mkv` because the input name already ended in `.de`.
+
 ## 1. Kernel driver
 
 Install the amdgpu driver from the [ROCm compatibility matrix](https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html) for your distribution. The ROCm userland is not needed: the PyTorch wheels install their own runtime and Ollama bundles its own. Add your user to the GPU groups and log in again:
@@ -50,14 +84,14 @@ sudo usermod -aG render,video "$USER"
 
 ## 2. uv and the Python packages
 
-Pick the extra for your GPU. Use it in every `uv sync` and `uv run` below.
+Pick the extra for your GPU. Use it in every `uv sync` and `uv run` below, and run them in the repository root.
 
 | GPU family | Chips | Extra |
 | --- | --- | --- |
 | RDNA4 | gfx1200 (RX 9060 / 9060 XT), gfx1201 (RX 9070 / 9070 XT) | `rocm` |
 | RDNA3 | gfx1100, gfx1101, gfx1102 (RX 7600 to RX 7900 series) | `rocm-gfx110x` |
 
-The `rocm`, `rocm-gfx110x` and `cuda` extras exclude each other. Each ROCm extra installs only the device wheels of its chips.
+`rocm` and `rocm-gfx110x` each install only the device wheels of their chips. These two, `cuda` and the two [trial extras](#optional-voice-separation-trial-extras) all exclude each other (`[tool.uv] conflicts` in `pyproject.toml`).
 
 **Other AMD GPUs are not supported.** To request support, open an issue on the project repository with the GPU name and its gfx target (`rocminfo | grep gfx`).
 
@@ -66,7 +100,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync --extra rocm
 ```
 
-This installs Python 3.12, torch with the ROCm 7.14.1 runtime and the bundled ffmpeg. The download is several GB. The torch, ROCm SDK and device wheels come from the PyTorch index `https://download.pytorch.org/whl/rocm7.14`, which links the ROCm wheels hosted at `repo.amd.com`. `uv.lock` is committed, so versions are reproducible.
+This installs torch with the ROCm 7.14.1 runtime and the bundled ffmpeg into a Python 3.12 environment. The download is several GB. torch, torchaudio, triton-rocm and the ROCm SDK and device wheels come from the index `pytorch-rocm` (`https://download.pytorch.org/whl/rocm7.14`), which links the ROCm SDK wheels hosted at `repo.amd.com`; the `rocm` package is pinned to a source archive there. `uv.lock` is committed, so versions are reproducible.
 
 Run every command with the extra, for example `uv run --extra rocm …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra rocm`.
 
@@ -112,3 +146,16 @@ uv run --extra rocm pewpew-syncro-fetch-models
 ```
 
 This downloads the Whisper models of both presets from Hugging Face (whisper-large-v3: about 3.1 GB, whisper-large-v3-turbo: about 1.6 GB; the ctranslate2 models are skipped because faster-whisper is not installed on ROCm) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
+
+## Optional: voice separation trial extras
+
+**The app does not need them, and steps 1 to 6 do not use them.** They are tooling for the [voice separation trial](research/voice-separation-trial.md), which has its own steps, hosts and licence notes. Its package `msst` needs torch below 2.12, so they pin an older torch than the app.
+
+| Extra | For | Versions in `uv.lock` | Index of torch packages |
+| --- | --- | --- | --- |
+| `separation-rocm` | the trial on an AMD GPU; run only on an RX 9070 | msst 0.1.0, torch `2.11.0+rocm7.2`, torchaudio `2.11.0+rocm7.2`, triton-rocm 3.6.0 | `pytorch-rocm72` (`https://download.pytorch.org/whl/rocm7.2`), also for triton-rocm |
+| `separation-cpu` | the trial without a GPU | msst 0.1.0, torch `2.11.0+cpu`, torchaudio `2.11.0+cpu` (Linux) | `pytorch-cpu` (`https://download.pytorch.org/whl/cpu`) |
+
+Neither installs the ROCm SDK packages of the `rocm` extras.
+
+`[tool.uv] conflicts` declares `rocm`, `rocm-gfx110x`, `cuda`, `separation-rocm` and `separation-cpu` mutually exclusive, so a command takes only one of them. `uv run --extra separation-rocm` switches `.venv` to the trial packages; `uv sync --extra rocm` (or your extra) switches it back.
