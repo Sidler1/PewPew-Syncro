@@ -387,7 +387,7 @@ $RUN                        # off
 The rule: on by default only if the timing deviation moves clearly towards that of merging off, without CER loss and without a meaningful loss of decode time. The `ctranslate2` runs meet it, but `Config.asr_split_at_gaps` applies to both backends, and the rule is **not shown for `transformers`**, the default backend and the only one on ROCm:
 
 - There the setting changes more: the pipeline returns single words and the program [forms the segments itself](../usage.md#word-timestamps), so CER and cue lengths may differ.
-- Three attempts at a CPU pass with the setting on (one on all clips, two on the fight clip, none longer than about 5 minutes) were ended from outside before they finished, without an error in the bench log. The cause is not known and memory use was not recorded. There are **no `transformers` numbers**.
+- Three attempts at a CPU pass with the setting on (one on all clips, two on the fight clip, none longer than about 5 minutes) were ended from outside before they finished, without an error in the bench log. The cause is not known and memory use was not recorded. A [later CPU measurement](#transformers-on-the-cpu) has `transformers` numbers for one clip only.
 
 A GPU run should confirm both backends, with two passes of each setting, on a machine where a memory shortage does no harm:
 
@@ -400,6 +400,42 @@ done
 ```
 
 Turn it on if `total.timing` falls clearly, `total.cer` is not worse, `total.asr_decode_seconds` is not meaningfully higher and the `transcribe` step stays within the [VRAM limit](bench.md#peak-vram-and-the-limit) on both backends.
+
+##### `transformers` on the CPU
+
+Splitting off and on, at the preset batch size 8 and at batch size 1, on `priest-of-darkness-fight-1936` only. **CPU float32 numbers, not comparable with the `ctranslate2` or GPU numbers.** Measured on 2026-12-05 at commit `bc949df`: Intel i5-14600KF (20 threads), 62.3 GiB RAM (`MemTotal` 65332428 kB) and 63800 MiB swap, Linux 7.3.3, `CUDA_VISIBLE_DEVICES=""`, shared machine (1-minute load average 1.7 to 4.4 at the start and end of the runs); Python 3.12.16 (a temporary virtual environment), torch 2.15.0+cpu, transformers 5.24.1, silero-vad 6.3, imageio-ffmpeg 0.8.2. `fast` preset (Whisper large-v3-turbo, beams 1), VAD 0.5 / 30, merge gap 1 s. The clip was fetched anew (source checksum verified). One run per setting, one at a time, in the order of the commands.
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+python -m pewpew_syncro.benchmarks.fetch --only priest-of-darkness-fight-1936
+python -c "from huggingface_hub import snapshot_download; from pewpew_syncro.fetch import allow_patterns; snapshot_download('openai/whisper-large-v3-turbo', allow_patterns=allow_patterns('transformers'))"
+RUN="python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend transformers --preset fast --clips priest-of-darkness-fight-1936"
+$RUN                                          # off, batch 8
+$RUN --asr-split-at-gaps                      # on, batch 8
+$RUN --asr-batch-size 1                       # off, batch 1
+$RUN --asr-split-at-gaps --asr-batch-size 1   # on, batch 1
+```
+
+A wrapper script, not part of the bench, sampled the process every 2 s and was set to kill it when the host's `MemAvailable` fell below 4096 MiB.
+
+| | Off, batch 8 | On, batch 8 | Off, batch 1 | On, batch 1 |
+| --- | --- | --- | --- | --- |
+| Outcome | completed | **killed after 245 s** | completed | completed |
+| [Peak RSS](bench.md#tables) after transcribe (MiB) | 6200 | not logged; highest sample 29927 | 5022 | 13252 |
+| Decode s | 1682 | none | 545 | 627 |
+| Start deviation, mean (s) | 1.89 | none | 1.89 | 2.02 |
+| End deviation, mean (s) | 0.78 | none | 0.78 | 0.84 |
+| CER, speech only | 1.145 | none | 1.258 | 1.258 |
+| Reference cues without segment (of 12) | 7 | none | 7 | 7 |
+| Highest sampled swapped memory (`VmSwap`, MiB) | not sampled | not sampled | 0 | 3671 |
+
+**The killed run (on, batch 8).** The wrapper ended it (exit 137) at `MemAvailable` 3828 MiB. The last memory line of the bench is `peak RSS before transcribe 75.7 MiB`. The last sample, at 243 s, had an RSS of 29403 MiB. This looks like a shortage of host memory, not a session time limit: RSS had grown from 9348 MiB at 40 s to 19160 MiB at 121 s and 29927 MiB at 237 s, and the other runs lasted longer in the same session. The highest RSS is under half of the RAM, while `MemAvailable` had fallen by 43292 MiB since the start, about 13 GiB more than that RSS; where the rest went was not recorded. Whether the run would have finished without the wrapper is not known.
+
+- **At batch size 1, splitting does not meet the rule above on this clip:** the same CER, slightly worse mean deviations, 15 % more decode time and 2.6 times the peak RSS. The deviations rest on 5 matched cues and there is one run per setting, so this decides nothing.
+- **RSS can understate the memory used:** with splitting on at batch size 1, part of the process was swapped out although over 35 GiB were available; the highest sample of RSS plus swap was 15414 MiB.
+- **With splitting off, batch size 8 took 3.1 times as long as batch size 1**, with the same mean deviations and a different CER. The cause was not examined.
+- **The decode times are those of about one busy core:** in the last three runs the CPU time of the process about equalled the elapsed time (not sampled in the first).
+- Every completed run took longer than the 5 minutes of the earlier attempts. This does not show why those ended.
 
 #### Before snapping
 
