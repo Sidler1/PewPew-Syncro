@@ -15,7 +15,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `input_video` | required | Video file to process |
-| `--source-lang` | `ja` | Spoken language (Whisper language code) |
+| `--source-lang` | `ja` | Spoken language (Whisper language code); also picks the [audio track](#audio-track) |
 | `--target-lang` | `de` | Subtitle language |
 | `--preset` | `best` | `best` or `fast`, see [Presets](#presets); the four options below override it |
 | `--asr-model` | preset | Whisper model: a Hugging Face repository id or a local directory, see [Models](#models) |
@@ -37,6 +37,24 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
+
+### Audio track
+
+`extract_audio` takes exactly one audio track of the video, in this order:
+
+1. the first track tagged with the source language: the `--source-lang` code itself, or its three-letter codes for `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru` and `zh` (for `ja`: `ja` or `jpn`);
+2. else the first track with the default flag;
+3. else the first audio track.
+
+The chosen track (stream number, language tag and, if ffmpeg lists them, channels) is logged at info level, which the command line does not show. If a video has several audio tracks and none is tagged with the source language, a warning names the track used instead. The output video keeps all audio tracks.
+
+If that warning names the wrong track, tag the right one and process the new file. With any ffmpeg, this copies all streams without re-encoding and tags stream `0:2` as Japanese (use your stream's number after `-metadata:s:`, and the input's file extension):
+
+```bash
+ffmpeg -i video.mkv -map 0 -c copy -metadata:s:2 language=jpn tagged.mkv
+```
+
+`ffmpeg -i video.mkv` lists the streams and their numbers.
 
 ### Presets
 

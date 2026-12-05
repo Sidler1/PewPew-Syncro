@@ -6,7 +6,7 @@ import logging
 import re
 import subprocess
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pewpew_syncro.steps.base import PipelineContext
@@ -22,12 +22,17 @@ _MKV_SUBTITLES = {
     "hdmv_text_subtitle", "ssa", "subrip", "text", "webvtt",
 }
 _SUBTITLE_STREAM = re.compile(r"^ *Stream #0:(\d+).*?: Subtitle: (\w+)", re.MULTILINE)
+# Groups: stream index, language tag if any, stream description.
+_AUDIO_STREAM = re.compile(r"^ *Stream #0:(\d+)(?:\[\w+\])?(?:\(([^)]*)\))?: Audio: (.*)$", re.MULTILINE)
+_CHANNELS = re.compile(r"\d+ Hz, (\d+ channels|[^ ,]+)")
 
 # ISO 639-1 -> ISO 639-2/B, the codes Matroska stores.
 _ISO_639_2 = {
     "de": "ger", "en": "eng", "es": "spa", "fr": "fre", "it": "ita", "ja": "jpn",
     "ko": "kor", "nl": "dut", "pt": "por", "ru": "rus", "zh": "chi",
 }
+# ISO 639-2/T where it differs from /B; MP4 files carry these.
+_ISO_639_2_T = {"de": "deu", "fr": "fra", "nl": "nld", "zh": "zho"}
 
 
 class FfmpegError(RuntimeError):
@@ -44,9 +49,49 @@ def iso_639_2(code: str) -> str:
         raise ValueError(f"No ISO 639-2 code known for language '{code}'.") from None
 
 
-def extract_audio_args(ffmpeg: str, video: Path, wav: Path) -> list[str]:
+@dataclass(frozen=True)
+class AudioStream:
+    index: int  # among all streams of the input
+    language: str | None
+    channels: str | None
+    default: bool
+
+    def __str__(self) -> str:
+        channels = f", {self.channels}" if self.channels else ""
+        return f"0:{self.index} (language {self.language or 'unknown'}{channels})"
+
+
+def audio_streams(listing: str) -> list[AudioStream]:
+    """The audio streams in `ffmpeg -i` output, in stream order."""
+    streams = []
+    for index, language, description in _AUDIO_STREAM.findall(listing):
+        channels = _CHANNELS.search(description)
+        streams.append(
+            AudioStream(int(index), language or None, channels[1] if channels else None, "(default)" in description)
+        )
+    return sorted(streams, key=lambda stream: stream.index)
+
+
+def select_audio_stream(streams: Sequence[AudioStream], source_lang: str) -> AudioStream | None:
+    """The first stream tagged `source_lang`, else the default one, else the first; None without streams."""
+    if not streams:
+        return None
+    tags = {source_lang, _ISO_639_2.get(source_lang), _ISO_639_2_T.get(source_lang)}
+    tagged = [stream for stream in streams if stream.language and stream.language in tags]
+    fallback = next((stream for stream in streams if stream.default), streams[0])
+    chosen = tagged[0] if tagged else fallback
+    if not tagged and len(streams) > 1:
+        log.warning("No audio track is tagged with source language '%s'; using track %s.", source_lang, chosen)
+    else:
+        log.info("Using audio track %s.", chosen)
+    return chosen
+
+
+def extract_audio_args(ffmpeg: str, video: Path, wav: Path, stream: int | None = None) -> list[str]:
+    """Arguments that write the audio of input stream `stream` to `wav`; None leaves the choice to ffmpeg."""
+    mapping = [] if stream is None else ["-map", f"0:{stream}"]
     return [
-        ffmpeg, "-y", "-i", str(video),
+        ffmpeg, "-y", "-i", str(video), *mapping,
         "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(wav),
     ]
 
@@ -93,9 +138,9 @@ def _start_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
         raise FfmpegError(f"Could not start ffmpeg ({err}).") from err
 
 
-def probe_subtitle_codecs(ffmpeg: str, video: Path) -> list[str]:
-    # Without an output file ffmpeg only lists the streams and exits with 1; the mux reports unreadable input.
-    return subtitle_codecs(_start_ffmpeg([ffmpeg, "-hide_banner", "-i", str(video)]).stderr)
+def probe_listing(ffmpeg: str, video: Path) -> str:
+    # Without an output file ffmpeg only lists the streams and exits with 1; the next call reports unreadable input.
+    return _start_ffmpeg([ffmpeg, "-hide_banner", "-i", str(video)]).stderr
 
 
 def run_ffmpeg(args: list[str]) -> None:
@@ -107,14 +152,19 @@ def run_ffmpeg(args: list[str]) -> None:
 
 
 class ExtractAudio:
-    """Extract the audio track as 16 kHz mono WAV for the ASR."""
+    """Extract one audio track, preferably in the source language, as 16 kHz mono WAV for the ASR."""
 
     name = "extract_audio"
 
     def run(self, context: PipelineContext) -> PipelineContext:
         config = context.config
         config.output_dir.mkdir(parents=True, exist_ok=True)
-        run_ffmpeg(extract_audio_args(check_ffmpeg(), config.input_video, config.audio_path))
+        ffmpeg = check_ffmpeg()
+        streams = audio_streams(probe_listing(ffmpeg, config.input_video))
+        chosen = select_audio_stream(streams, config.source_lang)
+        run_ffmpeg(
+            extract_audio_args(ffmpeg, config.input_video, config.audio_path, chosen.index if chosen else None)
+        )
         return replace(context, audio_path=config.audio_path)
 
 
@@ -133,7 +183,7 @@ class MuxSubtitles:
         run_ffmpeg(
             mux_subtitles_args(
                 ffmpeg, config.input_video, context.srt_path, config.target_lang, out,
-                probe_subtitle_codecs(ffmpeg, config.input_video),
+                subtitle_codecs(probe_listing(ffmpeg, config.input_video)),
             )
         )
         return replace(context, output_video=out)
