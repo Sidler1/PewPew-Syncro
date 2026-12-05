@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from pewpew_syncro import glossary, skip
+from pewpew_syncro.allocator import set_allocator_default
 from pewpew_syncro.config import ASR_BACKENDS, DEFAULT_PRESET, PRESETS, TRANSLATION_CONTEXT_MODES, Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import default_pipeline
@@ -166,6 +167,7 @@ def import_characters(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    set_allocator_default()  # first: torch is only imported later
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.import_characters:
