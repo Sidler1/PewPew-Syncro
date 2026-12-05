@@ -44,6 +44,34 @@ After step 6 runs need no Hugging Face access: Whisper loads from the local cach
 
 The 8 GB run of both presets (RX 9060 XT) is pending, see [presets.md](benchmarks/presets.md#pending); the command is `uv run --extra rocm pewpew-syncro-bench --preset fast best`.
 
+### Fresh-install check 2026-12-05
+
+The founder ran steps 2-6 and then one episode. No guide step failed. The entries come from the founder's terminal output.
+
+| Item | Record |
+| --- | --- |
+| Date | 2026-12-05 |
+| Commit | `c1741dae3f4e78f3ffc6490007240698e9ca5345` (`main`) |
+| uv | 0.13.13 (x86_64-unknown-linux-gnu), installed by the step 2 installer |
+| GPU | gfx1201; the check was requested for the founder's RX 9070, the output names no card model |
+| Linux distribution | not stated |
+| Setup | new clone, new empty uv cache (`UV_CACHE_DIR`), new `.venv` |
+| Step 2 | passed with `--extra rocm`: CPython 3.12.13, torch `2.15.0+rocm7.14`, torchaudio `2.11.1+rocm7.14`, triton-rocm 3.9.0, ROCm 7.14.1, `imageio-ffmpeg` 0.8.2 |
+| Step 3 | passed: the installer replaced an existing Ollama install, downloaded the ROCm archive itself, set up and started the service and reported `AMD GPU ready` |
+| Step 4 | passed: both pulls succeeded |
+| Step 5 | passed: `7.14.60850 True gfx1201`; `ollama list` showed both models; `--help` printed the usage |
+| Step 6 | passed: `All 4 models are ready.` (the ctranslate2 models skipped) |
+| Episode | `pewpew-syncro` with only `--output-dir` (preset `best`, `ja` to `de`) on an `.mkv` the founder chose: exit 0 after 6 min 17 s (shell timer), `.ja.srt`, `.de.srt` and `.de.mkv` written; episode length not stated. Python and transformers warnings during `transcribe` |
+
+Deviations and limits:
+
+- The clone's copy of this guide had older text. The founder was given the commands of the current steps 2-6, which are the same.
+- Step 1 (kernel driver) was not part of the check.
+- `HF_HOME` was not set, so the usual Hugging Face store was used. Step 6 reported 0 B downloaded for Whisper: **the weight download was not tested from empty**.
+- The usual Ollama store was used. It already held other models, and both pulls of step 4 finished within seconds, so a model download from empty is not shown either.
+- `systemctl start ollama` and the manual ROCm archive of step 3 were not needed.
+- When copying the episode for the run, a first attempt failed on a mistyped path (a quoted `~`); the copy with `$HOME` worked. This is not a guide step.
+
 ## 1. Kernel driver
 
 Install the amdgpu driver from the [ROCm compatibility matrix](https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html) for your distribution. The ROCm userland is not needed: the PyTorch wheels install their own runtime and Ollama bundles its own. Add your user to the GPU groups and log in again:
