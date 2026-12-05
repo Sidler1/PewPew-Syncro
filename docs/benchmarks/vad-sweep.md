@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last three sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans) and the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges), [With splitting at silent gaps](#with-splitting-at-silent-gaps) and in the section on the guards.
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last four sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans), the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) and [VAD thresholds](#cpu-int8-vad-threshold) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges), [With splitting at silent gaps](#with-splitting-at-silent-gaps) and in the sections on the guards and the VAD thresholds.
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -64,9 +64,9 @@ At 0.5 / 30 the counts of cues, speech lines and vocalizations without a span (7
 | 0.3 / 30 | 19.7 | 9.1 | 7.4 | 3.2 |
 | 0.2 / 30 | 30.6 | 12.9 | 10.6 | 7.1 |
 
-## Proposed default (to be confirmed by one GPU run)
+## Proposal from the sweep (not taken)
 
-**`vad_threshold = 0.2`, `vad_pad_ms = 30`.** Not applied: `Config` still has 0.5 / 30.
+The sweep alone pointed to `vad_threshold = 0.2` with `vad_pad_ms = 30`. The [end-to-end run](#cpu-int8-vad-threshold) did not support it, and [`Config` keeps 0.5 / 30](#decision-the-default-stays-vad_threshold--05).
 
 | | 0.5 / 30 | 0.2 / 30 |
 | --- | --- | --- |
@@ -76,27 +76,7 @@ At 0.5 / 30 the counts of cues, speech lines and vocalizations without a span (7
 | Speech lines without span | 2 of 6 | 1 of 6 |
 | Vocalizations without span | 5 of 6 | 4 of 6 |
 
-**The evidence is weak.** The gain is one ambiguous speech line and one vocalization on one clip with an unchecked annotation. 0.2 is also the lowest value of the grid. The extra span time may be quiet speech or noise on which Whisper writes text that is not there; the sweep cannot tell. A recovered vocalization is not a gain by itself, because it then has to be dropped by the vocalization rule.
-
-## Confirm on a GPU
-
-Run both settings on the same commit, with the Goku-vs-Vegeta video in its clip folder:
-
-```bash
-uv run --extra rocm pewpew-syncro-bench --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --preset best \
-  --output benchmarks/results/vad-050.json
-uv run --extra rocm pewpew-syncro-bench --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --preset best \
-  --vad-threshold 0.2 --vad-pad-ms 30 --output benchmarks/results/vad-020.json
-# NVIDIA: --extra cuda
-```
-
-The 0.5 / 30 run is the baseline; the 0.2 / 30 run is the one that decides. Take the proposal only if:
-
-- the speech false-drop rate of the `asr` source falls and no clip loses speech lines it had before,
-- the added segments in the `ja.srt` of the [subtitle folder](bench.md#subtitle-files) are speech when listened to, not text invented on noise,
-- CER and the transcribe runtime do not get clearly worse.
-
-Run the CPU sweep above on `dbz-goku-vs-vegeta` as well: it has more cues (24) and may favour another setting.
+**The evidence of the sweep is weak.** The gain is one ambiguous speech line and one vocalization on one clip with an unchecked annotation. 0.2 is also the lowest value of the grid. The extra span time may be quiet speech or noise on which Whisper writes text that is not there; the sweep cannot tell. A recovered vocalization is not a gain by itself, because it then has to be dropped by the vocalization rule.
 
 ## CPU int8: ASR with and without VAD
 
@@ -615,3 +595,102 @@ uv run --extra cuda pewpew-syncro-bench --asr-only --asr-backend ctranslate2 --p
 ```
 
 Keep it off unless re-decoding lowers `total.cer` by enough to justify the extra `total.asr_decode_seconds`; `total.asr_guards.redecoded` shows how many spans it decoded again.
+
+## CPU int8: VAD threshold
+
+End-to-end ASR with `vad_threshold` 0.5 (the default), 0.3 and 0.2. **CPU int8 numbers from the `ctranslate2` backend, not comparable in absolute terms to the GPU baseline** ([GPU report block](bench_result.md), [presets.md](presets.md#results-gpu)). `dbz-goku-vs-vegeta` was not run: its local, copyrighted video is not in its clip folder ([clips.md](clips.md)).
+
+| | |
+| --- | --- |
+| Date | 2026-12-05 |
+| Commit | `58bb3f6` |
+| Machine | CPU only (Intel i5-14600KF, 14 cores, 20 threads), Linux 7.3.3; `CUDA_VISIBLE_DEVICES=""`; not an idle machine (1-minute load average 2.2 before the first run, 4.7 to 7.3 between the runs and after the last) |
+| Software | Python 3.12.16 (a temporary virtual environment), torch 2.15.0+cpu, faster-whisper 1.2.1, ctranslate2 4.9.1, silero-vad 6.3, transformers 5.24.1, ffmpeg from imageio-ffmpeg 0.8.2 |
+| Model | `fast` preset: Whisper large-v3-turbo, int8, beams 1, batch size 8 |
+| Other settings | Defaults: pad 30 ms, merge gap 1 s, no re-decoding, no splitting at silent gaps |
+| Clips | The five [fetched clips](clips.md#clips), 750 s of audio, cut from an earlier download of their sources (SHA-256 checked again) |
+| Runs | Six, two per threshold, in the order 0.5, 0.3, 0.2, 0.2, 0.3, 0.5 |
+
+### Commands
+
+Run from the repository root (options for the media and result folders left out):
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1
+CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
+python -m pewpew_syncro.benchmarks.bench --vad-only --clips $CLIPS --vad-threshold 0.5 0.3 0.2 --vad-merge-gap-s 1   # windows
+for T in 0.5 0.3 0.2 0.2 0.3 0.5; do
+  python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS --vad-threshold $T
+done
+```
+
+Both passes of a threshold wrote identical subtitle files. ASR output can still vary between runs, for example on another machine.
+
+### Per run
+
+All five clips, 138 reference cues. CER is the [speech-only](bench.md#cer) CER. False-drop and vocalization recall (source `asr`) come from `priest-of-darkness-fight-1936`, the only one of these clips with a [`vocalizations.tsv`](vocalizations.md). Causes are those of [unmatched cues](bench.md#unmatched-cues-by-cause).
+
+| Threshold | 0.5 | 0.3 | 0.2 | 0.2 | 0.3 | 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Run | 1 | 2 | 3 | 4 | 5 | 6 |
+| CER, total | 0.4227 | 0.4785 | 0.4708 | 0.4708 | 0.4785 | 0.4227 |
+| Speech false-drop rate | 0.50 (3 of 6) | 0.33 (2 of 6) | 0.33 (2 of 6) | 0.33 (2 of 6) | 0.33 (2 of 6) | 0.50 (3 of 6) |
+| Speech lines without any ASR text | 3 | 2 | 1 | 1 | 2 | 3 |
+| Vocalization recall | 0.83 (5 of 6) | 0.67 (4 of 6) | 1.00 (6 of 6) | 1.00 (6 of 6) | 0.67 (4 of 6) | 0.83 (5 of 6) |
+| Unmatched cues | 11 | 16 | 16 | 16 | 16 | 11 |
+| `no_vad_span` | 7 | 6 | 5 | 5 | 6 | 7 |
+| `empty_span` | 1 | 0 | 0 | 0 | 0 | 1 |
+| `text_unmatched` | 3 | 10 | 11 | 11 | 10 | 3 |
+| Segments dropped by the filter | 8 | 6 | 12 | 12 | 6 | 8 |
+| Segments shortened by the filter | 3 | 1 | 1 | 1 | 1 | 3 |
+| Decode s, total | 254.9 | 233.2 | 226.6 | 223.8 | 228.9 | 241.4 |
+| Start deviation, mean / max (s) | 0.72 / 5.85 | 0.79 / 5.85 | 1.11 / 13.70 | 1.11 / 13.70 | 0.79 / 5.85 | 0.72 / 5.85 |
+| End deviation, mean / max (s) | 0.73 / 5.09 | 0.85 / 5.09 | 0.84 / 7.80 | 0.84 / 7.80 | 0.85 / 5.09 | 0.73 / 5.09 |
+
+No run dropped a span as silence or decoded one again.
+
+### Per clip
+
+CER, unmatched cues and filter counts were the same in both passes. Causes are `no_vad_span` / `empty_span` / `text_unmatched`.
+
+| Clip | CER 0.5 | CER 0.3 | CER 0.2 | Causes 0.5 | Causes 0.3 | Causes 0.2 | Dropped / shortened 0.5 | 0.3 | 0.2 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 0.4172 | 0.5030 | 0.5799 | 0 / 0 / 1 | 0 / 0 / 8 | 0 / 0 / 9 | 3 / 1 | 2 / 0 | 5 / 0 |
+| mr-thank-you-1936 | 0.2470 | 0.2267 | 0.2065 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 | 0 / 0 | 1 / 0 |
+| priest-of-darkness-fight-1936 | 1.4032 | 1.5484 | 1.2581 | 7 / 1 / 0 | 6 / 0 / 0 | 5 / 0 / 0 | 3 / 1 | 1 / 1 | 4 / 1 |
+| sisters-gion-1936 | 0.3036 | 0.3065 | 0.2806 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 1 / 0 | 0 / 0 |
+| sisters-gion-quiet-1936 | 0.8093 | 0.9873 | 1.0169 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 1 | 2 / 0 | 2 / 0 |
+
+`asr_decode_seconds` (without model load), pass 1 / pass 2, and the [merged windows](#whisper-windows) with their summed length in seconds:
+
+| Clip | Decode s, 0.5 | Decode s, 0.3 | Decode s, 0.2 | Windows 0.5 | Windows 0.3 | Windows 0.2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 51.7 / 48.9 | 37.6 / 36.5 | 42.3 / 41.7 | 11 (94.2) | 8 (107.2) | 9 (118.9) |
+| mr-thank-you-1936 | 60.6 / 56.8 | 53.7 / 51.3 | 39.8 / 39.4 | 13 (61.7) | 12 (67.3) | 9 (82.2) |
+| priest-of-darkness-fight-1936 | 39.8 / 36.6 | 37.1 / 36.4 | 47.9 / 47.2 | 8 (16.2) | 8 (24.7) | 10 (34.9) |
+| sisters-gion-1936 | 47.5 / 45.4 | 42.5 / 41.9 | 33.4 / 33.3 | 10 (124.6) | 9 (135.6) | 7 (145.3) |
+| sisters-gion-quiet-1936 | 55.4 / 53.8 | 62.3 / 62.6 | 63.2 / 62.3 | 12 (63.5) | 14 (66.6) | 14 (73.1) |
+| TOTAL | 254.9 / 241.4 | 233.2 / 228.9 | 226.6 / 223.8 | 54 (360.2) | 51 (401.4) | 49 (454.4) |
+
+### Reading these results
+
+- **Total CER is higher at both lower thresholds.** `humanity-balloons-1937` and `sisters-gion-quiet-1936` get worse at both, `mr-thank-you-1936` gets better at both, and the other two differ in direction or barely.
+- **The VAD loses fewer cues, but more cues end up without a segment** (11 at 0.5, 16 below). Most of the increase is in `humanity-balloons-1937`: at 0.3 and 0.2 there is no segment between about 51 and 75 s, where 0.5 has several, so 8 reference cues in that stretch are unmatched.
+- **At 0.2 three segments are repeated runs of 228 characters:** `フ` from 29.4 to 44.6 s in `humanity-balloons-1937`, `お!` and `あ、` in the fight clip. They count as vocalizations (checked with a one-off script), so the CER leaves them out, while timing, unmatched cues and the vocalization scores include them. The recall of 1.00 and the fight clip CER at 0.2 should be read with this. Nobody has listened to these passages.
+- **The lower false-drop is one line of six**, on one unchecked annotation.
+- **Decode time did not rise** although the windows cover more audio; there are slightly fewer of them. The machine was shared.
+
+### Decision: the default stays `vad_threshold = 0.5`
+
+The rule: lower the threshold, to the better of 0.3 and 0.2, only if the speech-only CER does not rise in either pass and the `no_vad_span` cues fall. **Neither value meets it:**
+
+| Against 0.5, both passes | 0.3 | 0.2 |
+| --- | --- | --- |
+| CER, speech only, total (0.5: 0.4227) | 0.4785, rises | 0.4708, rises |
+| `no_vad_span` cues (0.5: 7) | 6, falls | 5, falls |
+
+The VAD loses one or two cues less, but the total CER rises by about 0.05 and 5 more cues end up without a segment.
+
+**The result is not too close to call, so no GPU run on the threshold is pending.** Both passes of each setting gave the same CER, and both lower values fail the same condition.
+
+Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)); and not every clip is worse (`mr-thank-you-1936` improves at both values). `vad_pad_ms` was not run end to end and stays at 30.
