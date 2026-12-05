@@ -499,12 +499,14 @@ def test_unknown_translation_timings_stay_unknown_in_the_clip_and_the_total():
 
 
 def test_vad_options_reach_the_config_and_the_block(tmp_path, monkeypatch, capsys):
-    code, out = run_bench(tmp_path, monkeypatch, capsys, ["--vad-threshold", "0.3", "--vad-pad-ms", "100"])
+    args = ["--vad-threshold", "0.3", "--vad-pad-ms", "100", "--vad-min-speech-ms", "80"]
+    code, out = run_bench(tmp_path, monkeypatch, capsys, args)
     block = the_block(out)
     assert code == 0
     assert "VAD: threshold 0.3, pad 100 ms" in block
+    assert "min speech 80 ms" in block
     settings = compact_json(block)["settings"]
-    assert (settings["vad_threshold"], settings["vad_pad_ms"]) == (0.3, 100)
+    assert (settings["vad_threshold"], settings["vad_pad_ms"], settings["vad_min_speech_ms"]) == (0.3, 100, 80)
 
 
 def test_vad_defaults_are_unchanged_and_shown_in_the_block(tmp_path, monkeypatch, capsys):
