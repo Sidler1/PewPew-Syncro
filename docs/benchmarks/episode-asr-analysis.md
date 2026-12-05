@@ -2,7 +2,7 @@
 
 Why speech recognition with `best` took about 3 times as long per audio second (about 4 times in decoding alone) on the episode of the [alpha acceptance run](presets.md#alpha-acceptance-run) as on the clips of [Baseline Stage 1](presets.md#baseline-stage-1). An analysis of existing figures, followed by a [CPU count of the temperature fallback](#temperature-fallback-cpu-count-on-best) on the clips.
 
-**Result:** model load is not the cause. The extra time is in decoding. The most likely main cause is extra decoding work that depends on the audio, above all the temperature fallback (low to moderate confidence; it was not counted on the episode or on a GPU).
+**Result:** model load is not the cause. The extra time is in decoding. The temperature fallback, first taken as the most likely main cause, is [ruled out as the main cause](#temperature-fallback-cpu-count-on-best): on the CPU it fired on 2 of 54 windows of the clips. It was not counted on the episode or on a GPU. What the main cause is, is not known.
 
 ## Sources
 
@@ -54,17 +54,19 @@ From `steps/asr.py`:
 
 The number of lines gives no sign of a denser episode either. It had 16 translation batches without retries, at most 240 lines of speech or about 10 per audio minute. The 14 batches of the six clips allow 126 to 210 lines, 8 to 13 per minute. More text per line, or more windows, could still be part of the cause.
 
-**Temperature fallback on hard audio: most likely main cause, low to moderate confidence.**
+**Temperature fallback on hard audio: ruled out as the main cause.** It was first taken as the most likely one. The later [CPU count](#temperature-fallback-cpu-count-on-best) found it rare on the clips: 2 of 54 windows. Even if both had been decoded at all six temperatures, that would be 10 extra window decodes on top of 54 (19 % more), while `best` took 3.95 times as long per audio second in decoding as on the clips. This compares numbers of window decodes, not their seconds, and takes the episode to fall back about as rarely as the clips. Its rate was not counted.
 
-- For: the content alone changes the decode rate several times over among the clips. `best` slowed down more than `fast` (3.95 against 2.68 times) although both get the same VAD windows from the same file (their batch sizes differ, which may play a part).
-- Weak: peak ASR VRAM of `best` rose from 6.12 to 6.68 GiB, which would fit longer decodes, but the allocator setting differed too.
-- Against, or not shown: no fallback was counted on the episode or on the GPU. The [CPU count](#temperature-fallback-cpu-count-on-best) shows that it fires on clip windows, not how often it did on the episode. The ASR filter changed no more segments per minute than on the clips, but it only sees the final text, not rejected attempts. Longer decodes without any fallback would look the same in these figures.
+- What had pointed to it: the content alone changes the decode rate several times over among the clips, and `best` slowed down more than `fast` (3.95 against 2.68 times) although both get the same VAD windows from the same file (their batch sizes differ, which may play a part).
+- Also, weakly: peak ASR VRAM of `best` rose from 6.12 to 6.68 GiB, which would fit longer decodes, but the allocator setting differed too.
+- Not ruled out: longer decodes without any fallback, which would look the same in these figures. The ASR filter changed no more segments per minute than on the clips, but it only sees the final text.
 
 **Other:** a generally slower machine is not indicated by translation, which took 0.040 s per audio second with `best` against 0.046 s on the clips (0.035 s without their model loads). That is Ollama, not torch. ASR times on this machine have [differed between days](presets.md#reading-the-runtimes), and the effect of the allocator setting on speed was not measured.
 
 ## Temperature fallback: CPU count on `best`
 
-**The temperature fallback fires on this path: 2 of 54 windows (3.7 %) were decoded again at a temperature above 0. The [shorter temperature list](#lever-to-test) is confirmed worth testing and stays in; it is not ruled out.** What it would save on the episode is still unknown.
+**The temperature fallback fires on this path, but rarely: on the CPU, on the clips, 2 of 54 windows (3.7 %) were decoded again at a temperature above 0. It is therefore ruled out as the main cause of the slow `best` ASR on the episode. The [shorter temperature list](#lever-not-tested) (0.0, 0.4, 0.8) was not tested on the GPU.**
+
+The episode's own rate was not counted. The new [ASR counts](bench.md#asr-counts), VAD windows and fallback windows among them, will show it in the next episode run on the GPU that happens for another reason. No GPU run is requested for this.
 
 ### In the pinned library
 
@@ -94,7 +96,7 @@ The last two columns are derived. A generate attempt is one batch at one tempera
 
 - One window went through five of the six temperatures, the case that (0.0, 0.4, 0.8) shortens.
 - With that list the `humanity-balloons-1937` window would be decoded at most 3 times instead of 5. The `mr-thank-you-1936` window would be retried at 0.4 instead of 0.2: it would need one retry or two, and its text and the CER may change. If the first window ended at 0.8 and the second at 0.4, 18 of the 20 attempts would remain. This is arithmetic, not a measurement.
-- It does not show that the episode would save the 46 s of the goal. For the fallback to explain the slower episode, it would have to fire more often or run longer there than on the clips.
+- It does not show that the episode would save the 46 s that [the lever](#lever-not-tested) aimed for. For the fallback to explain the slower episode, it would have to fire far more often or run longer there than on the clips.
 
 ### CPU against GPU
 
@@ -107,20 +109,19 @@ The last two columns are derived. A generate attempt is one batch at one tempera
 - VAD window count, window seconds and speech seconds of the episode.
 - How many windows fell back on the episode, and how often; on a GPU also for the clips.
 - Characters or tokens decoded on the episode.
+- Which decoding work makes up most of the extra time.
 - Whether the opening and ending were [skipped](../usage.md#skipping-opening-and-ending), or sung parts were decoded.
 - Why `fast` spent 19.6 s of its ASR step outside load and decode, against 6.6 s for `best`. Running first may explain it; not checked.
 - The spread between runs.
 
 The subtitle files of the episode run would show how much text it holds, but not the windows or the fallbacks. They were not used here.
 
-## Lever to test
+## Lever: not tested
 
-**Shorten the temperature list of `best` from (0.0, 0.2, 0.4, 0.6, 0.8, 1.0) to (0.0, 0.4, 0.8).**
+**Shorten the temperature list of `best` from (0.0, 0.2, 0.4, 0.6, 0.8, 1.0) to (0.0, 0.4, 0.8).** Not applied: `best` keeps the full list. Neither its speed nor its CER was measured on a GPU.
 
 - Goal: `best` under about 300 s on this episode, so at least 46 s less, which is 17 % of its decode time.
-- It halves the most decodes a failing window can get. The saving is **not estimated**: it is small if windows rarely fail or mostly pass at the second attempt.
+- Why it was not tested: it halves the most decodes a failing window can get, but windows rarely failed on the clips. The saving is expected to be a few percent of decode time, far short of the goal. This is a judgement from the [count](#temperature-fallback-cpu-count-on-best), not a measurement, and does not justify a GPU run of its own.
 - Risk: more windows may keep a bad transcript, so CER can rise.
-- `HALLUCINATION_GUARDS` is shared by both presets and backends, so the change has to be limited to `best` or checked for all of them.
-- Test it as a separate change with the regression bench: no regression against [Baseline Stage 1](presets.md#baseline-stage-1). The clips can show a quality loss, but not whether the episode gets under 300 s.
-
-Not tested. The [CPU count](#temperature-fallback-cpu-count-on-best) keeps it in.
+- `HALLUCINATION_GUARDS` is shared by both presets and backends, so a change has to be limited to `best` or checked for all of them.
+- If the counts of a later episode run show many fallback windows, test it as a separate change with the regression bench: no regression against [Baseline Stage 1](presets.md#baseline-stage-1). The clips can show a quality loss, but not whether the episode gets under 300 s.
