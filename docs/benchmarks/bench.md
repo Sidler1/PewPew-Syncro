@@ -379,7 +379,7 @@ The ASR factor leaves out the model load because the bench loads the model for e
 
 In the `TOTAL` row the audio seconds of all clips are divided by the summed processing seconds. A factor is `null` (`unknown` in the block) when the audio length is unknown, for example with `--translate-only` (no audio is extracted) or when the file cannot be read, or when the divisor is unknown or 0. `TOTAL` has no audio length unless every clip has one.
 
-Each preset also gets one derived line in the summary: `minutes per 24-min episode` is 24 minutes divided by the measured `total` realtime factor, in minutes. It is derived from the clips of this run, not measured on an episode (an [episode run](#episode-runs) derives it from its episode). The clip times include loading the models for every clip (see [Runtime](#runtime)), so it is an upper-side estimate for a longer file.
+Each preset also gets one derived line in the summary: `minutes per 24-min episode` is 24 minutes divided by the measured `total` realtime factor, in minutes. It is derived from the clips of this run, not measured on an episode (an [episode run](#episode-runs) derives it from its episode). **On dense episodes the clip-derived value is an underestimate**, although the clip times include loading the models for every clip (see [Runtime](#runtime)): on the one measured episode it was 5.8 instead of 2.7 minutes with `best` and 3.0 instead of 1.8 with `fast` ([analysis](episode-asr-analysis.md), which does not prove density to be the reason).
 
 ### Peak VRAM and the limit
 
