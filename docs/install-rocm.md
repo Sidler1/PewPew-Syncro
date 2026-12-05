@@ -46,31 +46,33 @@ The 8 GB run of both presets (RX 9060 XT) is pending, see [presets.md](benchmark
 
 ### Fresh-install check 2026-12-05
 
-The founder ran steps 2-6 and then one episode. No guide step failed. The entries come from the founder's terminal output.
+The founder ran steps 2-6 and then one episode. No guide step failed. The entries come from the founder's answer and terminal output.
 
 | Item | Record |
 | --- | --- |
 | Date | 2026-12-05 |
-| Commit | `c1741dae3f4e78f3ffc6490007240698e9ca5345` (`main`) |
-| uv | 0.13.13 (x86_64-unknown-linux-gnu), installed by the step 2 installer |
-| GPU | gfx1201; the check was requested for the founder's RX 9070, the output names no card model |
-| Linux distribution | not stated |
+| Commit | `c1741dae3f4e78f3ffc6490007240698e9ca5345` (`main`, fresh clone from GitHub) |
+| uv | 0.13.13 (x86_64-unknown-linux-gnu), from the step 2 installer |
+| GPU | RX 9070 (`gfx1201`) |
+| Linux distribution | not stated (CachyOS per [earlier reports](benchmarks/presets.md#baseline-stage-1)) |
 | Setup | new clone, new empty uv cache (`UV_CACHE_DIR`), new `.venv` |
-| Step 2 | passed with `--extra rocm`: CPython 3.12.13, torch `2.15.0+rocm7.14`, torchaudio `2.11.1+rocm7.14`, triton-rocm 3.9.0, ROCm 7.14.1, `imageio-ffmpeg` 0.8.2 |
+| Step 2 | passed with `--extra rocm`: CPython 3.12.13, 162 packages resolved and 54 installed into the empty cache, among them torch `2.15.0+rocm7.14`, torchaudio `2.11.1+rocm7.14`, triton-rocm 3.9.0, `rocm` 7.14.1 (from `repo.amd.com`), `transformers` 5.24.1, `imageio-ffmpeg` 0.8.2 |
 | Step 3 | passed: the installer replaced an existing Ollama install, downloaded the ROCm archive itself, set up and started the service and reported `AMD GPU ready` |
 | Step 4 | passed: both pulls succeeded |
 | Step 5 | passed: `7.14.60850 True gfx1201`; `ollama list` showed both models; `--help` printed the usage |
 | Step 6 | passed: `All 4 models are ready.` (the ctranslate2 models skipped) |
-| Episode | `pewpew-syncro` with only `--output-dir` (preset `best`, `ja` to `de`) on an `.mkv` the founder chose: exit 0 after 6 min 17 s (shell timer), `.ja.srt`, `.de.srt` and `.de.mkv` written; episode length not stated. Python and transformers warnings during `transcribe` |
+| Episode | a real episode (Arifureta S01-E1, `.mkv`) with `pewpew-syncro` and only `--output-dir` (preset `best`, `ja` to `de`): all six steps, exit 0, about 6 min 17 s wall time (shell timer), episode length not given. `.ja.srt`, `.de.srt`, `.de.mkv` and `.wav` written. Only warnings (`torch.jit.load`; `transformers` `generation_config` and `clean_up_tokenization_spaces`) |
 
 Deviations and limits:
 
 - The clone's copy of this guide had older text. The founder was given the commands of the current steps 2-6, which are the same.
 - Step 1 (kernel driver) was not part of the check.
+- uv and Ollama were already installed; the installers of steps 2 and 3 updated them.
 - `HF_HOME` was not set, so the usual Hugging Face store was used. Step 6 reported 0 B downloaded for Whisper: **the weight download was not tested from empty**.
-- The usual Ollama store was used. It already held other models, and both pulls of step 4 finished within seconds, so a model download from empty is not shown either.
+- The usual Ollama store was used and the models were already partly present. It also held other models, and both pulls of step 4 finished within seconds, so a model download from empty is not shown either.
 - `systemctl start ollama` and the manual ROCm archive of step 3 were not needed.
 - When copying the episode for the run, a first attempt failed on a mistyped path (a quoted `~`); the copy with `$HOME` worked. This is not a guide step.
+- The output names are `*.de.de.srt` and `*.de.de.mkv` because the input name already ended in `.de`.
 
 ## 1. Kernel driver
 
