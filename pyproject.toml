@@ -41,6 +41,18 @@ cuda = [
   "nvidia-cublas-cu12==12.*",
   "nvidia-cudnn-cu12==9.*",
 ]
+# Voice separation trial only (docs/research/voice-separation-trial.md); msst needs torch below 2.12.
+separation-rocm = [
+  "msst[bandit]==0.1.0",
+  "torch==2.11.0",
+  "torchaudio==2.11.0",
+  "triton-rocm==3.6.0",
+]
+separation-cpu = [
+  "msst[bandit]==0.1.0",
+  "torch==2.11.0",
+  "torchaudio==2.11.0",
+]
 
 [project.scripts]
 pewpew-syncro = "pewpew_syncro.cli:main"
@@ -60,7 +72,13 @@ build-backend = "hatchling.build"
 packages = ["src/pewpew_syncro"]
 
 [tool.uv]
-conflicts = [[{ extra = "rocm" }, { extra = "rocm-gfx110x" }, { extra = "cuda" }]]
+conflicts = [[
+  { extra = "rocm" },
+  { extra = "rocm-gfx110x" },
+  { extra = "cuda" },
+  { extra = "separation-rocm" },
+  { extra = "separation-cpu" },
+]]
 # torch asks for rocm[device-all] (every GPU); each extra lists the device wheels of its chips instead.
 # The rocm sdist is pinned by URL so the override keeps it off PyPI.
 override-dependencies = ["rocm[libraries] @ https://repo.amd.com/rocm/whl-multi-arch/rocm-7.14.1.tar.gz"]
@@ -70,13 +88,21 @@ torch = [
   { index = "pytorch-rocm", extra = "rocm" },
   { index = "pytorch-rocm", extra = "rocm-gfx110x" },
   { index = "pytorch-cuda", extra = "cuda" },
+  { index = "pytorch-rocm72", extra = "separation-rocm" },
+  { index = "pytorch-cpu", extra = "separation-cpu" },
 ]
 torchaudio = [
   { index = "pytorch-rocm", extra = "rocm" },
   { index = "pytorch-rocm", extra = "rocm-gfx110x" },
   { index = "pytorch-cuda", extra = "cuda" },
+  { index = "pytorch-rocm72", extra = "separation-rocm" },
+  { index = "pytorch-cpu", extra = "separation-cpu" },
 ]
-triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
+triton-rocm = [
+  { index = "pytorch-rocm", extra = "rocm" },
+  { index = "pytorch-rocm", extra = "rocm-gfx110x" },
+  { index = "pytorch-rocm72", extra = "separation-rocm" },
+]
 rocm-sdk-core = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
 rocm-sdk-libraries = [{ index = "pytorch-rocm", extra = "rocm" }, { index = "pytorch-rocm", extra = "rocm-gfx110x" }]
 rocm-sdk-device-gfx1200 = { index = "pytorch-rocm", extra = "rocm" }
@@ -93,6 +119,16 @@ explicit = true
 [[tool.uv.index]]
 name = "pytorch-cuda"
 url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-rocm72"
+url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.pytest.ini_options]
