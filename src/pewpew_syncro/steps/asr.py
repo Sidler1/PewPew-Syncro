@@ -36,8 +36,6 @@ HALLUCINATION_GUARDS = {
     "no_speech_threshold": 0.6,
     "temperature": (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
 }
-# `best` with transformers retries less often, see docs/benchmarks/episode-asr-analysis.md.
-BEST_TEMPERATURES = (0.0, 0.4, 0.8)
 ASR_SEED = 0  # for the sampling of the temperature fallback
 # Where the word chunks of transformers, which come without segments, are cut into segments.
 _SENTENCE_ENDS = ("。", "！", "？", ".", "!", "?")
@@ -204,7 +202,6 @@ def generate_kwargs(config: Config) -> dict[str, Any]:
     """The only generation arguments passed to Whisper."""
     return {
         **HALLUCINATION_GUARDS,
-        **({"temperature": BEST_TEMPERATURES} if config.preset == "best" else {}),
         "task": "transcribe",
         "language": config.source_lang,
         "num_beams": config.asr_num_beams,
@@ -212,7 +209,7 @@ def generate_kwargs(config: Config) -> dict[str, Any]:
 
 
 def ct2_kwargs(config: Config) -> dict[str, Any]:
-    """The transcribe arguments of faster-whisper: the guards, by its names and ratio, and the settings of the config."""
+    """The transcribe arguments of faster-whisper: the guards and settings of generate_kwargs, by its names and ratio."""
     guards = {
         _CT2_GUARD_NAMES.get(name, name): _CT2_GUARD_VALUES.get(name, value) for name, value in HALLUCINATION_GUARDS.items()
     }

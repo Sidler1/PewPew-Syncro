@@ -83,14 +83,6 @@ def test_generate_kwargs_come_from_config_without_duplicate_suppress_args():
     assert kwargs["compression_ratio_threshold"] == 1.35
 
 
-@pytest.mark.parametrize(
-    ("preset", "temperatures"), [("best", (0.0, 0.4, 0.8)), ("fast", (0.0, 0.2, 0.4, 0.6, 0.8, 1.0))]
-)
-def test_only_best_gets_the_shorter_fallback_temperatures(preset, temperatures):
-    config = Config(input_video=Path("a.mp4"), preset=preset)
-    assert asr.generate_kwargs(config)["temperature"] == temperatures
-
-
 def test_transcribe_passes_batch_size_and_generate_kwargs(monkeypatch):
     fake_torch(monkeypatch, available=False)
     seen = {}
