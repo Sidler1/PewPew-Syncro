@@ -108,7 +108,7 @@ A clip needs no `de.srt`. The report has CER, timing, the [unmatched cues by cau
 - every column of the [translation timings](#translation-timings) table
 - `rt_translate`
 
-In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` are `null`, the `translate` counts are 0 and `steps` has no `translate` entry. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context` and `--glossary` have no effect.
+In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` are `null`, the `translate` counts are 0 and `steps` has no `translate` entry. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context`, `--translation-context-mode` and `--glossary` have no effect.
 
 ## VAD-only sweep
 
