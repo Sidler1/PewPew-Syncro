@@ -343,6 +343,7 @@ def _speech_spans(audio: Any, config: Config) -> list[tuple[float, float]]:
         max_speech_duration_s=MAX_SPAN_SECONDS,
         threshold=config.vad_threshold,
         speech_pad_ms=config.vad_pad_ms,
+        min_speech_duration_ms=config.vad_min_speech_ms,
     )
     return [(s["start"], s["end"]) for s in spans]
 

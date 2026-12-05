@@ -648,9 +648,9 @@ def test_speech_spans_pass_the_vad_settings_of_the_config(monkeypatch):
     monkeypatch.setitem(sys.modules, "silero_vad", fake_vad)
     default = Config(input_video=Path("a.mp4"))
     assert asr._speech_spans("audio", default) == [(0.5, 1.5)]
-    assert (seen["threshold"], seen["speech_pad_ms"]) == (0.5, 30)
-    asr._speech_spans("audio", Config(input_video=Path("a.mp4"), vad_threshold=0.3, vad_pad_ms=100))
-    assert (seen["threshold"], seen["speech_pad_ms"]) == (0.3, 100)
+    assert (seen["threshold"], seen["speech_pad_ms"], seen["min_speech_duration_ms"]) == (0.5, 30, 250)
+    asr._speech_spans("audio", Config(input_video=Path("a.mp4"), vad_threshold=0.3, vad_pad_ms=100, vad_min_speech_ms=80))
+    assert (seen["threshold"], seen["speech_pad_ms"], seen["min_speech_duration_ms"]) == (0.3, 100, 80)
 
 
 def test_transcribe_records_vad_spans_and_marks_spans_without_text(monkeypatch):

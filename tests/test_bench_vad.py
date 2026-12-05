@@ -75,6 +75,17 @@ def test_sweep_merges_the_spans_for_every_gap(tmp_path, monkeypatch, capsys):
     assert "gap s" in out
 
 
+def test_sweep_runs_every_min_speech_value(tmp_path, monkeypatch, capsys):
+    def spans(audio, config):
+        return [(0.5, 2.0)] if config.vad_min_speech_ms == 250 else [(0.5, 2.0), (4.5, 4.6)]
+
+    code, out = run_sweep(tmp_path, monkeypatch, capsys, ["--vad-min-speech-ms", "250", "50"], spans)
+    rows = json.loads((tmp_path / "vad.json").read_text(encoding="utf-8"))["clips"]["annotated"]
+    assert code == 0
+    assert [(r["vad_min_speech_ms"], r["cues_without_span"]) for r in rows] == [(250, 1), (50, 0)]
+    assert "min speech ms" in out
+
+
 def test_a_failing_clip_is_reported_and_the_sweep_goes_on(tmp_path, monkeypatch, capsys):
     answers = iter([OSError("unreadable audio"), [(0.0, 1.0)]])
 
@@ -101,6 +112,7 @@ def test_no_vad_is_rejected_with_vad_only(capsys):
     "args",
     [
         ["--vad-threshold", "0.3", "0.7"], ["--vad-pad-ms", "30", "100"], ["--vad-merge-gap-s", "0", "1"],
+        ["--vad-min-speech-ms", "100", "250"], ["--vad-only", "--vad-min-speech-ms", "-1"],
         ["--vad-only", "--vad-threshold", "0.3", "1"], ["--vad-only", "--vad-merge-gap-s", "-1"],
     ],
 )

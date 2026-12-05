@@ -57,9 +57,10 @@ class Config:
     translation_context_mode: str = TRANSLATION_CONTEXT_MODES[0]
     # False decodes fixed windows over the whole audio instead of the speech spans of the VAD.
     vad: bool = True
-    # Silero VAD speech threshold (0 to 1, exclusive) and padding around each span in milliseconds.
+    # Silero VAD speech threshold (0 to 1, exclusive), padding around each span and shortest span kept, in ms.
     vad_threshold: float = 0.5
     vad_pad_ms: int = 30
+    vad_min_speech_ms: int = 250
     # Speech spans at most this many seconds apart are decoded as one window, 0 = off.
     vad_merge_gap_s: float = 1.0
     ollama_host: str = field(default_factory=_default_ollama_host)
@@ -99,6 +100,8 @@ class Config:
             raise ValueError("vad_threshold must be between 0 and 1 (exclusive).")
         if self.vad_pad_ms < 0:
             raise ValueError("vad_pad_ms must not be negative.")
+        if self.vad_min_speech_ms < 0:
+            raise ValueError("vad_min_speech_ms must not be negative.")
         if not self.vad_merge_gap_s >= 0:  # also rejects NaN
             raise ValueError("vad_merge_gap_s must not be negative.")
 
