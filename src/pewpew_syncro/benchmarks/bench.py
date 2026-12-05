@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import resource
 import sys
 import tempfile
 import threading
@@ -88,6 +89,7 @@ class StepResult:
     vram_source: str | None
     over_limit: bool
     vram_parts: dict[str, int | None] = field(default_factory=dict)
+    peak_rss_mib: float | None = None  # of the process up to the end of the step, transcribe only
 
     @property
     def cpu_bytes(self) -> int:
@@ -244,8 +246,16 @@ def vram_meter(step_name: str, config: Config) -> AbstractContextManager[Reading
     return nullcontext(Reading())
 
 
+def log_peak_rss(clip: str, when: str) -> float:
+    """Log the process's peak RSS so far in MiB, flushed so that a killed run keeps it."""
+    mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KiB on Linux
+    print(f"{clip}: peak RSS {when} transcribe {mib:.1f} MiB", file=sys.stderr, flush=True)
+    sys.stdout.flush()
+    return mib
+
+
 class MeasuredStep:
-    """Run another step and record its runtime and peak VRAM."""
+    """Run another step and record its runtime and peak VRAM, for transcribe also the peak RSS."""
 
     def __init__(
         self,
@@ -255,20 +265,29 @@ class MeasuredStep:
         limit_bytes: int,
         clock: Callable[[], float] = time.perf_counter,
         keep: Callable[[PipelineContext], None] | None = None,
+        clip: str = "-",
     ):
         self.step, self.results, self.meter = step, results, meter
-        self.limit_bytes, self.clock, self.keep = limit_bytes, clock, keep
+        self.limit_bytes, self.clock, self.keep, self.clip = limit_bytes, clock, keep, clip
         self.name = step.name
 
     def run(self, context: PipelineContext) -> PipelineContext:
-        with self.meter(self.name, context.config) as reading:
-            start = self.clock()
-            context = self.step.run(context)
-            seconds = self.clock() - start
+        log_rss = self.name == "transcribe"
+        peak_rss = None
+        if log_rss:
+            log_peak_rss(self.clip, "before")
+        try:
+            with self.meter(self.name, context.config) as reading:
+                start = self.clock()
+                context = self.step.run(context)
+                seconds = self.clock() - start
+        finally:
+            if log_rss:
+                peak_rss = log_peak_rss(self.clip, "after")
         self.results.append(
             StepResult(
                 self.name, seconds, reading.bytes, reading.source,
-                exceeds(reading.bytes, self.limit_bytes), reading.parts,
+                exceeds(reading.bytes, self.limit_bytes), reading.parts, peak_rss,
             )
         )
         if self.keep:
@@ -370,7 +389,7 @@ def benchmark_clip(
         wanted = ("translate",) if translate_only else ASR_STEPS if asr_only else STAGE_ONE
         latest: list[PipelineContext] = []
         measured = [
-            MeasuredStep(step, steps, meter, limit_bytes, clock, latest.append)
+            MeasuredStep(step, steps, meter, limit_bytes, clock, latest.append, clip.name)
             for step in pipeline.steps
             if step.name in wanted
         ]
@@ -508,11 +527,12 @@ def _step_dict(result: StepResult) -> dict[str, Any]:
         "cpu_bytes": result.cpu_bytes,
         "cpu_gib": round(result.cpu_bytes / GIB, 3),
         "offload": result.offload,
+        "peak_rss_mib": None if result.peak_rss_mib is None else round(result.peak_rss_mib, 1),
     }
 
 
 def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
-    """Sum runtime per step over the clips; VRAM and CPU share are the maximum, the limit flag is any."""
+    """Sum runtime per step over the clips; VRAM, CPU share and RSS are the maximum, the limit flag is any."""
     merged: dict[str, StepResult] = {}
     for steps in per_clip:
         for step in steps:
@@ -521,6 +541,7 @@ def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
                 merged[step.name] = step
                 continue
             vram = [v for v in (old.vram_bytes, step.vram_bytes) if v is not None]
+            rss = [v for v in (old.peak_rss_mib, step.peak_rss_mib) if v is not None]
             parts = {
                 part: max((v for v in (old.vram_parts.get(part), step.vram_parts.get(part)) if v is not None), default=None)
                 for part in dict.fromkeys([*VRAM_PARTS, *old.vram_parts, *step.vram_parts])
@@ -532,6 +553,7 @@ def aggregate_steps(per_clip: list[list[StepResult]]) -> list[StepResult]:
                 old.vram_source or step.vram_source,
                 old.over_limit or step.over_limit,
                 parts,
+                max(rss, default=None),
             )
     return list(merged.values())
 
@@ -818,7 +840,7 @@ def _vocal_cells(scores: dict[str, Any]) -> list[str]:
 
 
 def format_report(report: dict[str, Any]) -> str:
-    """The console output of a report: the preset, metrics per clip, then runtime and VRAM per step."""
+    """The console output of a report: the preset, metrics per clip, then runtime and memory per step."""
     sections = {**report["clips"]}
     if report["total"]:
         sections["TOTAL"] = report["total"]
@@ -836,16 +858,17 @@ def format_report(report: dict[str, Any]) -> str:
     step_rows = []
     for name, section in sections.items():
         for step, values in section["steps"].items():
+            rss = "n/a" if values["peak_rss_mib"] is None else f"{values['peak_rss_mib']:.0f}"
             vram = "n/a" if values["vram_gib"] is None else f"{values['vram_gib']:.2f}"
             flags = [flag] if values["over_limit"] else []
             if values["offload"]:
                 flags.append(f"!! offload {values['cpu_gib']:.2f}GiB on CPU")
-            step_rows.append([name, step, f"{values['seconds']:.1f}", vram, " ".join(flags)])
+            step_rows.append([name, step, f"{values['seconds']:.1f}", rss, vram, " ".join(flags)])
     metrics = format_table(
         ["clip", "CER", "chrF", "start dev mean/max s", "end dev mean/max s", "unmatched", "time s", *TRANSLATE_COLUMNS],
         metric_rows,
     )
-    steps = format_table(["clip", "step", "time s", "VRAM GiB", ""], step_rows)
+    steps = format_table(["clip", "step", "time s", "peak RSS MiB", "VRAM GiB", ""], step_rows)
     speed = _speed_table(sections, asr_only)
     preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
     text = f"{preset}\n\n{metrics}\n\nunmatched cues by cause\n{_unmatched_table(sections)}\n\nASR filter: segments dropped and shortened\n{_counts_table(sections, 'asr_filter', FILTER_COUNTS)}\n\nASR guards of the batched ctranslate2 path: spans dropped as silence and decoded again\n{_counts_table(sections, 'asr_guards', GUARD_COUNTS)}\n\n{steps}\n\nOllama timings of translation, summed over its chat requests\n{_timing_table(sections, asr_only)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{speed}"
