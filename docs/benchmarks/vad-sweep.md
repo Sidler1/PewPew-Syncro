@@ -64,9 +64,9 @@ At 0.5 / 30 the counts of cues, speech lines and vocalizations without a span (7
 | 0.3 / 30 | 19.7 | 9.1 | 7.4 | 3.2 |
 | 0.2 / 30 | 30.6 | 12.9 | 10.6 | 7.1 |
 
-## Proposed default (to be confirmed by one GPU run)
+## Proposal from the sweep (not taken)
 
-**`vad_threshold = 0.2`, `vad_pad_ms = 30`.** Not applied: `Config` still has 0.5 / 30.
+The sweep alone pointed to `vad_threshold = 0.2` with `vad_pad_ms = 30`. The [end-to-end run](#cpu-int8-vad-threshold) did not support it, and [`Config` keeps 0.5 / 30](#decision-the-default-stays-vad_threshold--05).
 
 | | 0.5 / 30 | 0.2 / 30 |
 | --- | --- | --- |
@@ -76,27 +76,7 @@ At 0.5 / 30 the counts of cues, speech lines and vocalizations without a span (7
 | Speech lines without span | 2 of 6 | 1 of 6 |
 | Vocalizations without span | 5 of 6 | 4 of 6 |
 
-**The evidence is weak.** The gain is one ambiguous speech line and one vocalization on one clip with an unchecked annotation. 0.2 is also the lowest value of the grid. The extra span time may be quiet speech or noise on which Whisper writes text that is not there; the sweep cannot tell. A recovered vocalization is not a gain by itself, because it then has to be dropped by the vocalization rule.
-
-## Confirm on a GPU
-
-Run both settings on the same commit, with the Goku-vs-Vegeta video in its clip folder:
-
-```bash
-uv run --extra rocm pewpew-syncro-bench --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --preset best \
-  --output benchmarks/results/vad-050.json
-uv run --extra rocm pewpew-syncro-bench --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --preset best \
-  --vad-threshold 0.2 --vad-pad-ms 30 --output benchmarks/results/vad-020.json
-# NVIDIA: --extra cuda
-```
-
-The 0.5 / 30 run is the baseline; the 0.2 / 30 run is the one that decides. Take the proposal only if:
-
-- the speech false-drop rate of the `asr` source falls and no clip loses speech lines it had before,
-- the added segments in the `ja.srt` of the [subtitle folder](bench.md#subtitle-files) are speech when listened to, not text invented on noise,
-- CER and the transcribe runtime do not get clearly worse.
-
-Run the CPU sweep above on `dbz-goku-vs-vegeta` as well: it has more cues (24) and may favour another setting.
+**The evidence of the sweep is weak.** The gain is one ambiguous speech line and one vocalization on one clip with an unchecked annotation. 0.2 is also the lowest value of the grid. The extra span time may be quiet speech or noise on which Whisper writes text that is not there; the sweep cannot tell. A recovered vocalization is not a gain by itself, because it then has to be dropped by the vocalization rule.
 
 ## CPU int8: ASR with and without VAD
 
@@ -699,4 +679,18 @@ CER, unmatched cues and filter counts were the same in both passes. Causes are `
 - **At 0.2 three segments are repeated runs of 228 characters:** `フ` from 29.4 to 44.6 s in `humanity-balloons-1937`, `お!` and `あ、` in the fight clip. They count as vocalizations (checked with a one-off script), so the CER leaves them out, while timing, unmatched cues and the vocalization scores include them. The recall of 1.00 and the fight clip CER at 0.2 should be read with this. Nobody has listened to these passages.
 - **The lower false-drop is one line of six**, on one unchecked annotation.
 - **Decode time did not rise** although the windows cover more audio; there are slightly fewer of them. The machine was shared.
-- These runs change no default. They cover only this CPU path.
+
+### Decision: the default stays `vad_threshold = 0.5`
+
+The rule: lower the threshold, to the better of 0.3 and 0.2, only if the speech-only CER does not rise in either pass and the `no_vad_span` cues fall. **Neither value meets it:**
+
+| Against 0.5, both passes | 0.3 | 0.2 |
+| --- | --- | --- |
+| CER, speech only, total (0.5: 0.4227) | 0.4785, rises | 0.4708, rises |
+| `no_vad_span` cues (0.5: 7) | 6, falls | 5, falls |
+
+The VAD loses one or two cues less, but the total CER rises by about 0.05 and 5 more cues end up without a segment.
+
+**The result is not too close to call, so no GPU run on the threshold is pending.** Both passes of each setting gave the same CER, and both lower values fail the same condition.
+
+Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)); and not every clip is worse (`mr-thank-you-1936` improves at both values). `vad_pad_ms` was not run end to end and stays at 30.
