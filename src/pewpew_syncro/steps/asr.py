@@ -16,7 +16,7 @@ from typing import Any
 
 from pewpew_syncro import skip, vocalization
 from pewpew_syncro.config import ASR_BACKENDS, PRESETS, Config
-from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Word
+from pewpew_syncro.steps.base import AsrStats, DecodeCounts, PipelineContext, Segment, Word
 from pewpew_syncro.tools import GpuMemoryError, _fail
 
 log = logging.getLogger(__name__)
@@ -434,6 +434,8 @@ def _load_asr(config: Config, device: str) -> Any:
         device=device,
     )
     asr.model.generate = _integer_ids(asr.model.generate)
+    if hasattr(asr.model, "_need_fallback"):  # without it the decoding is not counted
+        _count_decoding(asr)
     return asr
 
 
@@ -458,9 +460,36 @@ def _integer_ids(generate: Any) -> Any:
     return generate_ids
 
 
+def _count_decoding(asr: Any) -> None:
+    """Count the decoding of Whisper's generate into `asr.decode_counts`.
+
+    The temperature fallback runs inside generate, out of reach of a wrapper around it. After every
+    attempt generate checks each of its windows with `_need_fallback`, passing the attempt's temperature.
+    """
+    need_fallback = asr.model._need_fallback
+    previous = 0.0  # temperature of the last attempt
+    first_retry = False  # the attempt is the first above temperature 0 for its windows
+
+    def counted(*args: Any) -> Any:
+        nonlocal previous, first_retry
+        index, temperature = args[2], args[-1]
+        if index == 0:  # the first window of an attempt
+            asr.decode_counts.attempts += 1
+            first_retry = temperature > 0 and previous == 0
+            previous = temperature
+        asr.decode_counts.windows += temperature == 0
+        asr.decode_counts.fallback_windows += first_retry
+        return need_fallback(*args)
+
+    asr.decode_counts = DecodeCounts()
+    asr.model._need_fallback = counted
+
+
 def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
     import torch
 
+    if hasattr(asr, "decode_counts"):
+        asr.decode_counts = DecodeCounts()  # a retry after out of memory starts over
     inputs = [
         {"raw": audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], "sampling_rate": SAMPLE_RATE}
         for start, end in spans
@@ -674,6 +703,7 @@ class Transcribe:
             decode = (lambda *args: _transcribe_ct2(*args, guard_stats)) if ctranslate2 else _transcribe
             segments, batch_size = _decode_with_fallback(decode, asr, audio, spans, config)
             decode_end = time.perf_counter()
+            decode_counts = getattr(asr, "decode_counts", None)
         except Exception as err:
             if _is_out_of_memory(err):
                 raise _memory_error(config, decoding=asr is not None) from err
@@ -692,5 +722,6 @@ class Transcribe:
             guard_stats, vad_spans=spans, empty_spans=empty_spans(spans, segments),
             dropped_segments=dropped, shortened_segments=shortened, batch_size_used=batch_size,
             load_seconds=decode_start - load_start, decode_seconds=decode_end - decode_start,
+            decode_counts=decode_counts,
         )
         return replace(context, segments=segments, asr_stats=stats)
