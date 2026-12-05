@@ -162,20 +162,9 @@ The rule: the largest batch size whose peak ASR VRAM stays below about 7 GiB wit
 - **`best`: 4.** Batch 8 fails on VRAM (8.89 GiB, over the limit on all six clips). At 4 the peak is 6.46 GiB and the `TOTAL` CER 0.481 against 0.483: four clips are identical, two are lower by 0.003 and 0.005.
 - **`fast`: 8, a closer call.** The peak is 3.83 GiB. The `TOTAL` CER is 0.532 against 0.520, which is judged noise: it does not follow the batch size (4 is worse than 8), and from 4 to 8 clips move both ways (the fight clip 1.016 to 1.097, the quiet clip 0.996 to 0.953). Most of the difference to batch 2 is on `humanity-balloons-1937` and `sisters-gion-quiet-1936` (CER 0.66 to 1.0); pooled over the three clips with a CER of at most 0.40 it is about 0.004. Against this: at 8 no clip is better than at 2 (one equal, five worse by 0.004 to 0.038), and the `TOTAL` chrF is 0.7 lower (two clips up, two down). No batch size was run twice, so the noise itself is not measured. `--asr-batch-size 2` restores the earlier setting.
 
-### Pending: `best` at batch 8 with expandable segments
+### Dropped: `best` at batch 8 with expandable segments
 
-The runs above were made without [expandable segments](../usage.md#expandable-segments), which the app and the bench now enable by default. At batch 8, `best` was rejected for 8.89 GiB device-used, while the allocated peak (6.70 GiB) was well below the reserved one (8.26 GiB). Whether the setting lowers the device-used peak is not measured. To measure it on the founder's GPU (AMD Radeon RX 9070), run both commands on the same commit, on an otherwise idle card:
-
-```bash
-PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTORCH_HIP_ALLOC_CONF=expandable_segments:True uv run --extra rocm pewpew-syncro-bench --preset best --asr-backend transformers --asr-batch-size 4 --output benchmarks/results/best-batch4-expandable.json
-PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTORCH_HIP_ALLOC_CONF=expandable_segments:True uv run --extra rocm pewpew-syncro-bench --preset best --asr-backend transformers --asr-batch-size 8 --output benchmarks/results/best-batch8-expandable.json
-```
-
-The `env:` line of each [report block](bench.md#report-block) must show both variables with `expandable_segments:True` and no `PYTORCH_ALLOC_CONF`.
-
-**Decision rule:** `best` moves to batch 8 only if at batch 8 the device-used ASR peak stays below about 7 GiB on every clip, and the CER is unchanged within noise against the batch 4 run of these two commands. Do not compare that CER with the table above: its `TOTAL` still includes the two clips that newer runs [leave out](clips.md#not-comparable-on-cer).
-
-**Status: pending.** The batch size of `best` stays 4 until the numbers of both runs are recorded here.
+At batch 8, `best` was rejected for 8.89 GiB device-used, while the allocated peak (6.70 GiB) was well below the reserved one (8.26 GiB). Whether [expandable segments](../usage.md#expandable-segments) would lower that peak is not measured: with them the transcribe step crashed on this card, so the run is not planned anymore. **`best` stays at batch 4.**
 
 ### Reading the runtimes
 
