@@ -143,6 +143,17 @@ Models that Ollama still keeps in VRAM take room from Whisper. Before the steps 
 uv run --extra rocm pewpew-syncro video.mkv --asr-beams 5 --asr-batch-size 1
 ```
 
+#### Expandable segments
+
+`pewpew-syncro`, `pewpew-syncro-web` and `pewpew-syncro-bench` set `PYTORCH_CUDA_ALLOC_CONF` (CUDA) and `PYTORCH_HIP_ALLOC_CONF` (ROCm) to `expandable_segments:True` before torch is loaded. This lets PyTorch's caching allocator grow its segments instead of leaving unusable slivers in them. If you set either variable or the generic `PYTORCH_ALLOC_CONF`, to any value, the app changes none of them. To turn the default off: `PYTORCH_ALLOC_CONF=expandable_segments:False`. The benchmark report lists the variables under its environment variables. The `ctranslate2` backend does not allocate through PyTorch, so do not expect an effect on its decoding.
+
+Support in the pinned torch 2.15.0:
+
+- **CUDA:** the [CUDA notes](https://github.com/pytorch/pytorch/blob/v2.15.0/docs/source/notes/cuda.md) document `expandable_segments` (marked experimental) for `PYTORCH_ALLOC_CONF` and its alias `PYTORCH_CUDA_ALLOC_CONF`.
+- **ROCm:** expandable segments were enabled in [PyTorch 2.12.0](https://github.com/pytorch/pytorch/releases/tag/v2.12.0). The 2.15.0 documentation does not name `PYTORCH_HIP_ALLOC_CONF`.
+
+Not verified: nothing was run on a GPU, so neither that the wheels accept the setting nor its effect on peak VRAM or runtime is measured, and Windows was not checked. The [preset measurements](benchmarks/presets.md) were taken without it, so the batch sizes above do not account for it.
+
 ## Models
 
 `pewpew-syncro-fetch-models` downloads the Whisper models of both presets for every installed ASR backend (the ctranslate2 ones only with the `cuda` extra) and runs `ollama pull` for both translation models. It prints one line per model, keeps going when one fails and exits with 1 then. Silero VAD ships inside the `silero-vad` package. After it, runs are offline for Whisper: the pipeline and the benchmark load it from the local Hugging Face cache and never download. When a model is missing they fail before any work with `Whisper model '<id>' is not downloaded` and a fix: `run pewpew-syncro-fetch-models` for a preset model, otherwise the download command for that repository and a pointer to this section (see **ASR** below). The hosts the download needs are listed in the install guides ([CUDA](install-cuda.md#network-access-during-setup), [ROCm](install-rocm.md#network-access-during-setup)).
