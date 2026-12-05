@@ -215,6 +215,16 @@ Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REP
 
 The block is also printed after an unexpected error. It then holds the results so far, the preset, clip and step that failed, the traceback and, in the JSON, a `crash` entry; the exit code is 1. The bench never writes [presets.md](presets.md); an agent checks the numbers in the block and fills it. A real block (RX 9070, both presets) is kept unchanged in [bench_result.md](bench_result.md); its checked values and findings are in [presets.md](presets.md#results-gpu).
 
+### Kept report blocks
+
+Every founder GPU run that a page in `docs/` cites is committed 1:1 as `docs/benchmarks/bench_<mode>_<date>.md`, like [bench_best_20261205.md](bench_best_20261205.md) and [bench_fast_20261205.md](bench_fast_20261205.md):
+
+1. Save the whole block, from `===== PEWPEW BENCH REPORT =====` to `===== END REPORT =====`, verbatim as the only content of the file. This includes the result JSON lines at its end; never cut them off, also not for an [episode run](#episode-runs).
+2. Name the file. `<date>` is the day in the block's `date:` line as `YYYYMMDD`. `<mode>` is the preset for a clip run with one preset (`best`, `fast`). A block is never split: for a clip run with both presets `<mode>` is `fast_best`, for an episode run with both presets `episode`. Other runs are named after what ran, for example `vad_stem` for a [VAD-only sweep](#vad-only-sweep) on a voice stem. Blocks that would get the same name need a more specific `<mode>`.
+3. Link the file from the summary page that cites the run.
+
+If a block is not available, the summary page says that it is not kept in the repository. Neither the block nor a missing number is reconstructed.
+
 ### Subtitle files
 
 Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the segment times of the transcribe step (see [Timing deviation](#timing-deviation-seconds-lower-is-better)): no minimum duration, no merging of cues and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file. A clip that fails leaves the files of the steps that finished. Writing the files does not affect the metrics or the JSON; the [CER](#cer) leaves out the vocalizations that the `ja` file shows.
