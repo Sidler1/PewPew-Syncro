@@ -1010,6 +1010,11 @@ def _vad_line(settings: dict[str, Any]) -> str:
     return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true){merge}{shortest}"
 
 
+def _commit_lines(system: dict[str, str]) -> list[str]:
+    modified = system.get("modified")
+    return [f"commit: {system.get('commit') or 'unknown'}", *([f"modified: {modified}"] if modified else [])]
+
+
 def render_report(
     system: dict[str, str],
     reports: list[dict[str, Any]],
@@ -1028,7 +1033,7 @@ def render_report(
     lines = [
         BLOCK_START,
         f"status: {status}",
-        f"commit: {info('commit')}",
+        *_commit_lines(system),
         f"date: {info('date')}",
         f"presets: {', '.join(r['settings']['preset'] for r in reports) or 'unknown'}",
         _vad_line(reports[0]["settings"]) if reports else "VAD: unknown",
@@ -1123,7 +1128,7 @@ def render_vad_report(
         BLOCK_START,
         f"status: {status}",
         "mode: VAD only (CPU, no ASR, no translation)",
-        f"commit: {info('commit')}",
+        *_commit_lines(system),
         f"date: {info('date')}",
         f"CPU: {info('cpu_model')}, cores {info('cpu_cores')}, RAM {info('ram_total')}",
         f"OS: {info('os')}",

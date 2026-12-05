@@ -2,6 +2,8 @@ import subprocess
 import sys
 import urllib.error
 
+import pytest
+
 from pewpew_syncro import tools
 from pewpew_syncro.benchmarks import sysinfo
 
@@ -26,7 +28,7 @@ def break_everything(monkeypatch):
 
 def test_all_keys_are_present_as_strings():
     info = sysinfo.collect_system_info()
-    assert set(info) == KEYS
+    assert set(info) - {"modified"} == KEYS  # "modified" depends on the state of the checkout
     assert all(isinstance(v, str) and v for v in info.values())
 
 
@@ -56,6 +58,37 @@ def test_commit_is_marked_dirty(monkeypatch):
     assert sysinfo.collect_system_info()["commit"] == "abc1234-dirty"
     answers["status"] = ""
     assert sysinfo.collect_system_info()["commit"] == "abc1234"
+
+
+def git(repo, *args):
+    options = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", *options, *args], cwd=repo, check=True, capture_output=True)
+
+
+def test_modified_lists_changed_tracked_files_of_a_dirty_tree_only(tmp_path, monkeypatch):
+    for name in ("a.py", "old.py"):
+        (tmp_path / name).write_text(f"{name}\n")
+    git(tmp_path, "init")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-m", "init")
+    (tmp_path / "untracked.py").write_text("x\n")
+    monkeypatch.setattr(sysinfo, "__file__", str(tmp_path / "sysinfo.py"))  # the checkout that is probed
+    clean = sysinfo.collect_system_info(ollama=False)
+    assert "modified" not in clean and not clean["commit"].endswith("-dirty")
+
+    (tmp_path / "a.py").write_text("changed\n")  # unstaged: its status code starts with a blank
+    git(tmp_path, "mv", "old.py", "new.py")
+    dirty = sysinfo.collect_system_info(ollama=False)
+    assert dirty["modified"] == "a.py, new.py"
+    assert dirty["commit"] == f"{clean['commit']}-dirty"
+
+
+@pytest.mark.parametrize(("count", "tail"), [(10, "f9.py"), (13, "f9.py, +3 more")])
+def test_modified_is_capped_at_ten_paths(monkeypatch, count, tail):
+    status = "\n".join(f" M f{i}.py" for i in range(count)).strip()
+    monkeypatch.setattr(sysinfo, "_run", lambda cmd, cwd=None: "abc1234" if cmd[1] == "rev-parse" else status)
+    modified = sysinfo.collect_system_info(ollama=False)["modified"]
+    assert modified == ", ".join([*(f"f{i}.py" for i in range(9)), tail])
 
 
 def test_ollama_version_comes_from_the_server(monkeypatch):
