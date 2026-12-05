@@ -1,6 +1,6 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last three sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans) and the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges) and in the section on the guards.
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last three sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans) and the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges), [With splitting at silent gaps](#with-splitting-at-silent-gaps) and in the section on the guards.
 
 **Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
@@ -363,6 +363,63 @@ CER is the [speech-only](bench.md#cer) CER; snapping changes no text. Decode sec
 - **Total CER is lower at 1 s than off in both runs**, but higher on the fight clip when the runs are paired. The runs vary: of the ten pairs of bench subtitle files, only that of `sisters-gion-1936` at 1 s was identical in both passes.
 - **The decode times are inflated by other load and their ratio (3.6 and 4.7 times faster at 1 s) is rough.** The load average was about 7 to 11 during the passes at 1 s, but reached 73 at the start of the first pass without merging and above 50 during the second. With the guards, 61 / 59 of 201 spans were decoded a second time without merging and 11 / 11 of 54 at 1 s.
 - Final `.ja.srt` cues were not re-measured.
+
+#### With splitting at silent gaps
+
+[`--asr-split-at-gaps`](../usage.md#word-timestamps) off and on at merge gap 1 s. **CPU int8 numbers from the `ctranslate2` backend, not comparable in absolute terms to the GPU baseline.** Measured on 2026-12-05 at commit `cf8c676`: machine, model, VAD values and clips (cut from an earlier download of their sources, checksums verified) as above; Python 3.12.16 (a temporary virtual environment), torch 2.15.0+cpu, faster-whisper 1.2.1, ctranslate2 4.9.1, silero-vad 6.3, transformers 5.24.1, ffmpeg from imageio-ffmpeg 0.8.2; no re-decoding (the present default); load average about 2 to 6. Two passes per setting, in the order off, on, on, off.
+
+```bash
+export PYTHONPATH=src CUDA_VISIBLE_DEVICES="" HF_HUB_DISABLE_XET=1
+CLIPS="humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936"
+RUN="python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --preset fast --clips $CLIPS --vad-merge-gap-s 1"
+$RUN                        # off
+$RUN --asr-split-at-gaps    # on
+$RUN --asr-split-at-gaps    # on
+$RUN                        # off
+```
+
+| All five clips, 138 reference cues | Off, pass 1 | Off, pass 2 | On, pass 1 | On, pass 2 |
+| --- | --- | --- | --- | --- |
+| Start deviation, mean (s) | 0.72 | 0.72 | 0.41 | 0.41 |
+| End deviation, mean (s) | 0.73 | 0.73 | 0.43 | 0.43 |
+| CER, speech only, total | 0.423 | 0.423 | 0.422 | 0.422 |
+| Decode s, total | 247.8 | 244.8 | 254.1 | 255.6 |
+| Start / end deviation, max (s) | 5.85 / 5.09 | 5.85 / 5.09 | 4.30 / 3.55 | 4.30 / 3.55 |
+| Reference cues without segment | 11 | 11 | 12 | 12 |
+| Cues in the [bench subtitle files](bench.md#subtitle-files) / longest (s) | 135 / 7.5 | 135 / 7.5 | 188 / 3.4 | 188 / 3.4 |
+
+| Mean deviation (s), start; end (both passes) | Off | On |
+| --- | --- | --- |
+| humanity-balloons-1937 | 0.54; 0.44 | 0.55; 0.34 |
+| mr-thank-you-1936 | 0.86; 1.17 | 0.46; 0.67 |
+| priest-of-darkness-fight-1936 | 2.15; 0.80 | 2.52; 0.86 |
+| sisters-gion-1936 | 0.71; 0.72 | 0.14; 0.33 |
+| sisters-gion-quiet-1936 | 0.52; 0.60 | 0.52; 0.53 |
+
+- **Timing with splitting comes close to merging off** ([above](#with-snapped-segment-edges): 0.39 / 0.40 s start, 0.36 / 0.35 s end, measured with re-decoding). Most of the gain is on `mr-thank-you-1936` and `sisters-gion-1936`; the fight clip, with only 4 matched cues, gets worse.
+- **No CER loss:** only the fight clip differs (1.403 off, 1.387 on).
+- **Decode time rose by 2.5 and 4.4 %** in the paired passes.
+- One more reference cue, in the quiet clip, no longer overlaps any segment and drops out of the deviation. False-drop and vocalization recall are unchanged (3 of 6 and 5 of 6, source `asr`).
+- Both passes of a setting wrote identical subtitle files. ASR output can vary between runs, in particular with [re-decoding](#cpu-int8-guards-on-the-batched-path).
+
+##### Decision: splitting stays off by default
+
+The rule: on by default only if the timing deviation moves clearly towards that of merging off, without CER loss and without a meaningful loss of decode time. The `ctranslate2` runs meet it, but `Config.asr_split_at_gaps` applies to both backends, and the rule is **not shown for `transformers`**, the default backend and the only one on ROCm:
+
+- There the setting changes more: the pipeline returns single words and the program [forms the segments itself](../usage.md#word-timestamps), so CER and cue lengths may differ.
+- Three attempts at a CPU pass with the setting on (one on all clips, two on the fight clip, none longer than about 5 minutes) were ended from outside before they finished, without an error in the bench log. The cause is not known and memory use was not recorded. There are **no `transformers` numbers**.
+
+A GPU run should confirm both backends, with two passes of each setting, on a machine where a memory shortage does no harm:
+
+```bash
+for BACKEND in transformers ctranslate2; do   # ROCm (--extra rocm or rocm-gfx110x): transformers only
+  RUN="uv run --extra cuda pewpew-syncro-bench --asr-only --preset best --asr-backend $BACKEND"
+  $RUN --output benchmarks/results/split-off-$BACKEND.json
+  $RUN --asr-split-at-gaps --output benchmarks/results/split-on-$BACKEND.json
+done
+```
+
+Turn it on if `total.timing` falls clearly, `total.cer` is not worse, `total.asr_decode_seconds` is not meaningfully higher and the `transcribe` step stays within the [VRAM limit](bench.md#peak-vram-and-the-limit) on both backends.
 
 #### Before snapping
 

@@ -197,10 +197,8 @@ def tiny_whisper():
     return model, torch.randn(2, 128, 3000).half()
 
 
-@pytest.mark.parametrize("skipped", [False, True])
-def test_fp16_generate_returns_integer_ids_even_when_spans_are_skipped(monkeypatch, skipped):
-    """Whisper pads skipped (no-speech) spans with a float tensor; the ids must stay integers."""
-    torch = pytest.importorskip("torch")
+def load_tiny_whisper(monkeypatch):
+    """The tiny Whisper as _load_asr sets it up, and its features."""
     model, features = tiny_whisper()
     fake_transformers = types.SimpleNamespace(
         pipeline=lambda *a, **k: types.SimpleNamespace(model=model),
@@ -210,14 +208,35 @@ def test_fp16_generate_returns_integer_ids_even_when_spans_are_skipped(monkeypat
     monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
     config = Config(input_video=Path("a.mp4"), source_lang="ja")
     asr._load_asr(config, "cuda")  # patched pipeline: no weights are loaded
+    return model, features, {**asr.generate_kwargs(config), "return_timestamps": True, "max_new_tokens": 8}
 
-    kwargs = {**asr.generate_kwargs(config), "return_timestamps": True, "max_new_tokens": 8}
+
+@pytest.mark.parametrize("skipped", [False, True])
+def test_fp16_generate_returns_integer_ids_even_when_spans_are_skipped(monkeypatch, skipped):
+    """Whisper pads skipped (no-speech) spans with a float tensor; the ids must stay integers."""
+    torch = pytest.importorskip("torch")
+    model, features, kwargs = load_tiny_whisper(monkeypatch)
     if skipped:
         kwargs.update(logprob_threshold=100.0, no_speech_threshold=-1.0)
     with torch.inference_mode():
         ids = model.generate(features, **kwargs)
     assert ids.dtype == torch.long
     assert ids.shape[0] == 2
+
+
+@pytest.mark.parametrize("skipped", [False, True])
+def test_fp16_generate_with_word_timestamps_returns_integer_ids(monkeypatch, skipped):
+    """With word timestamps generate returns the ids in a dict, next to the token times."""
+    torch = pytest.importorskip("torch")
+    model, features, kwargs = load_tiny_whisper(monkeypatch)
+    model.generation_config.alignment_heads = [[0, 0]]
+    kwargs.update(return_token_timestamps=True, num_frames=3000)
+    if skipped:
+        kwargs.update(logprob_threshold=100.0, no_speech_threshold=-1.0)
+    with torch.inference_mode():
+        result = model.generate(features, **kwargs)
+    assert result["sequences"].dtype == torch.long
+    assert result["sequences"].shape[0] == 2
 
 
 def test_speech_spans_keep_the_torch_thread_count(monkeypatch):
@@ -371,7 +390,10 @@ def test_a_missing_preset_model_gets_the_fetch_command(monkeypatch, backend, mod
 
 
 def fake_faster_whisper(monkeypatch, found):
-    """A faster_whisper module whose model returns `found` (start, end, text) for every span."""
+    """A faster_whisper module whose model returns `found` (start, end, text) for every span.
+
+    A fourth item gives the words of a segment.
+    """
     seen = {"calls": []}
 
     class WhisperModel:
@@ -380,7 +402,11 @@ def fake_faster_whisper(monkeypatch, found):
 
         def transcribe(self, audio, **kwargs):
             seen["calls"].append((len(audio), kwargs))
-            return iter([types.SimpleNamespace(start=s, end=e, text=t) for s, e, t in found]), None
+            segments = [
+                types.SimpleNamespace(start=s, end=e, text=t, words=words[0] if words else None)
+                for s, e, t, *words in found
+            ]
+            return iter(segments), None
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
     monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(set_random_seed=lambda seed: None))
@@ -932,6 +958,114 @@ def worded(*words, text, kind="speech"):
     return Segment(words[0].start, words[-1].end, text, kind, words)
 
 
+def ct2_words(*words):
+    """Words as faster-whisper returns them."""
+    return [types.SimpleNamespace(start=s, end=e, word=w) for s, e, w in words]
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_transformers_requests_word_timestamps_only_to_split_at_gaps(monkeypatch, split):
+    fake_torch(monkeypatch, available=False)
+    seen = {}
+
+    def fake_asr(inputs, **kwargs):
+        seen.update(kwargs)
+        return [{"chunks": [{"timestamp": (0.0, 1.0), "text": " a"}]}]
+
+    config = Config(input_video=Path("a.mp4"), **({"asr_split_at_gaps": True} if split else {}))
+    segments = asr._transcribe(fake_asr, [0.0] * asr.SAMPLE_RATE * 5, [(1.0, 4.0)], config)
+    assert seen["return_timestamps"] == ("word" if split else True)
+    assert segments == [Segment(1.0, 2.0, "a", words=(Word(1.0, 2.0, " a"),) if split else ())]
+
+
+def test_transformers_words_form_segments_in_video_time(monkeypatch):
+    """The pipeline returns single words; segments end after a sentence and at a pause of half a second."""
+    fake_torch(monkeypatch, available=False)
+    words = [
+        (0.0, 0.5, " One."),
+        (0.5, 1.0, " two"),
+        (1.25, 2.0, " three"),
+        (2.5, 3.0, " four"),
+        (3.0, None, " five"),
+    ]
+
+    def fake_asr(inputs, **kwargs):
+        return [{"chunks": [{"timestamp": (s, e), "text": t} for s, e, t in words]}]
+
+    config = Config(input_video=Path("a.mp4"), asr_split_at_gaps=True)
+    segments = asr._transcribe(fake_asr, [0.0] * asr.SAMPLE_RATE * 15, [(10.0, 14.0)], config)
+    assert segments == [
+        Segment(10.0, 10.5, "One.", words=(Word(10.0, 10.5, " One."),)),
+        Segment(10.5, 12.0, "two three", words=(Word(10.5, 11.0, " two"), Word(11.25, 12.0, " three"))),
+        Segment(12.5, 14.0, "four five", words=(Word(12.5, 13.0, " four"), Word(13.0, 14.0, " five"))),
+    ]
+
+
+@pytest.mark.parametrize("batch_size", [1, 4])
+def test_ct2_does_not_request_word_timestamps_by_default(monkeypatch, batch_size):
+    seen = fake_batched_pipeline(monkeypatch, [(10.0, 11.0, "a")])
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=batch_size)
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 30, [(10.0, 16.0)], config)
+    (_, kwargs), = seen["batched"] or seen["calls"]
+    assert "word_timestamps" not in kwargs
+    assert [segment.words for segment in segments] == [()]
+
+
+def test_ct2_span_loop_fills_words_in_video_time(monkeypatch):
+    words = ct2_words((0.5, 1.0, " a"), (1.0, 7.0, " b"))
+    seen = fake_faster_whisper(monkeypatch, [(0.5, 7.0, " a b", words)])
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=1, asr_split_at_gaps=True)
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 30, [(10.0, 16.0)], config)
+    assert seen["calls"][0][1]["word_timestamps"] is True
+    assert segments == [Segment(10.5, 16.0, "a b", words=(Word(10.5, 11.0, " a"), Word(11.0, 16.0, " b")))]
+
+
+def test_ct2_batched_pipeline_fills_words_within_their_span(monkeypatch):
+    # The pipeline returns video time; rounding can put a first word just before its span.
+    words = ct2_words((90.123, 91.0, " a"), (91.0, 96.0, " b"))
+    seen = fake_batched_pipeline(monkeypatch, [(90.123, 96.0, " a b", {"words": words})])
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4, asr_split_at_gaps=True)
+    audio = [0.0] * asr.SAMPLE_RATE * 100
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), audio, [(90.12345, 95.0)], config)
+    assert seen["batched"][0][1]["word_timestamps"] is True
+    assert segments == [Segment(90.12345, 95.0, "a b", words=(Word(90.12345, 91.0, " a"), Word(91.0, 95.0, " b")))]
+
+
+@pytest.mark.parametrize("batch_size", [1, 4])
+def test_ct2_times_are_plain_floats_with_numpy_word_times(monkeypatch, batch_size):
+    """faster-whisper returns numpy times with word timestamps; counts made from them cannot be written as JSON."""
+    np = pytest.importorskip("numpy")
+    start, end = np.float64(10.5), np.float64(11.5)
+    words = ct2_words((start, end, " a"))
+    if batch_size == 1:
+        fake_faster_whisper(monkeypatch, [(start - 10, end - 10, "a", words)])
+    else:
+        fake_batched_pipeline(monkeypatch, [(start, end, "a", {"words": words})])
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=batch_size, asr_split_at_gaps=True)
+    audio = [0.0] * asr.SAMPLE_RATE * 30
+    (segment,) = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), audio, [(10.0, 16.0)], config)
+    (word,) = segment.words
+    assert [type(time) for time in (segment.start, segment.end, word.start, word.end)] == [float] * 4
+
+
+@pytest.mark.parametrize(
+    "words, kept",
+    [
+        # The removed copies take their words along; a word reaching past the kept copy is cut.
+        (
+            [(0.0, 1.0, " はい"), (1.0, 2.0, "どうぞ"), (2.0, 3.0, "どうぞ"), (3.0, 4.0, "どうぞね")],
+            (Word(0.0, 1.0, "はい"), Word(1.0, 2.0, "どうぞ"), Word(3.0, 4.0, "ね")),
+        ),
+        ([(0.0, 4.0, "something else")], ()),  # words that do not spell the text cannot be cut
+    ],
+)
+def test_filter_keeps_words_in_step_with_a_collapsed_text(words, kept):
+    segment = Segment(0.0, 4.0, "はいどうぞどうぞどうぞね", words=tuple(Word(*word) for word in words))
+    (result,), _, shortened = asr.filter_hallucinations([segment])
+    assert (result.text, shortened) == ("はいどうぞね", 1)
+    assert result.words == kept
+
+
 def test_split_at_gaps_splits_a_segment_across_one_gap():
     before = (1.5, 2.0, " Hello"), (2.0, 2.8, " there")
     after = (4.2, 4.8, " good"), (4.8, 5.5, " bye")
@@ -983,6 +1117,28 @@ def test_transcribe_snaps_segments_to_the_unmerged_spans_outside_the_skip_ranges
     monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0), (5.0, 5.8), (6.5, 9.0), (10.0, 12.0)])
     result = step().run(replace(context, skip_ranges=[SkipRange(3, 6, "opening", "manual")]))
     assert result.segments == [Segment(6.5, 9.0, "a"), Segment(10.0, 11.0, "b")]
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_transcribe_splits_at_gaps_before_snapping_only_with_the_flag(monkeypatch, split):
+    before = (2.0, 3.0, " a"), (3.5, 4.4, " b")  # the last word reaches into the gap from 4 to 5
+    after = ((5.5, 7.0, " c"),)
+    found = worded(*before, *after, text="a b c")
+    step, context, _ = run_transcribe(monkeypatch, lambda *a: [found])
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0), (5.0, 8.0)])
+    config = Config(input_video=Path("a.mp4"), asr_split_at_gaps=split)
+    result = step().run(replace(context, config=config))
+    first = replace(worded(*before, text="a b"), end=4.0)
+    assert result.segments == ([first, worded(*after, text="c")] if split else [found])
+
+
+def test_transcribe_does_not_call_the_splitter_by_default(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("split_at_gaps called without asr_split_at_gaps")
+
+    monkeypatch.setattr(asr, "split_at_gaps", unexpected)
+    step, context, _ = run_transcribe(monkeypatch, lambda *a: [Segment(1.0, 2.0, "x")])
+    assert step().run(context).segments == [Segment(1.0, 2.0, "x")]
 
 
 def test_transcribe_cuts_the_skip_ranges_out_of_merged_windows(monkeypatch):

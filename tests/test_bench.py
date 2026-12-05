@@ -457,6 +457,19 @@ def test_bench_settings_record_asr_redecode(args, redecode):
     assert report["settings"]["asr_redecode"] is redecode
 
 
+@pytest.mark.parametrize("args, split", [([], False), (["--asr-split-at-gaps"], True)])
+def test_bench_runs_and_records_asr_split_at_gaps(monkeypatch, args, split):
+    runs = []
+    monkeypatch.setattr(bench, "_run", lambda args, presets, *rest: runs.extend(presets) or 0)
+    monkeypatch.setattr(bench, "collect_system_info", lambda *a, **k: {})
+    monkeypatch.setattr(bench, "backend_info", lambda config: {})
+    reports = []
+    monkeypatch.setattr(bench, "_write_results", lambda found, *rest: reports.extend(found) or [])
+    bench.main(args)
+    assert [run.config.asr_split_at_gaps for run in runs] == [split]
+    assert [report["settings"]["asr_split_at_gaps"] for report in reports] == [split]
+
+
 def test_bench_parser_takes_the_preset_and_has_no_label():
     parser = bench.build_parser()
     args = parser.parse_args(["--preset", "fast", "--asr-beams", "3"])
