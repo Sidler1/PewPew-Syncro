@@ -1,6 +1,6 @@
 # Benchmark command
 
-`pewpew-syncro-bench` runs stage 1 of the pipeline (`extract_audio`, `transcribe`, `translate`; the same steps and checks as `pewpew-syncro`) on every [fetched clip](clips.md), scores the result with the [metrics](metrics.md) and measures runtime and peak VRAM per step. Use it to compare settings (models, beams, batch size) on the same clips.
+`pewpew-syncro-bench` runs stage 1 of the pipeline (`extract_audio`, `transcribe`, `translate`; the same steps and checks as `pewpew-syncro`) on every [fetched clip](clips.md), scores the result with the [metrics](metrics.md) and measures runtime and peak VRAM per step. Use it to compare settings (models, beams, batch size) on the same clips. With `--episode` it instead measures the whole pipeline on one video without references, see [Episode runs](#episode-runs).
 
 **The numbers are relative.** The reference subtitles are not human-checked: `ja.srt` is drafted from three ASR models and `de.srt` is machine-translated from it (see [clips.md](clips.md#open-points)). A CER or chrF of 0 is neither reachable nor the goal. Compare runs with each other, on the same clips, and do not read a single value as the true error rate. See [Reading the numbers](#reading-the-numbers).
 
@@ -24,7 +24,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 
 | Option | Meaning |
 | --- | --- |
-| `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
+| `--preset {best,fast} ...` | Model settings, see [Presets](../usage.md#presets) (default `best`; `fast` and `best` with `--episode`); the model options below override it. Several names run one after the other (`--preset fast best`), each with its own result file (`<name>-<preset>.json`). Stored in the JSON as `settings.preset` |
 | `--asr-backend`, `--asr-model`, `--asr-beams`, `--asr-batch-size`, `--asr-redecode`, `--asr-split-at-gaps`, `--translation-model`, `--translation-context`, `--translation-context-mode`, `--source-lang`, `--target-lang` | Same as the main command (see [usage.md](../usage.md)) |
 | `--no-vad` | Same as the main command: fixed windows instead of speech detection, see [Without VAD](../usage.md#without-vad) (default: VAD on). Stored as `settings.vad` (`false`); `--vad-threshold`, `--vad-pad-ms`, `--vad-min-speech-ms` and `--vad-merge-gap-s` then have no effect. Not together with `--vad-only` |
 | `--vad-threshold P ...` | Silero VAD speech threshold, above 0 and below 1 (default `0.5`, the value `Config.vad_threshold` has). Lower values keep weaker speech, see [Voice activity detection](../usage.md#voice-activity-detection). Stored as `settings.vad_threshold`. Several values need `--vad-only` |
@@ -32,7 +32,8 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--vad-min-speech-ms MS ...` | VAD speech spans shorter than this many milliseconds are dropped, 0 or more (default `250`, `Config.vad_min_speech_ms`). Stored as `settings.vad_min_speech_ms`. Several values need `--vad-only` |
 | `--vad-merge-gap-s S ...` | Same as the main command: [merge speech spans](../usage.md#merging-spans) at most `S` seconds apart (default `1`, the value `Config.vad_merge_gap_s` has, from a [CPU measurement](vad-sweep.md#cpu-int8-merging-vad-spans) with the [GPU confirmation](vad-sweep.md#confirm-on-a-gpu) pending; `0` is off). No effect with `--no-vad`. Stored as `settings.vad_merge_gap_s`. The [unmatched causes](#unmatched-cues-by-cause) then refer to the merged windows. Several values need `--vad-only` |
 | `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only`, `--asr-only` or `--no-vad` |
-| `--clips NAME ...` | Benchmark only these clips |
+| `--clips NAME ...` | Benchmark only these clips. Not together with `--episode` |
+| `--episode FILE` | Run the whole pipeline on this video instead of the clips and measure it, without references, see [Episode runs](#episode-runs) |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
 | `--output FILE` | JSON result (default `benchmarks/results/<UTC timestamp>.json`) |
 | `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
@@ -111,6 +112,60 @@ A clip needs no `de.srt`. The report has CER, timing, the [unmatched cues by cau
 
 In the JSON `chrf`, the values of `translate_timing` and `realtime.translate` are `null`, the `translate` counts are 0 and `steps` has no `translate` entry. `seconds`, `realtime.total` and the minutes per episode cover the two steps that ran. `--translation-model`, `--translation-context`, `--translation-context-mode` and `--glossary` have no effect.
 
+## Episode runs
+
+`--episode FILE` runs a whole episode through the pipeline and measures it. It needs no reference subtitles and scores nothing: the report has no CER or chrF. It is meant for the [alpha acceptance](../alpha-acceptance.md) run: that a whole episode runs through, how long it takes and how much VRAM it needs.
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --episode ~/videos/episode.mkv --output benchmarks/results/episode.json   # or --extra rocm-gfx110x, --extra cuda
+```
+
+Without `--preset` it runs `fast` and then `best` (a normal run defaults to `best` only), so Ollama needs both translation models (see [Prerequisites](#prerequisites)); `--preset best` runs one. The clips need not be fetched.
+
+Every step of the pipeline runs and is measured: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt` and `mux_subtitles`. The opening and ending are detected from the chapters of the video as in the main command ([skipping](../usage.md#skipping-opening-and-ending)); the bench has no series or manual range options. The checks before the first step and this detection are in no step time.
+
+The model options, `--preset`, `--no-vad`, one value each of the four `--vad-*` options, `--output`, `--vram-limit-gb` and `--fail-over-limit` apply; `--media` has no effect. `--clips`, `--translate-only`, `--asr-only`, `--vad-only` and `--glossary` are usage errors with `--episode`, as is a `FILE` that does not exist (exit code 2).
+
+### Files
+
+With two presets, as by default, the command above writes `episode-fast.json` and `episode-best.json`; with one preset it writes `episode.json`. The pipeline writes its files into one folder per preset next to them, `episode-fast/` and `episode-best/` (`<result stem>-<preset>/`, also with one preset). For a video `episode.mkv` and the default languages a folder holds `episode.wav`, `episode.ja.srt`, `episode.de.srt` and `episode.de.mkv` (the muxed video keeps the suffix `.mkv` whatever the input has). These subtitles are the final ones of the pipeline, not the raw [hypothesis files](#subtitle-files) of a clip run.
+
+### Report
+
+The [report block](#report-block) has the usual start and end lines and run info, plus the line `mode: episode <file name> (full pipeline, no references, output not scored)`. It holds:
+
+- a summary: the model table (`Preset`, `ASR model`, `Translation model`, `Beams`, `Batch`), a table with `Preset`, `audio_s`, `ASR runtime (s)`, `Translation runtime (s)`, `Total runtime (s)`, `rt_total`, `Peak VRAM ASR (GiB)`, `Peak VRAM translation (GiB)` and `Ollama offload` (`yes` or `no`), and per preset the `minutes per 24-min episode` line, here derived from the [realtime factor](#realtime-factor) measured on this episode;
+- per preset: runtime, `peak RSS MiB`, VRAM and the limit and offload flags of every step with a `total` row, the [translation counts](#translation-counts), the ASR filter and ASR guard counts (see [Tables](#tables)), the [translation timings](#translation-timings) and the audio length, ASR load and decode seconds and realtime factors.
+
+There are no tables of CER, chrF, timing deviation, unmatched cues or vocalizations.
+
+The JSON has the top-level keys of a [normal run](#json) (`timestamp`, `settings`, `backend`, `system`, `clips`, `total`, `skipped` (empty), `failed`, `over_limit`, `offload` and, only after an unexpected error, `crash`), plus:
+
+| Key | Content |
+| --- | --- |
+| `mode` | `episode` |
+| `episode` | File name of the video |
+
+`clips` has one entry, named after the file without its suffix, and `total` is the same entry. It holds:
+
+| Key in the entry | Content |
+| --- | --- |
+| `seconds` | Sum of the step times |
+| `audio_seconds` | Length of the extracted audio |
+| `realtime` | `transcribe`, `translate` and `total`, see [Realtime factor](#realtime-factor) |
+| `steps` | The six steps above, each with the step keys described under [JSON](#json) |
+| `asr_load_seconds`, `asr_decode_seconds` | See [Runtime](#runtime) |
+| `asr_batch_size_used` | See [ASR batch size fallback](#asr-batch-size-fallback) |
+| `asr_filter`, `asr_guards` | The filter and guard counts, see [Tables](#tables) |
+| `translate`, `translate_timing` | See [Translation counts](#translation-counts) and [Translation timings](#translation-timings) |
+| `over_limit`, `offload` | `true` when any step is above the VRAM limit or Ollama ran the model partly on the CPU |
+
+The keys `cer`, `chrf`, `cer_comparable`, `timing`, `unmatched_cues` and `vocalization` are absent, not `null`.
+
+### Exit code
+
+When the episode fails with an expected error (for example a missing model or running out of GPU memory), it is listed under `failed`, `clips` is empty, `total` is `null`, the other preset still runs and the exit code is 1. An unexpected error ends the run with a `CRASHED` block and exit code 1. A step above `--vram-limit-gb` or an [Ollama CPU offload](#ollama-cpu-offload) is flagged and warned about; `--fail-over-limit` makes it exit with 1, without it the run exits with 0.
+
 ## VAD-only sweep
 
 `--vad-only` measures how many reference lines the VAD loses before Whisper sees them. It extracts the audio of each clip once and runs only Silero VAD on the CPU, for every combination of the `--vad-threshold`, `--vad-pad-ms`, `--vad-min-speech-ms` and `--vad-merge-gap-s` values, so many settings can be compared in minutes. It needs ffmpeg and the fetched clips, but no GPU, Whisper model or Ollama.
@@ -150,7 +205,7 @@ A measured grid and the [decision to keep `vad_threshold` at 0.5](vad-sweep.md#d
 
 ### Report block
 
-Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REPORT =====` and `===== END REPORT =====` (progress and errors go to stderr). Copy it 1:1 to share a run; it holds everything needed to read the numbers:
+Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REPORT =====` and `===== END REPORT =====` (progress and errors go to stderr). Copy it 1:1 to share a run; it holds everything needed to read the numbers. The tables and JSON described here are those of a clip run; [episode runs](#episode-runs) and the [VAD-only sweep](#vad-only-sweep) differ:
 
 - Run info: status (`ok`, `completed with failed clips` or `CRASHED`), commit, date, presets and the VAD settings (`VAD: threshold 0.5, pad 30 ms (vad true), merge gap 1 s, min speech 250 ms`, without the merge gap part when the gap is `0`; with `--no-vad` `VAD: off (vad false), fixed windows of up to 30 s`), so runs with different VAD settings can be told apart.
 - Only for a dirty commit (`<hash>-dirty`), directly after the `commit:` line: `modified:` with the changed tracked files, separated by `, ` (`modified: a.py, b.py`), also in the [`--vad-only`](#vad-only-sweep) block. At most 10 paths are listed, then `+N more` for the rest. A renamed file shows its new path, paths are written as `git status --porcelain` prints them (so some are quoted), and untracked files neither appear nor make the commit dirty. A clean tree has no such line.
@@ -324,7 +379,7 @@ The ASR factor leaves out the model load because the bench loads the model for e
 
 In the `TOTAL` row the audio seconds of all clips are divided by the summed processing seconds. A factor is `null` (`unknown` in the block) when the audio length is unknown, for example with `--translate-only` (no audio is extracted) or when the file cannot be read, or when the divisor is unknown or 0. `TOTAL` has no audio length unless every clip has one.
 
-Each preset also gets one derived line in the summary: `minutes per 24-min episode` is 24 minutes divided by the measured `total` realtime factor, in minutes. It is derived from the clips of this run, not measured on an episode. The clip times include loading the models for every clip (see [Runtime](#runtime)), so it is an upper-side estimate for a longer file.
+Each preset also gets one derived line in the summary: `minutes per 24-min episode` is 24 minutes divided by the measured `total` realtime factor, in minutes. It is derived from the clips of this run, not measured on an episode (an [episode run](#episode-runs) derives it from its episode). The clip times include loading the models for every clip (see [Runtime](#runtime)), so it is an upper-side estimate for a longer file.
 
 ### Peak VRAM and the limit
 
