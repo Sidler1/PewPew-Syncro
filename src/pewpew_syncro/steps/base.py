@@ -49,6 +49,20 @@ class TranslateStats:
 
 
 @dataclass
+class DecodeCounts:
+    """What Whisper's generate did on the transformers path.
+
+    `windows` are the windows of up to 30 s it decoded; one span can need more than one. `attempts` are
+    its decoding calls, one per batch of windows and temperature. `fallback_windows` of the windows were
+    decoded again at a temperature above 0.
+    """
+
+    windows: int = 0
+    attempts: int = 0
+    fallback_windows: int = 0
+
+
+@dataclass
 class AsrStats:
     """Spans of the transcribe step in seconds on the source timeline.
 
@@ -59,6 +73,7 @@ class AsrStats:
     to load the Whisper model, `decode_seconds` the time to decode the spans, retries included.
     On the batched ctranslate2 path `silence_dropped_spans` lost all their segments as silence and
     `redecoded_spans` were decoded again by the span loop (only with `asr_redecode`); both are 0 on the other paths.
+    `decode_counts` is None on ctranslate2, which does not count; a retry after out of memory starts it over.
     """
 
     vad_spans: list[tuple[float, float]] = field(default_factory=list)
@@ -70,6 +85,7 @@ class AsrStats:
     decode_seconds: float | None = None
     silence_dropped_spans: int = 0
     redecoded_spans: int = 0
+    decode_counts: DecodeCounts | None = None
 
 
 @dataclass

@@ -11,7 +11,7 @@ from pewpew_syncro import fetch
 from pewpew_syncro.config import Config
 from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps import asr
-from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Word
+from pewpew_syncro.steps.base import AsrStats, DecodeCounts, PipelineContext, Segment, Word
 from pewpew_syncro.tools import GpuMemoryError, ToolError
 
 
@@ -237,6 +237,74 @@ def test_fp16_generate_with_word_timestamps_returns_integer_ids(monkeypatch, ski
         result = model.generate(features, **kwargs)
     assert result["sequences"].dtype == torch.long
     assert result["sequences"].shape[0] == 2
+
+
+def test_decoding_is_counted_per_attempt_and_the_check_stays_as_it_was(monkeypatch):
+    """A fake generate that, like Whisper's, checks each window after an attempt and retries the failed ones."""
+    asked, verdicts = [], []
+
+    def need_fallback(seek_sequence, seek_outputs, index, logits_processor, generation_config, vocab_size, temperature):
+        asked.append((seek_sequence, temperature))
+        return temperature < {"easy": 0.0, "hard": 0.4}[seek_sequence], False
+
+    def generate(batch):
+        for temperature in (0.0, 0.2, 0.4, 0.6):
+            verdicts.extend(model._need_fallback(w, None, i, None, None, 1, temperature) for i, w in enumerate(batch))
+            batch = [w for w, (failed, _) in zip(batch, verdicts[-len(batch) :]) if failed]
+            if not batch:
+                return
+
+    model = types.SimpleNamespace(_need_fallback=need_fallback)
+    loaded = types.SimpleNamespace(model=model)
+    asr._count_decoding(loaded)
+    generate(["easy", "hard"])
+    generate(["easy"])
+    assert loaded.decode_counts == DecodeCounts(windows=3, attempts=4, fallback_windows=1)
+    assert asked == [("easy", 0.0), ("hard", 0.0), ("hard", 0.2), ("hard", 0.4), ("easy", 0.0)]
+    assert verdicts == [(False, False), (True, False), (True, False), (False, False), (False, False)]
+
+
+@pytest.mark.parametrize(
+    ("logprob_threshold", "expected"),
+    [(-1e9, DecodeCounts(windows=2, attempts=1, fallback_windows=0)), (1e9, DecodeCounts(windows=2, attempts=3, fallback_windows=2))],
+    ids=["passes", "falls back"],
+)
+def test_the_attempts_of_the_real_whisper_generate_are_counted(monkeypatch, logprob_threshold, expected):
+    torch = pytest.importorskip("torch")
+    _, features, kwargs = load_tiny_whisper(monkeypatch)
+    loaded = asr._load_asr(Config(input_video=Path("a.mp4")), "cuda")
+    kwargs.update(temperature=(0.0, 0.2, 0.4), logprob_threshold=logprob_threshold)
+    kwargs.update(compression_ratio_threshold=1e9, no_speech_threshold=1.0)
+    with torch.inference_mode():
+        # One decode per window; the random model would otherwise seek through it a varying number of times.
+        loaded.model.generate(features, force_unique_generate_call=True, **kwargs)
+    assert loaded.decode_counts == expected
+
+
+def test_transcribe_records_the_decode_counts_of_the_attempt_that_succeeded(monkeypatch):
+    class Whisper:
+        model = types.SimpleNamespace(_need_fallback=lambda *args: (False, False))
+
+        def __call__(self, inputs, batch_size, **kwargs):
+            for temperature in (0.0, 0.2):
+                self.model._need_fallback(None, None, 0, None, None, 1, temperature)
+            if batch_size > 1:
+                raise OutOfMemoryError("CUDA out of memory")
+            return [{"chunks": []} for _ in inputs]
+
+    context, _, _ = run_with_fake_whisper(monkeypatch, "transformers", batch_size=2, fits=1)
+    sys.modules["torch"].inference_mode = contextlib.nullcontext
+    whisper = Whisper()
+    asr._count_decoding(whisper)
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: whisper)
+    stats = asr.Transcribe().run(context).asr_stats
+    assert stats.batch_size_used == 1
+    assert stats.decode_counts == DecodeCounts(windows=1, attempts=2, fallback_windows=1)
+
+
+def test_ctranslate2_does_not_count_the_decoding(monkeypatch):
+    context, _, _ = run_with_fake_whisper(monkeypatch, "ctranslate2", batch_size=1, fits=1)
+    assert asr.Transcribe().run(context).asr_stats.decode_counts is None
 
 
 def test_speech_spans_keep_the_torch_thread_count(monkeypatch):

@@ -14,7 +14,7 @@ from pewpew_syncro.benchmarks.bench import ClipInput
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
 from pewpew_syncro.steps import asr, translate
-from pewpew_syncro.steps.base import AsrStats, Segment, TranslateStats
+from pewpew_syncro.steps.base import AsrStats, DecodeCounts, Segment, TranslateStats
 
 PRESETS_DOC = Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "presets.md"
 SYSTEM = {
@@ -359,6 +359,40 @@ def test_asr_guard_counts_are_in_the_block_and_the_json_per_clip_and_total():
     assert [line.split() for line in table[1:]] == [
         ["clip", "silence_dropped", "redecoded"], ["a", "2", "5"], ["TOTAL", "4", "10"],
     ]
+
+
+def test_asr_counts_are_in_the_block_and_the_json_and_ctranslate2_leaves_the_decoding_open():
+    spans = [(1.0, 4.0), (10.0, 12.5)]
+
+    def measured(name, decode_counts, **options):
+        def build(config):
+            pipeline = fake_pipeline(config)
+            pipeline.steps[1] = FakeStep("transcribe", asr_stats=AsrStats(vad_spans=spans, decode_counts=decode_counts))
+            return pipeline
+
+        clip = ClipInput(name, Path("clip.mkv"), CUES, DE)
+        return bench.benchmark_clip(clip, Config(input_video=clip.video), LIMIT, build_pipeline=build, meter=fake_meter({}), **options)
+
+    def row(block, name):
+        table = block.split("ASR counts")[1].split("\n\n")[0].splitlines()
+        return next(line.split() for line in table if line.split()[:1] == [name])
+
+    keys = ("vad_windows", "vad_window_seconds", "windows_decoded", "generate_attempts", "fallback_windows")
+    counted = [measured("a", DecodeCounts(3, 5, 1)), measured("b", DecodeCounts(2, 1, 0))]
+    report, block = render(counted)
+    in_json = json.loads(block.splitlines()[-2])
+    assert [in_json["clips"]["a"]["asr_counts"][key] for key in keys] == [2, 5.5, 3, 5, 1]
+    assert [in_json["total"]["asr_counts"][key] for key in keys] == [4, 11.0, 5, 6, 1]
+    assert row(block, "clip") == ["clip", *keys]
+    assert row(block, "TOTAL") == ["TOTAL", "4", "11.0", "5", "6", "1"]
+
+    report, block = render([measured("a", None)])  # ctranslate2
+    assert [report["total"]["asr_counts"][key] for key in keys] == [2, 5.5, None, None, None]
+    assert row(block, "a") == ["a", "2", "5.5", "n/a", "n/a", "n/a"]
+    assert "n/a with ctranslate2" in block
+
+    report, _ = render([measured("a", None, translate_only=True)])  # no ASR ran
+    assert report["total"]["asr_counts"] == dict.fromkeys(keys)
 
 
 TWO_CUES = "1\n00:00:00,000 --> 00:00:01,000\nあ\n\n2\n00:00:20,000 --> 00:00:21,000\nい\n"

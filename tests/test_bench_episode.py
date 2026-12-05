@@ -1,4 +1,5 @@
 import json
+import types
 import wave
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +10,7 @@ from test_bench import fake_meter, offload_meter
 from pewpew_syncro import pipeline as pipeline_module
 from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.steps import asr, ffmpeg, sections, translate
-from pewpew_syncro.steps.base import Segment, TranslateStats
+from pewpew_syncro.steps.base import DecodeCounts, Segment, TranslateStats
 
 STEPS = ["extract_audio", "transcribe", "write_source_srt", "translate", "write_srt", "mux_subtitles"]
 REFERENCE_KEYS = {"cer", "chrf", "cer_comparable", "timing", "unmatched_cues", "vocalization"}
@@ -105,6 +106,18 @@ def test_the_report_has_runtimes_and_memory_but_no_scores(episode, capsys):
     assert "rt_total" in rows[summary]
     assert (rows[summary + 1][:2], rows[summary + 1][-3:]) == (["fast", "10.0"], ["5.00", "6.00", "no"])
     assert [row[1] for row in rows if row[:1] == ["ep01"] and row[1:2] and row[1] in (*STEPS, "total")] == [*STEPS, "total"]
+
+
+def test_the_report_has_the_asr_counts(episode, capsys, monkeypatch):
+    loaded = types.SimpleNamespace(decode_counts=DecodeCounts(2, 3, 1))
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: loaded)
+    code, out = run_episode(episode, capsys, "--preset", "fast")
+    assert code == 0
+    (report,) = reports_in(out)
+    assert report["total"]["asr_counts"] == {
+        "vad_windows": 1, "vad_window_seconds": 3.0, "windows_decoded": 2, "generate_attempts": 3, "fallback_windows": 1,
+    }
+    assert ["ep01", "1", "3.0", "2", "3", "1"] in [line.split() for line in out.splitlines()]
 
 
 @pytest.mark.parametrize(("extra", "code"), [([], 0), (["--fail-over-limit"], 1)])

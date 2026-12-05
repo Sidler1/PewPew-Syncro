@@ -57,6 +57,8 @@ STAGE_ONE = (*ASR_STEPS, "translate")
 UNMATCHED_CLASSES = {"no VAD span": "no_vad_span", "span, empty text": "empty_span", "text, unmatched": "text_unmatched"}
 FILTER_COUNTS = ("dropped", "shortened")  # segments the post-ASR hallucination filter removed or collapsed
 GUARD_COUNTS = ("silence_dropped", "redecoded")  # spans the guards of the batched ctranslate2 path acted on
+# The VAD windows fed to Whisper and, only with transformers, what its generate did with them.
+ASR_COUNTS = ("vad_windows", "vad_window_seconds", "windows_decoded", "generate_attempts", "fallback_windows")
 TORCH_STEPS = frozenset({"transcribe"})
 OLLAMA_STEPS = frozenset({"translate"})
 TORCH_SOURCE = "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)"
@@ -134,6 +136,7 @@ class ClipResult:
     unmatched_cues: dict[str, int] = field(default_factory=lambda: dict.fromkeys(UNMATCHED_CLASSES.values(), 0))
     asr_filter: dict[str, int] = field(default_factory=lambda: dict.fromkeys(FILTER_COUNTS, 0))
     asr_guards: dict[str, int] = field(default_factory=lambda: dict.fromkeys(GUARD_COUNTS, 0))
+    asr_counts: dict[str, float | None] = field(default_factory=lambda: dict.fromkeys(ASR_COUNTS))
     asr_batch_size_used: int | None = None
     asr_load_seconds: float | None = None
     asr_decode_seconds: float | None = None
@@ -424,14 +427,27 @@ def benchmark_clip(
         audio_seconds=audio_seconds,
         unmatched_cues=classify_unmatched(clip.ja, context.segments, context.asr_stats),
         cer_comparable=clip.cer_comparable,
-        **_run_stats(context),
+        **_run_stats(context, transcribed=not translate_only),
     )
 
 
-def _run_stats(context: PipelineContext) -> dict[str, Any]:
+def _asr_counts(stats: AsrStats) -> dict[str, float | None]:
+    """The values of ASR_COUNTS of a transcribed run; None where the backend does not count."""
+    decoded = stats.decode_counts
+    return dict(zip(ASR_COUNTS, (
+        len(stats.vad_spans),
+        sum((end - start for start, end in stats.vad_spans), 0.0),
+        decoded.windows if decoded else None,
+        decoded.attempts if decoded else None,
+        decoded.fallback_windows if decoded else None,
+    )))
+
+
+def _run_stats(context: PipelineContext, transcribed: bool = True) -> dict[str, Any]:
     """The ClipResult fields of a run that need no reference."""
     stats = context.asr_stats
     return {
+        "asr_counts": _asr_counts(stats) if transcribed else dict.fromkeys(ASR_COUNTS),
         "translate": context.translate_stats,
         "asr_filter": {"dropped": stats.dropped_segments, "shortened": stats.shortened_segments},
         "asr_guards": {"silence_dropped": stats.silence_dropped_spans, "redecoded": stats.redecoded_spans},
@@ -632,6 +648,7 @@ def _section(
     unmatched_cues: dict[str, int],
     asr_filter: dict[str, int],
     asr_guards: dict[str, int],
+    asr_counts: dict[str, float | None],
     asr_batch_size_used: int | None,
     asr_load_seconds: float | None,
     asr_decode_seconds: float | None,
@@ -645,6 +662,7 @@ def _section(
         "unmatched_cues": unmatched_cues,
         "asr_filter": asr_filter,
         "asr_guards": asr_guards,
+        "asr_counts": {key: None if value is None else round(value, 3) for key, value in asr_counts.items()},
         "asr_batch_size_used": asr_batch_size_used,
         "asr_load_seconds": None if asr_load_seconds is None else round(asr_load_seconds, 3),
         "asr_decode_seconds": None if asr_decode_seconds is None else round(asr_decode_seconds, 3),
@@ -676,6 +694,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.unmatched_cues,
         result.asr_filter,
         result.asr_guards,
+        result.asr_counts,
         result.asr_batch_size_used,
         result.asr_load_seconds,
         result.asr_decode_seconds,
@@ -687,7 +706,7 @@ def episode_section(result: ClipResult) -> dict[str, Any]:
     """The section of an episode: that of a clip without the values that need a reference."""
     section = _section(
         result.steps, None, None, {}, result.translate, None, result.audio_seconds, {},
-        result.asr_filter, result.asr_guards, result.asr_batch_size_used,
+        result.asr_filter, result.asr_guards, result.asr_counts, result.asr_batch_size_used,
         result.asr_load_seconds, result.asr_decode_seconds,
     )
     return {key: value for key, value in section.items() if key not in REFERENCE_KEYS}
@@ -724,6 +743,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         {key: sum(r.unmatched_cues[key] for r in results) for key in UNMATCHED_CLASSES.values()},
         {key: sum(r.asr_filter[key] for r in results) for key in FILTER_COUNTS},
         {key: sum(r.asr_guards[key] for r in results) for key in GUARD_COUNTS},
+        {key: _sum_known([r.asr_counts[key] for r in results]) for key in ASR_COUNTS},
         min((r.asr_batch_size_used for r in results if r.asr_batch_size_used is not None), default=None),
         _sum_known([r.asr_load_seconds for r in results]),
         _sum_known([r.asr_decode_seconds for r in results]),
@@ -889,6 +909,16 @@ def _counts_table(sections: dict[str, dict[str, Any]], group: str, keys: tuple[s
     return format_table(["clip", *keys], rows)
 
 
+def _asr_counts_table(sections: dict[str, dict[str, Any]]) -> str:
+    def cell(value: float | None) -> str:
+        if value is None:
+            return "n/a"
+        return f"{value:.1f}" if isinstance(value, float) else str(value)
+
+    rows = [[name, *(cell(s["asr_counts"][key]) for key in ASR_COUNTS)] for name, s in sections.items()]
+    return format_table(["clip", *ASR_COUNTS], rows)
+
+
 def _fallback_size(report: dict[str, Any], section: dict[str, Any] | None) -> int | None:
     """The lower ASR batch size a GPU out-of-memory forced in a section, None without a fallback."""
     used = section["asr_batch_size_used"] if section else None
@@ -947,7 +977,7 @@ def _steps_table(rows: list[list[str]]) -> str:
 
 
 def _stats_tables(sections: dict[str, dict[str, Any]]) -> str:
-    return f"ASR filter: segments dropped and shortened\n{_counts_table(sections, 'asr_filter', FILTER_COUNTS)}\n\nASR guards of the batched ctranslate2 path: spans dropped as silence and decoded again\n{_counts_table(sections, 'asr_guards', GUARD_COUNTS)}"
+    return f"ASR filter: segments dropped and shortened\n{_counts_table(sections, 'asr_filter', FILTER_COUNTS)}\n\nASR guards of the batched ctranslate2 path: spans dropped as silence and decoded again\n{_counts_table(sections, 'asr_guards', GUARD_COUNTS)}\n\nASR counts: VAD windows fed to Whisper; windows decoded, generate attempts and windows retried at temperature > 0 (transformers only, n/a with ctranslate2)\n{_asr_counts_table(sections)}"
 
 
 def _runtime_tables(sections: dict[str, dict[str, Any]], asr_only: bool) -> str:
