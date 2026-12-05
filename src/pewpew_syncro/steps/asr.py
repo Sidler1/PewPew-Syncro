@@ -680,7 +680,10 @@ class Transcribe:
         if not config.vad:  # fixed windows over non-speech can yield zero-length segments
             segments = [segment for segment in segments if segment.end > segment.start]
         segments, dropped, shortened = filter_hallucinations(segments)
-        segments = snap_to_spans(segments, speech)  # after the filter, which compares Whisper's own times
+        # Split and snap after the filter, which compares Whisper's own times.
+        if config.asr_split_at_gaps:
+            segments = split_at_gaps(segments, speech)
+        segments = snap_to_spans(segments, speech)
         stats = replace(
             guard_stats, vad_spans=spans, empty_spans=empty_spans(spans, segments),
             dropped_segments=dropped, shortened_segments=shortened, batch_size_used=batch_size,

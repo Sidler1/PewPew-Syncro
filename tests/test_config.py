@@ -139,6 +139,13 @@ def test_asr_redecode_is_off_by_default_and_set_by_cli():
     assert config_from_args(parser.parse_args(["clip.mp4", "--asr-redecode"])).asr_redecode is True
 
 
+def test_asr_split_at_gaps_is_off_by_default_and_set_by_cli():
+    parser = build_parser()
+    assert Config(input_video=Path("clip.mp4")).asr_split_at_gaps is False
+    assert config_from_args(parser.parse_args(["clip.mp4"])).asr_split_at_gaps is False
+    assert config_from_args(parser.parse_args(["clip.mp4", "--asr-split-at-gaps"])).asr_split_at_gaps is True
+
+
 def test_vad_settings_default_to_the_silero_defaults():
     config = Config(input_video=Path("clip.mp4"))
     assert (config.vad_threshold, config.vad_pad_ms) == (0.5, 30)

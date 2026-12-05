@@ -25,6 +25,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--translation-context` | `0` | Earlier translated lines passed to the translator as context, see [Translation context](#translation-context) |
 | `--asr-backend` | `transformers` | Whisper runtime: `transformers` or `ctranslate2`, see [ASR backend](#asr-backend) |
 | `--asr-redecode` | off | `ctranslate2` with batch size 2 or more: decode spans that fail a hallucination guard again, see [Batch size on ctranslate2](#batch-size-on-ctranslate2) |
+| `--asr-split-at-gaps` | off | Decode word timestamps and split segments at silent gaps, see [Word timestamps](#word-timestamps) |
 | `--no-vad` | VAD on | Recognise the whole audio in fixed windows instead of the speech Silero VAD finds, see [Voice activity detection](#voice-activity-detection) |
 | `--vad-merge-gap-s` | `1` | Recognise speech spans at most this many seconds apart as one window of up to 30 s; `0` is off; no effect with `--no-vad`. See [Merging spans](#merging-spans) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
@@ -106,7 +107,7 @@ After the merged windows are decoded, `snap_to_spans` (`steps/asr.py`) snaps seg
 
 #### Word timestamps
 
-`Config.asr_split_at_gaps` (off by default, no command-line option) makes both backends decode word timestamps and keep them, in video time, in `Segment.words`. Segments are not split at speech gaps yet. The `transformers` pipeline then returns single words instead of segments, so the program forms the segments itself: one ends after a word that ends a sentence (`。` `！` `？` `.` `!` `?`) and before a pause of 0.5 s or more. They can therefore differ from the segments without the setting. When the [hallucination filter](#hallucination-filter) collapses a repeated phrase, it removes the words of the dropped copies too.
+`--asr-split-at-gaps` (`Config.asr_split_at_gaps`, off by default, also a [benchmark](benchmarks/bench.md) option) makes both backends decode word timestamps and keep them, in video time, in `Segment.words`. `split_at_gaps` (`steps/asr.py`) then splits a segment whose words lie on both sides of a silent gap between the unmerged speech spans: a word belongs after the gap when its midpoint is at or past the middle of the gap, and each part takes its times and text from its words. The parts are [snapped](#merging-spans) like any segment. Only [merged windows](#merging-spans) hold such gaps, so with merging off or `--no-vad` nothing is split. The `transformers` pipeline then returns single words instead of segments, so the program forms the segments itself: one ends after a word that ends a sentence (`。` `！` `？` `.` `!` `?`) and before a pause of 0.5 s or more. They can therefore differ from the segments without the setting. When the [hallucination filter](#hallucination-filter) collapses a repeated phrase, it removes the words of the dropped copies too.
 
 #### Without VAD
 

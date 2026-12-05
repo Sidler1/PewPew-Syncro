@@ -60,6 +60,10 @@ def add_model_options(parser: argparse.ArgumentParser, several_presets: bool = F
         help="ctranslate2 with batch size above 1: decode spans that fail a hallucination guard again one by one",
     )
     parser.add_argument(
+        "--asr-split-at-gaps", action="store_true",
+        help="decode word timestamps and split segments whose words lie on both sides of a silent gap",
+    )
+    parser.add_argument(
         "--no-vad", dest="vad", action="store_false",
         help="recognize the whole audio in fixed 30 s windows instead of the speech Silero VAD finds",
     )
@@ -78,6 +82,7 @@ def model_options(args: argparse.Namespace) -> dict[str, object]:
         "translation_context": args.translation_context,
         "asr_backend": args.asr_backend,
         "asr_redecode": args.asr_redecode,
+        "asr_split_at_gaps": args.asr_split_at_gaps,
         "vad": args.vad,
     }
 

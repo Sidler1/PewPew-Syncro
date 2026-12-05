@@ -1102,6 +1102,28 @@ def test_transcribe_snaps_segments_to_the_unmerged_spans_outside_the_skip_ranges
     assert result.segments == [Segment(6.5, 9.0, "a"), Segment(10.0, 11.0, "b")]
 
 
+@pytest.mark.parametrize("split", [False, True])
+def test_transcribe_splits_at_gaps_before_snapping_only_with_the_flag(monkeypatch, split):
+    before = (2.0, 3.0, " a"), (3.5, 4.4, " b")  # the last word reaches into the gap from 4 to 5
+    after = ((5.5, 7.0, " c"),)
+    found = worded(*before, *after, text="a b c")
+    step, context, _ = run_transcribe(monkeypatch, lambda *a: [found])
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 4.0), (5.0, 8.0)])
+    config = Config(input_video=Path("a.mp4"), asr_split_at_gaps=split)
+    result = step().run(replace(context, config=config))
+    first = replace(worded(*before, text="a b"), end=4.0)
+    assert result.segments == ([first, worded(*after, text="c")] if split else [found])
+
+
+def test_transcribe_does_not_call_the_splitter_by_default(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("split_at_gaps called without asr_split_at_gaps")
+
+    monkeypatch.setattr(asr, "split_at_gaps", unexpected)
+    step, context, _ = run_transcribe(monkeypatch, lambda *a: [Segment(1.0, 2.0, "x")])
+    assert step().run(context).segments == [Segment(1.0, 2.0, "x")]
+
+
 def test_transcribe_cuts_the_skip_ranges_out_of_merged_windows(monkeypatch):
     decoded = []
     step, context, _ = run_transcribe(monkeypatch, lambda model, audio, spans, config: decoded.extend(spans) or [])
