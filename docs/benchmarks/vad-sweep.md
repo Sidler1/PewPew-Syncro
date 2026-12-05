@@ -384,12 +384,15 @@ $RUN                        # off
 
 ##### Decision: splitting stays off by default
 
-The rule: on by default only if the timing deviation moves clearly towards that of merging off, without CER loss and without a meaningful loss of decode time. The `ctranslate2` runs meet it, but `Config.asr_split_at_gaps` applies to both backends, and the rule is **not shown for `transformers`**, the default backend and the only one on ROCm:
+The rule: on by default only if the timing deviation moves clearly towards that of merging off, without CER loss and without a meaningful loss of decode time. The `ctranslate2` runs meet it, but `Config.asr_split_at_gaps` applies to both backends, and **`transformers`**, the default backend and the only one on ROCm, **does not meet it in what could be [measured on the CPU](#transformers-on-the-cpu)**. The default therefore stays off:
 
-- There the setting changes more: the pipeline returns single words and the program [forms the segments itself](../usage.md#word-timestamps), so CER and cue lengths may differ.
-- Three attempts at a CPU pass with the setting on (one on all clips, two on the fight clip, none longer than about 5 minutes) were ended from outside before they finished, without an error in the bench log. The cause is not known and memory use was not recorded. A [later CPU measurement](#transformers-on-the-cpu) has `transformers` numbers for one clip only.
+- **Batch size 1** (one clip, one run per setting): no CER loss, but the mean start and end deviations did not fall (1.89 → 2.02 s and 0.78 → 0.84 s) and decode time rose by 15 %. Merging off was not run on this backend.
+- **Preset batch size 8:** the run with splitting on did not finish, so there is no timing, CER or decode time for it.
+- **Memory**, which the rule does not cover, also speaks against it: splitting multiplied the peak host RSS. [usage.md](../usage.md#word-timestamps) states this limit. The code does not cap the batch size for it: the setting is opt-in, `--asr-batch-size 1` already lowers it, only batch sizes 1 and 8 were measured on the CPU, and batch size 1 still needed 2.6 times the memory.
+- On this backend the setting changes more than on `ctranslate2`: the pipeline returns single words and the program [forms the segments itself](../usage.md#word-timestamps), so CER and cue lengths may differ on other audio.
+- Three earlier attempts at a CPU pass with the setting on (one on all clips, two on the fight clip, none longer than about 5 minutes) were ended from outside before they finished, without an error in the bench log. The cause is not known and memory use was not recorded.
 
-A GPU run should confirm both backends, with two passes of each setting, on a machine where a memory shortage does no harm:
+Still pending is a GPU run of both backends at the preset batch size, with two passes of each setting, on a machine where a memory shortage does no harm:
 
 ```bash
 for BACKEND in transformers ctranslate2; do   # ROCm (--extra rocm or rocm-gfx110x): transformers only
@@ -431,7 +434,8 @@ A wrapper script, not part of the bench, sampled the process every 2 s and was s
 
 **The killed run (on, batch 8).** The wrapper ended it (exit 137) at `MemAvailable` 3828 MiB. The last memory line of the bench is `peak RSS before transcribe 75.7 MiB`. The last sample, at 243 s, had an RSS of 29403 MiB. This looks like a shortage of host memory, not a session time limit: RSS had grown from 9348 MiB at 40 s to 19160 MiB at 121 s and 29927 MiB at 237 s, and the other runs lasted longer in the same session. The highest RSS is under half of the RAM, while `MemAvailable` had fallen by 43292 MiB since the start, about 13 GiB more than that RSS; where the rest went was not recorded. Whether the run would have finished without the wrapper is not known.
 
-- **At batch size 1, splitting does not meet the rule above on this clip:** the same CER, slightly worse mean deviations, 15 % more decode time and 2.6 times the peak RSS. The deviations rest on 5 matched cues and there is one run per setting, so this decides nothing.
+- **At batch size 1, splitting does not meet the rule above on this clip:** the same CER, slightly worse mean deviations, 15 % more decode time and 2.6 times the peak RSS. The deviations rest on 5 matched cues and there is one run per setting, so this is weak evidence about timing; it gives [no reason to change the default](#decision-splitting-stays-off-by-default).
+- **At batch size 8, all 8 [windows](#whisper-windows) of the clip form one batch.** How memory develops over the further batches of a longer video was not measured.
 - **RSS can understate the memory used:** with splitting on at batch size 1, part of the process was swapped out although over 35 GiB were available; the highest sample of RSS plus swap was 15414 MiB.
 - **With splitting off, batch size 8 took 3.1 times as long as batch size 1**, with the same mean deviations and a different CER. The cause was not examined.
 - **The decode times are those of about one busy core:** in the last three runs the CPU time of the process about equalled the elapsed time (not sampled in the first).
