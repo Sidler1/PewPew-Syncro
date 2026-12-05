@@ -23,7 +23,7 @@ If the trial fails, the fallback named in the research is Demucs `htdemucs_ft`; 
 
 The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda` and `separation-cpu`.
 
-**Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the script ran [on the CPU](#cpu-sandbox-check). `separation-rocm` was resolved but not installed or run. Support of torch 2.11.0+rocm7.2 for gfx1201 is **unverified**; the research only has reports for other torch versions on ROCm 7. [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
+**Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the script ran [on the CPU](#cpu-sandbox-check). Under `separation-rocm`, the one [run on the RX 9070](#first-attempt-setup-failure) saw the GPU but stopped before the separation. Support of torch 2.11.0+rocm7.2 for gfx1201 is **unverified**; the research only has reports for other torch versions on ROCm 7. [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
 
 Needed first:
 
@@ -70,7 +70,7 @@ EOF
 uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation INPUT OUTPUT_DIR --start 0 --length 45
 ```
 
-`INPUT` is a video or audio file; the Japanese audio track is used, picked as the pipeline picks it. Without `--start` and `--length` (seconds) the whole file is separated. `--model-dir` names another folder with the weights and config. `--cpu`, with `--extra separation-cpu`, runs without a GPU, much slower.
+`INPUT` is an existing video or audio file; the Japanese audio track is used, picked as the pipeline picks it. Without `--start` and `--length` (seconds) the whole file is separated. `--model-dir` names another folder with the weights and config. `--cpu`, with `--extra separation-cpu`, runs without a GPU, much slower.
 
 `OUTPUT_DIR` then holds:
 
@@ -138,18 +138,84 @@ HF_HUB_OFFLINE=1 uv run --extra separation-cpu python -m pewpew_syncro.benchmark
 
 ## Founder GPU measurement
 
-Pending. On the RX 9070, after steps 1 to 3, with `Vegeta-Vs-Goku.mp4` in its clip folder, on the full clip (195.3 s):
+Pending: no run has reached the separation yet. On the RX 9070, after steps 1 to 3, with no allocator variable set:
+
+```bash
+unset PYTORCH_ALLOC_CONF PYTORCH_HIP_ALLOC_CONF PYTORCH_CUDA_ALLOC_CONF
+```
+
+### Input clip
+
+The input is the local clip [`dbz-goku-vs-vegeta`](../benchmarks/clips.md). **No command fetches it:** it is not in git, and `pewpew-syncro-fetch-clips` skips it. Copy your own `Vegeta-Vs-Goku.mp4` to `benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4` in the checkout the commands run in; another checkout does not have it. Then check it against the size and SHA-256 in its [`metadata.json`](../../benchmarks/clips/dbz-goku-vs-vegeta/metadata.json) (11,712,620 bytes):
+
+```bash
+cp /path/to/Vegeta-Vs-Goku.mp4 benchmarks/clips/dbz-goku-vs-vegeta/
+sha256sum -c <<'EOF'
+69a4cabe7a1dda90c158bfbb7e34edb3336bee285c137438c5303cf9447f4259  benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4
+EOF
+```
+
+Go on only if it prints `OK`.
+
+### Measurement
+
+On the full clip (195.3 s):
 
 ```bash
 uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation \
   benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4 benchmarks/results/voice-separation/dbz-gpu
 ```
 
-Hand over the printed JSON (also in `benchmarks/results/voice-separation/dbz-gpu/trial.json`), also after an error.
+Hand over:
+
+- The date of the run, the GPU and the output of [step 2](#2-verify-the-gpu).
+- The printed JSON (also in `benchmarks/results/voice-separation/dbz-gpu/trial.json`), also after an error.
+- Any crash or instability (traceback, GPU reset, driver messages, freeze, killed process with its terminal output), or "none", and the number of runs.
+- The [listening rating](#founder-listening-rating).
+
+### First attempt: setup failure
+
+The founder ran the measurement command once on the RX 9070. It stopped before the separation because the input clip was missing. This is a **setup failure, not a BandIt Plus failure**, and gives no runtime, VRAM or quality result. The only GPU fact: torch saw a GPU under `separation-rocm`. No date, step 2 output or listening rating was handed over.
+
+Lines from the output (traceback and ffmpeg banner left out; `FfmpegError`, raised in `extract_excerpt`):
+
+```text
+(null): No such file or directory
+pewpew_syncro.steps.ffmpeg.FfmpegError: ffmpeg failed with exit code 254:
+[in#0 @ 0x55bfabf6c900] Error opening input: No such file or directory
+Error opening input file benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4.
+Error opening input files: No such file or directory
+```
+
+The printed JSON, with the ffmpeg output in `error` shortened to `[...]`:
+
+```json
+{
+  "input": "benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4",
+  "start": null,
+  "length": null,
+  "device": "cuda:0 (AMD Radeon Graphics)",
+  "audio_seconds": null,
+  "wall_seconds": null,
+  "seconds_per_audio_minute": null,
+  "episode_24min_seconds": null,
+  "peak_vram_reserved_gib": null,
+  "peak_vram_allocated_gib": null,
+  "vram_limit_gib": 8,
+  "vram_within_limit": null,
+  "peak_rss_gib": 0.72,
+  "error": "FfmpegError: ffmpeg failed with exit code 254:\n[...]\nError opening input files: No such file or directory"
+}
+```
 
 ## Founder listening rating
 
-Pending.
+Pending. After listening to `voice.wav` and `rest.wav`, rate each point from 1 to 5 (5 = best) with a short comment:
+
+- **Voice clean:** is `voice.wav` free of music and effects?
+- **Artefacts:** are both files free of distortion, warbling or dropouts? (5 = none)
+- **Dialogue kept out of rest:** is `rest.wav` free of speech?
+- **Overall:** good enough to continue with BandIt Plus? Does `rest.wav` keep music and effects well?
 
 ## Recommendation
 
