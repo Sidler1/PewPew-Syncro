@@ -160,11 +160,11 @@ uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 `--translation-context-mode` (`Config.translation_context_mode`, also a benchmark option) chooses what is sent for these lines; it has no effect with N `0`:
 
 - `translated` (default): each line with the translation it got, as `japanese = translation` below `Previous lines (already translated, do not repeat):`.
-- `source`: only the Japanese lines, below `Previous lines (for context only, do not translate):`. This mode is not measured yet.
+- `source`: only the Japanese lines, below `Previous lines (for context only, do not translate):`.
 
 In both modes only the lines of the request are numbered and translated.
 
-It is off because in the measurements of 2026-12-03 3 lines in `translated` mode scored a lower total chrF than off (`best` 54.61 against 55.90, `fast` 51.40 against 51.90), and with them `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). Off does not reach the 56.82 of `best` with the earlier code, which sent only the preceding Japanese lines. Set N above 0 to measure it again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
+It is off because in the measurements of 2026-12-03 3 lines in `translated` mode scored a lower total chrF than off (`best` 54.61 against 55.90, `fast` 51.40 against 51.90), and with them `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). 3 lines in `source` mode (2026-12-05) did not beat off either (`best` 55.58 against 55.90, `fast` 51.87 against 51.90), and `best` made the same error with them. Off does not reach the 56.82 of `best` with the earlier code, which numbered the preceding Japanese lines along with each batch; that is not the `source` mode. Set N above 0 to measure again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
 
 ### Larger translation model
 
