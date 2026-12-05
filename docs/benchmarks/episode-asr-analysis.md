@@ -7,7 +7,7 @@ Why speech recognition with `best` took about 3 times as long per audio second (
 ## Sources
 
 - Clips: the report blocks [`best`](bench_best_20261205.md) and [`fast`](bench_fast_20261205.md), commit `eea346d`, 945.4 s in six clips.
-- Episode: the founder's report block, which is not kept in the repository, commit `7849865`, 1422.1 s. `steps/asr.py` and `config.py` are the same in both commits.
+- Episode: the founder's [report block](bench_episode_20261205.md), commit `7849865`, 1422.1 s. `steps/asr.py` and `config.py` are the same in both commits.
 - Both: RX 9070, `transformers` backend, same torch, 1 beam, batch 4 (`best`) and 8 (`fast`). One run each. The clip run set `PYTORCH_ALLOC_CONF=expandable_segments:False`, the episode run set no allocator variable.
 
 ## Figures
