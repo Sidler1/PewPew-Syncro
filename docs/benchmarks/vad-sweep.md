@@ -1,8 +1,8 @@
 # VAD sweep
 
-Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last four sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans), the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) and [VAD thresholds](#cpu-int8-vad-threshold) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans); `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges), [With splitting at silent gaps](#with-splitting-at-silent-gaps) and in the sections on the guards and the VAD thresholds.
+Which speech lines the Silero VAD loses before Whisper sees them, for a grid of `vad_threshold` and `vad_pad_ms` ([Voice activity detection](../usage.md#voice-activity-detection)). Measured with `pewpew-syncro-bench --vad-only`, which runs ffmpeg and the VAD on the CPU, without Whisper or Ollama. The last four sections compare [ASR with and without VAD](#cpu-int8-asr-with-and-without-vad), [merge gaps](#cpu-int8-merging-vad-spans), the [guards of the batched path](#cpu-int8-guards-on-the-batched-path) and [VAD thresholds](#cpu-int8-vad-threshold) on the CPU. All sections before the merge gaps were measured without [span merging](../usage.md#merging-spans), except the [minimum speech duration](#cpu-vad-minimum-speech-duration), which shows both; `--vad-merge-gap-s 0` in the commands keeps it off. From now on the [bench CER](bench.md#cer) scores only speech segments. CER values here count all segments, vocalizations included, except those under [Speech-only CER](#speech-only-cer), [With snapped segment edges](#with-snapped-segment-edges), [With splitting at silent gaps](#with-splitting-at-silent-gaps) and in the sections on the guards and the VAD thresholds.
 
-**Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. Everything below rests on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
+**Only one of the two annotated clips ran.** `dbz-goku-vs-vegeta` was skipped because its local, copyrighted video was not available ([clips.md](clips.md)). There are no numbers for it here. The grid and its findings rest on `priest-of-darkness-fight-1936`: 150 s, 12 annotated cues (6 speech, 6 vocalization), an [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation) with 11 cues flagged ambiguous.
 
 ## Setup
 
@@ -77,6 +77,67 @@ The sweep alone pointed to `vad_threshold = 0.2` with `vad_pad_ms = 30`. The [en
 | Vocalizations without span | 5 of 6 | 4 of 6 |
 
 **The evidence of the sweep is weak.** The gain is one ambiguous speech line and one vocalization on one clip with an unchecked annotation. 0.2 is also the lowest value of the grid. The extra span time may be quiet speech or noise on which Whisper writes text that is not there; the sweep cannot tell. A recovered vocalization is not a gain by itself, because it then has to be dropped by the vocalization rule.
+
+## CPU: VAD minimum speech duration
+
+Silero drops speech shorter than [`vad_min_speech_ms`](../usage.md#voice-activity-detection) (default `250`). This VAD-only sweep compares 0, 100 and 250 ms at threshold 0.5 and pad 30 ms, without merging (gap `0`) and with the default merge gap of 1 s.
+
+| | |
+| --- | --- |
+| Date | 2026-12-05 |
+| Commit | `da924e9` |
+| Machine | CPU only (Intel i5-14600KF, 14 cores, 20 threads), Linux 7.3.3; `CUDA_VISIBLE_DEVICES=""` |
+| Software | Python 3.12.16 (a pip virtual environment, not uv), torch 2.15.0+cpu, silero-vad 6.3, ffmpeg 9.0.2 |
+| Clips | The five public clips, cut by an earlier `pewpew-syncro-fetch-clips` run (source SHA-1 checked against `metadata.json`) |
+| Missing | `dbz-goku-vs-vegeta`, skipped as not fetched: its local, copyrighted video was not available ([clips.md](clips.md)) |
+| Runs | One |
+
+The command (`$MEDIA` is the folder of the fetched clips):
+
+```bash
+CUDA_VISIBLE_DEVICES="" PYTHONPATH=src python -m pewpew_syncro.benchmarks.bench --vad-only \
+  --vad-threshold 0.5 --vad-pad-ms 30 --vad-min-speech-ms 0 100 250 --vad-merge-gap-s 0 1 \
+  --media "$MEDIA" --output benchmarks/results/vad-min-speech.json
+```
+
+The counts of cues and annotated lines without a span were the same with both merge gaps, so they appear once. Only `priest-of-darkness-fight-1936` has an annotation among the clips that ran, so the `TOTAL` of speech and vocalizations is that clip.
+
+| Clip | Min speech (ms) | Cues without VAD span | Speech without span | Vocalizations without span | Spans, gap 0 | Span s, gap 0 | Spans, gap 1 | Span s, gap 1 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `humanity-balloons-1937` | 0 | 0 of 27 | n/a | n/a | 55 | 80.3 | 10 | 101.5 |
+| `humanity-balloons-1937` | 100 | 0 of 27 | n/a | n/a | 52 | 79.9 | 10 | 100.7 |
+| `humanity-balloons-1937` | **250** | 0 of 27 | n/a | n/a | 45 | 78.2 | 11 | 94.2 |
+| `mr-thank-you-1936` | 0 | 0 of 24 | n/a | n/a | 43 | 50.1 | 13 | 66.4 |
+| `mr-thank-you-1936` | 100 | 0 of 24 | n/a | n/a | 40 | 49.7 | 13 | 64.5 |
+| `mr-thank-you-1936` | **250** | 0 of 24 | n/a | n/a | 37 | 49.1 | 13 | 61.7 |
+| `priest-of-darkness-fight-1936` | 0 | 6 of 12 | 1 of 6 | 5 of 6 | 25 | 14.0 | 9 | 21.6 |
+| `priest-of-darkness-fight-1936` | 100 | 6 of 12 | 1 of 6 | 5 of 6 | 22 | 13.6 | 8 | 20.4 |
+| `priest-of-darkness-fight-1936` | **250** | 7 of 12 | 2 of 6 | 5 of 6 | 16 | 12.2 | 8 | 16.2 |
+| `sisters-gion-1936` | 0 | 0 of 57 | n/a | n/a | 69 | 93.7 | 10 | 125.1 |
+| `sisters-gion-1936` | 100 | 0 of 57 | n/a | n/a | 68 | 93.6 | 10 | 124.6 |
+| `sisters-gion-1936` | **250** | 0 of 57 | n/a | n/a | 68 | 93.6 | 10 | 124.6 |
+| `sisters-gion-quiet-1936` | 0 | 0 of 18 | n/a | n/a | 37 | 52.0 | 13 | 63.7 |
+| `sisters-gion-quiet-1936` | 100 | 0 of 18 | n/a | n/a | 37 | 52.0 | 13 | 63.7 |
+| `sisters-gion-quiet-1936` | **250** | 0 of 18 | n/a | n/a | 35 | 51.5 | 12 | 63.5 |
+| TOTAL | 0 | 6 of 138 | 1 of 6 | 5 of 6 | 229 | 290.1 | 55 | 378.3 |
+| TOTAL | 100 | 6 of 138 | 1 of 6 | 5 of 6 | 219 | 288.8 | 54 | 373.9 |
+| TOTAL | **250** | 7 of 138 | 2 of 6 | 5 of 6 | 201 | 284.6 | 54 | 360.2 |
+
+**Causes.** A VAD-only run can only find the cause [`no VAD span`](bench.md#unmatched-cues-by-cause); `span, empty text` and `text, unmatched` need Whisper and were not measured. A one-off script (not part of the bench) listed the cues of the fight clip from the same settings:
+
+| Min speech (ms) | Cues of `priest-of-darkness-fight-1936` without a span |
+| --- | --- |
+| 0 and 100 | 1 `はぁっ`, 2 `ああ`, 6 `やろう！`, 7 `ん`, 8 `うわっ`, 12 `よっ！` |
+| 250 | the same six and 3 `おいおい！こいつ…` |
+
+**Does a value below 250 recover cues?** Yes, but only one:
+
+- **Cue 3 (`おいおい！こいつ…`, speech, ambiguous) gets a span at 100 and at 0.** That span is 25.1 to 25.2 s, about 0.1 s of a cue from 22.4 to 26.0 s. Any overlap counts, and the sweep does not show whether Whisper writes the line from it.
+- **`やろう！` (cue 6) is not recovered:** it has no span at 250, 100 or 0, so the minimum duration is not what loses it. The same holds for the five vocalizations without a span.
+- **The other four clips had no cue without a span** at any of the three values, so they had nothing to recover.
+- **Whisper gets more audio.** Against 250, the total span time grows by 4.2 s (100) and 5.5 s (0) without merging, and by 13.7 s and 18.1 s with the 1 s merge gap, whose windows include the gaps they bridge.
+
+The gain rests on one ambiguous line of an [unchecked annotation](vocalizations.md#sources-of-the-current-annotation). No end-to-end run measured CER or invented text below 250, and the default stays `250`.
 
 ## CPU int8: ASR with and without VAD
 
