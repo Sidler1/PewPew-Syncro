@@ -162,9 +162,11 @@ The rule: the largest batch size whose peak ASR VRAM stays below about 7 GiB wit
 - **`best`: 4.** Batch 8 fails on VRAM (8.89 GiB, over the limit on all six clips). At 4 the peak is 6.46 GiB and the `TOTAL` CER 0.481 against 0.483: four clips are identical, two are lower by 0.003 and 0.005.
 - **`fast`: 8, a closer call.** The peak is 3.83 GiB. The `TOTAL` CER is 0.532 against 0.520, which is judged noise: it does not follow the batch size (4 is worse than 8), and from 4 to 8 clips move both ways (the fight clip 1.016 to 1.097, the quiet clip 0.996 to 0.953). Most of the difference to batch 2 is on `humanity-balloons-1937` and `sisters-gion-quiet-1936` (CER 0.66 to 1.0); pooled over the three clips with a CER of at most 0.40 it is about 0.004. Against this: at 8 no clip is better than at 2 (one equal, five worse by 0.004 to 0.038), and the `TOTAL` chrF is 0.7 lower (two clips up, two down). No batch size was run twice, so the noise itself is not measured. `--asr-batch-size 2` restores the earlier setting.
 
-### Dropped: `best` at batch 8 with expandable segments
+### Dropped for ROCm: `best` at batch 8 with expandable segments
 
-At batch 8, `best` was rejected for 8.89 GiB device-used, while the allocated peak (6.70 GiB) was well below the reserved one (8.26 GiB). Whether [expandable segments](../usage.md#expandable-segments) would lower that peak is not measured: with them the transcribe step crashed on this card, so the run is not planned anymore. **`best` stays at batch 4.**
+**Dropped for ROCm:** with [expandable segments](../usage.md#expandable-segments) the transcribe step crashed on the RX 9070, so this run is not planned anymore.
+
+At batch 8, `best` was rejected for 8.89 GiB device-used, while the allocated peak (6.70 GiB) was well below the reserved one (8.26 GiB). Whether expandable segments would lower that peak is not measured. **`best` stays at batch 4.**
 
 ### Reading the runtimes
 
