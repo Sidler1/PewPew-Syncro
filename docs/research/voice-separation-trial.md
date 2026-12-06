@@ -324,6 +324,8 @@ All three runs ended with exit status 0, and the stems have the length of the in
 
 The founder gave no rating, so nothing is known about the separation quality. Scale: 1 to 5 (5 = best) with a short comment, after listening to `voice.wav` and `rest.wav`.
 
+**Rating the quality with the bench.** `pewpew-syncro-bench --separation` is the way to rate it: it runs the pipeline's separation step on the public clips, scores the stems with [three metrics](../benchmarks/bench.md#separation-quality) (voice leakage, RMS in the cues, music and effects lost outside them) and writes a 20 s listening excerpt of the mix and of the background per clip. [`scripts/bench-separation.sh`](../benchmarks/bench.md#separation-script) does setup, clip fetch and run in one command. The metrics do not replace the listening ratings below, which stay open.
+
 | Point | Question | Rating |
 | --- | --- | --- |
 | Voice clean | Is `voice.wav` free of music and effects? | not provided |
