@@ -150,6 +150,8 @@ The JSON has the top-level keys of a [normal run](#json) (`timestamp`, `settings
 | `mode` | `episode` |
 | `episode` | File name of the video |
 
+The entry of the episode (in `clips` and `total`) also holds `skip`, see [Skip ranges](#skip-ranges).
+
 `clips` has one entry, named after the file without its suffix, and `total` is the same entry. It holds:
 
 | Key in the entry | Content |
@@ -165,7 +167,7 @@ The JSON has the top-level keys of a [normal run](#json) (`timestamp`, `settings
 | `translate`, `translate_timing` | See [Translation counts](#translation-counts) and [Translation timings](#translation-timings) |
 | `over_limit`, `offload` | `true` when any step is above the VRAM limit or Ollama ran the model partly on the CPU |
 
-The keys `cer`, `chrf`, `cer_comparable`, `timing`, `unmatched_cues` and `vocalization` are absent, not `null`.
+The keys `cer`, `chrf`, `cer_comparable`, `timing`, `unmatched_cues` and `vocalization` are absent, not `null`. The `skip` object is described under [Skip ranges](#skip-ranges).
 
 ### Exit code
 
@@ -181,7 +183,7 @@ uv run --extra rocm pewpew-syncro-bench --vad-only --vad-threshold 0.2 0.35 0.5 
 
 The four options take one or more values (defaults `0.5`, `30`, `250` and `1`). Merging changes `spans` and `span_seconds`, and covers lines that lie in a merged gap; use `--vad-merge-gap-s 0` to see what the VAD alone finds. `--clips`, `--media` and `--output` apply as in a normal run, and clips are skipped by the same rules ([Run](#run)). The preset and model options, `--glossary`, `--vram-limit-gb` and `--fail-over-limit` have no effect.
 
-The run ends with one report block on stdout (same start and end lines as the [report block](#report-block)) and writes one JSON file. The JSON holds `timestamp`, `mode` (`vad_only`), `system`, `clips`, `total`, `skipped`, `failed` and, only after an unexpected error, `crash`. Each entry of `clips` and `total` is a list with one row per setting; `total` sums the counts over the clips that ran.
+The run ends with one report block on stdout (same start and end lines as the [report block](#report-block)) and writes one JSON file. The JSON holds `timestamp`, `mode` (`vad_only`), `system`, `clips`, `total`, `skip` (the [skip ranges](#skip-ranges) per clip), `skipped`, `failed` and, only after an unexpected error, `crash`. Each entry of `clips` and `total` is a list with one row per setting; `total` sums the counts over the clips that ran.
 
 | JSON key | Column | Meaning |
 | --- | --- | --- |
@@ -203,7 +205,21 @@ The run ends with one report block on stdout (same start and end lines as the [r
 | `vocalizations_without_span` | `no span` (second) | Vocalizations no span overlaps |
 | `vocalization_drop_ratio` | `drop ratio` | `vocalizations_without_span` / `vocalizations` |
 
+**Skip ranges are applied.** The sweep cuts the same opening and ending ranges out of the spans that `transcribe` cuts out, so `spans`, `span_seconds` and the lost lines cover the audio Whisper gets: it runs the detectors of the pipeline (`default_pipeline`, the list an [episode run](#episode-runs) uses: the chapter detector, and the detector of music recurring in a series, which finds nothing without a series and so nothing in the bench). Manual ranges of the config combine with them as in the pipeline, the best source per kind winning (manual, then chapter, then auto). A cue that lies inside a skipped range is therefore counted as `cues without span`, as it is in a normal run. The ranges and the seconds they remove are in the block and the JSON, see [Skip ranges](#skip-ranges). Sweeps made before this change did not apply the chapter ranges; their counts include the opening and ending.
+
 A ratio is `null` (`n/a` in the table) when there is no line of that kind. Any overlap counts, so a span that overlaps only the edge of a line already covers it. A setting with fewer lost lines usually passes more `span_seconds` on to Whisper; the sweep does not show what Whisper makes of them. The exit code is 1 when a clip fails, no clip ran or the sweep crashed.
+
+### Skip ranges
+
+Where the opening and ending of a clip or an episode were detected, the report records them, so a run says which audio was left out. This is added in the [VAD sweep](#vad-only-sweep) (also of an [episode](#vad-sweep-of-an-episode)) and in the [episode run](#episode-runs); a normal clip run has no detectors and shows nothing.
+
+- **Block:** a heading line `skip ranges in effect (opening and ending, cut out before transcription; removed = merged seconds)`, then one line per clip or episode: `skip ranges <name>: opening chapter 0.0-90.0 s, ending chapter 1300.0-1390.0 s; removed 180.0 s`, or `skip ranges <name>: none; removed 0.0 s`. Times are seconds with one decimal; no path appears.
+- **JSON:** an object `skip` with the keys below. In the VAD sweep it is a top-level key that maps each clip name to it (the rows of `clips` stay per VAD setting, the ranges do not depend on it); in an episode run it is a key of the episode's entry in `clips` and `total`.
+
+| Key | Meaning |
+| --- | --- |
+| `ranges` | The ranges in effect (`context.skip_ranges` after the pipeline resolved them), ordered by start: `kind` (`opening` or `ending`), `source` (`manual`, `chapter` or `auto`), `start` and `end` in seconds of the episode, rounded to 3 decimals |
+| `removed_seconds` | Total length of the ranges in seconds, rounded to 3 decimals. Overlapping ranges count once |
 
 ### VAD sweep of an episode
 
@@ -215,6 +231,7 @@ uv run pewpew-syncro-bench --episode ~/videos/episode.mkv --vad-only --vad-merge
 
 The report block and the JSON are those of the [VAD-only sweep](#vad-only-sweep) with one clip named after the video file without its suffix, one row per setting (one per gap in the example) and these differences:
 
+- The chapter ranges of the video are cut out of the windows, as for a [normal sweep](#vad-only-sweep).
 - `spans` is the number of windows fed to Whisper at that setting, `span_seconds` their summed length and `audio_seconds` the duration of the audio.
 - There are no reference subtitles, so `cues` and `cues_without_span` are `null` (`n/a` in the table) and `annotation` is `null`. Nothing is scored.
 - The JSON has `episode` with the file name, and the block has an `episode:` line. Neither holds the path of the video; the `Results:` line and messages of a failed run show paths relative to the repository, or with `~` for the home folder, so the block can be [kept](#kept-report-blocks) as it is.

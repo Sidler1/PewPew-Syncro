@@ -5,7 +5,21 @@ from test_bench import FakeStep, write_clip
 
 from pewpew_syncro import tools
 from pewpew_syncro.benchmarks import bench
+from pewpew_syncro.pipeline import Pipeline
+from pewpew_syncro.skip import SkipRange
 from pewpew_syncro.steps import asr
+
+
+@pytest.fixture(autouse=True)
+def no_detectors(monkeypatch):
+    """The pipeline of the sweep finds no skip ranges unless a test gives it a detector (no ffmpeg, no chapters)."""
+    monkeypatch.setattr(bench, "default_pipeline", lambda config: Pipeline([]))
+
+
+def detecting(*ranges):
+    """A pipeline factory whose only detector (a fake, like the chapter detector) finds `ranges`."""
+    return lambda config: Pipeline([], detectors=[lambda context: list(ranges)])
+
 
 # Cues at 0-1 s and 4-5 s; annotated: speech at both, shouts at 8-9 s and 12-13 s.
 JA = "1\n00:00:00,000 --> 00:00:01,000\nあ\n\n2\n00:00:04,000 --> 00:00:05,000\nい\n"
@@ -65,6 +79,83 @@ def test_sweep_cuts_the_skip_ranges_out_of_the_spans(tmp_path, monkeypatch):
     clip = bench.ClipInput("a", tmp_path / "a.mkv", [bench.Segment(0.0, 1.0, "あ")], [])
     (result,) = bench.sweep_clip(clip, [bench.Config(input_video=clip.video, skip_opening=(0, 3))])
     assert (result.spans, result.span_seconds, result.cues_without_span) == (1, 2.0, 1)
+
+
+@pytest.fixture
+def two_spans(tmp_path, monkeypatch):
+    """A clip with a cue at 0-1 s whose VAD finds the spans 0-2 s and 4-6 s."""
+    monkeypatch.setattr(bench, "ExtractAudio", lambda: FakeStep("extract_audio", audio_path=tmp_path / "a.wav"))
+    monkeypatch.setattr(asr, "_read_audio", lambda path: "audio")
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(0.0, 2.0), (4.0, 6.0)])
+    return bench.ClipInput("a", tmp_path / "a.mkv", [bench.Segment(0.0, 1.0, "あ")], [])
+
+
+def test_sweep_applies_the_ranges_of_the_pipeline_detectors_before_counting_the_spans(two_spans):
+    opening, ending = SkipRange(0.0, 3.0, "opening", "chapter"), SkipRange(5.0, 6.0, "ending", "chapter")
+    config = bench.Config(input_video=two_spans.video)
+    (plain,) = bench.sweep_clip(two_spans, [config])
+    (cut,) = bench.sweep_clip(two_spans, [config], detecting(opening, ending))
+    assert (plain.spans, plain.span_seconds, plain.cues_without_span) == (2, 4.0, 0)
+    assert (cut.spans, cut.span_seconds, cut.cues_without_span) == (1, 1.0, 1)
+    assert cut.skip_ranges == (opening, ending) and plain.skip_ranges == ()
+
+
+def test_sweep_uses_the_detectors_of_the_default_pipeline(two_spans, monkeypatch):
+    opening = SkipRange(0.0, 3.0, "opening", "chapter")
+    monkeypatch.setattr(bench, "default_pipeline", detecting(opening))
+    (cut,) = bench.sweep_clip(two_spans, [bench.Config(input_video=two_spans.video)])
+    assert (cut.spans, cut.span_seconds, cut.skip_ranges) == (1, 2.0, (opening,))
+
+
+def test_manual_ranges_still_apply_and_combine_with_the_detectors(two_spans):
+    ending = SkipRange(4.5, 6.0, "ending", "chapter")
+    config = bench.Config(input_video=two_spans.video, skip_opening=(0, 3))
+    # The detector also finds an opening; per kind the manual range wins, as in the pipeline.
+    (cut,) = bench.sweep_clip(two_spans, [config], detecting(SkipRange(0.0, 1.0, "opening", "chapter"), ending))
+    assert cut.skip_ranges == (SkipRange(0.0, 3.0, "opening", "manual"), ending)
+    assert (cut.spans, cut.span_seconds) == (1, 0.5)
+
+
+def test_a_detector_that_needs_a_series_is_skipped_cleanly_without_one(two_spans):
+    from pewpew_syncro.steps import sections
+
+    config = bench.Config(input_video=two_spans.video)
+    (result,) = bench.sweep_clip(two_spans, [config], lambda c: Pipeline([], detectors=[sections.detect_recurring]))
+    assert (result.spans, result.span_seconds, result.skip_ranges) == (2, 4.0, ())
+
+
+def test_the_block_and_the_json_record_the_skip_ranges_and_the_seconds_they_removed(tmp_path, monkeypatch, capsys):
+    # Two overlapping openings: 4 s together, not 5 s; plus a 1 s ending.
+    found = [
+        SkipRange(0.0, 3.0, "opening", "chapter"), SkipRange(2.0, 4.0, "opening", "chapter"),
+        SkipRange(10.0, 11.0, "ending", "chapter"),
+    ]
+    monkeypatch.setattr(bench, "default_pipeline", detecting(*found))
+    code, out = run_sweep(tmp_path, monkeypatch, capsys, ["--vad-threshold", "0.3"])
+    report = json.loads((tmp_path / "vad.json").read_text(encoding="utf-8"))
+    assert code == 0
+    expected = {
+        "ranges": [
+            {"kind": "opening", "source": "chapter", "start": 0.0, "end": 3.0},
+            {"kind": "opening", "source": "chapter", "start": 2.0, "end": 4.0},
+            {"kind": "ending", "source": "chapter", "start": 10.0, "end": 11.0},
+        ],
+        "removed_seconds": 5.0,
+    }
+    assert report["skip"] == {"annotated": expected, "plain": expected}
+    row = report["clips"]["annotated"][0]  # the span 0.5-2.0 s lies inside the openings
+    assert (row["spans"], row["span_seconds"]) == (2, 2.5)
+    line = "skip ranges annotated: opening chapter 0.0-3.0 s, opening chapter 2.0-4.0 s, ending chapter 10.0-11.0 s; removed 5.0 s"
+    assert line in out.splitlines()
+    assert json.loads(out.strip().splitlines()[-2]) == report
+
+
+def test_without_skip_ranges_the_report_says_none_removed(tmp_path, monkeypatch, capsys):
+    code, out = run_sweep(tmp_path, monkeypatch, capsys, ["--vad-threshold", "0.3"])
+    report = json.loads((tmp_path / "vad.json").read_text(encoding="utf-8"))
+    assert code == 0
+    assert report["skip"]["plain"] == {"ranges": [], "removed_seconds": 0.0}
+    assert "skip ranges plain: none; removed 0.0 s" in out.splitlines()
 
 
 def test_sweep_merges_the_spans_for_every_gap(tmp_path, monkeypatch, capsys):
