@@ -23,6 +23,7 @@ from pewpew_syncro.cli import build_parser, config_from_args
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.separation import CHECKPOINT, CONFIG, SeparateVoice, SeparationError
+from pewpew_syncro.steps import ffmpeg as ffmpeg_steps
 from pewpew_syncro.steps.base import PipelineContext, SeparationStats
 from pewpew_syncro.tools import ToolError
 
@@ -534,12 +535,12 @@ def test_frame_length_comes_from_the_video_stream_and_defaults_to_one_24th():
 
 @pytest.mark.parametrize(("audio", "video", "offset"), [(0.5, 0.0, 0.5), (0.0, 0.0, 0.0), (0.0, 0.04, 0.0), (-0.02, 0.0, 0.0)])
 def test_only_audio_that_starts_after_the_video_is_late(audio, video, offset):
-    assert separation_worker.late_start(audio, video) == pytest.approx(offset)
+    assert ffmpeg_steps.late_start(audio, video) == pytest.approx(offset)
 
 
 def test_an_unknown_start_counts_as_zero():
-    assert separation_worker.late_start(None, 0.0) == 0.0
-    assert separation_worker.late_start(0.5, None) == 0.0
+    assert ffmpeg_steps.late_start(None, 0.0) == 0.0
+    assert ffmpeg_steps.late_start(0.5, None) == 0.0
 
 
 FFMPEG = shutil.which("ffmpeg")
@@ -609,9 +610,100 @@ def test_first_timestamps_are_read_from_the_container(tmp_path):
     video = tmp_path / "late.mkv"
     make_video(video, audio_delay=0.5)
 
-    assert separation_worker.first_timestamp(FFMPEG, video, "v") == pytest.approx(0.0)
-    assert separation_worker.first_timestamp(FFMPEG, video, "a", 1) == pytest.approx(0.5)
-    assert separation_worker.first_timestamp(FFMPEG, tmp_path / "missing.mkv", "a") is None
+    assert ffmpeg_steps.first_timestamp(FFMPEG, video, "v") == pytest.approx(0.0)
+    assert ffmpeg_steps.first_timestamp(FFMPEG, video, "a", 1) == pytest.approx(0.5)
+    assert ffmpeg_steps.first_timestamp(FFMPEG, tmp_path / "missing.mkv", "a") is None
+
+
+# --- the ASR WAV and the separation track share the late-start padding ---------------------------------------------
+
+
+def leading_silence_seconds(path: Path) -> tuple[int, float]:
+    """The sample rate of a 16-bit WAV and the seconds before the first sample above 2 % of its peak (the resampler
+    rings a few samples ahead of the tone, so a sample that is not exactly 0 would start the tone too early)."""
+    with wave.open(str(path), "rb") as audio:
+        channels, raw = audio.getnchannels(), audio.readframes(audio.getnframes())
+        values = struct.unpack(f"<{len(raw) // 2}h", raw)[::channels]
+        loud = max(abs(value) for value in values) * 0.02
+        return audio.getframerate(), next(i for i, value in enumerate(values) if abs(value) > loud) / audio.getframerate()
+
+
+def run_extract_audio(monkeypatch, video: Path, out: Path, source_lang: str = "ja") -> Path:
+    monkeypatch.setattr(ffmpeg_steps, "check_ffmpeg", lambda: FFMPEG)
+    config = Config(input_video=video, output_dir=out, source_lang=source_lang)
+    return ffmpeg_steps.ExtractAudio().run(PipelineContext(config)).audio_path
+
+
+@needs_ffmpeg
+def test_asr_wav_and_separation_track_start_with_the_same_silence_for_late_audio(monkeypatch, tmp_path):
+    video = tmp_path / "late.mkv"
+    make_video(video, audio_delay=0.5)
+
+    asr_wav = run_extract_audio(monkeypatch, video, tmp_path / "out")
+    separation_worker.extract_track(FFMPEG, video, tmp_path / "track.wav", "ja")
+
+    asr_rate, asr_silence = leading_silence_seconds(asr_wav)
+    track_rate, track_silence = leading_silence_seconds(tmp_path / "track.wav")
+    assert (asr_rate, track_rate) == (16000, 44100)
+    assert asr_silence >= 0.5 and track_silence >= 0.5  # the padding is there, the tone starts where the video puts it
+    assert abs(asr_silence - track_silence) <= 1 / asr_rate + 1 / track_rate  # within one sample period of each
+
+
+@needs_ffmpeg
+def test_the_padded_stream_is_the_one_chosen_for_the_asr(monkeypatch, tmp_path):
+    """Two audio tracks: English from the start of the video, Japanese 0.5 s late. The ASR takes the Japanese one."""
+    video = tmp_path / "two.mkv"
+    sine = "sine=duration=2:frequency=440:sample_rate=44100"
+    subprocess.run(
+        [
+            FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:rate=25:size=64x48",
+            "-f", "lavfi", "-i", sine, "-itsoffset", "0.5", "-f", "lavfi", "-i", sine,
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "pcm_s16le",
+            "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", str(video),
+        ],
+        check=True, capture_output=True,
+    )
+
+    japanese = run_extract_audio(monkeypatch, video, tmp_path / "ja", "ja")
+    english = run_extract_audio(monkeypatch, video, tmp_path / "en", "en")
+
+    assert leading_silence_seconds(japanese)[1] >= 0.5
+    assert leading_silence_seconds(english)[1] < 0.01
+
+
+@needs_ffmpeg
+def test_audio_that_starts_with_the_video_gets_the_same_asr_command_as_before(monkeypatch, tmp_path):
+    video = tmp_path / "zero.mkv"
+    make_video(video, audio_delay=0)
+    commands = []
+    real_run = ffmpeg_steps.run_ffmpeg
+    monkeypatch.setattr(ffmpeg_steps, "run_ffmpeg", lambda args: (commands.append(args), real_run(args))[1])
+
+    wav = run_extract_audio(monkeypatch, video, tmp_path / "out")
+
+    assert commands == [[
+        FFMPEG, "-y", "-i", str(video), "-map", "0:1",
+        "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav),
+    ]]
+
+
+def test_the_padding_is_an_adelay_filter_in_whole_milliseconds_and_absent_without_an_offset(monkeypatch):
+    starts = {"a": 0.5004, "v": 0.0}
+    monkeypatch.setattr(ffmpeg_steps, "first_timestamp", lambda ffmpeg, source, kind, index=None: starts[kind])
+    assert ffmpeg_steps.late_start_padding("ffmpeg", Path("in.mkv"), 1) == ["-af", "adelay=500:all=1"]
+
+    for audio, video in [(0.0, 0.0), (0.0, 0.04), (-0.02, 0.0), (None, 0.0), (0.0004, 0.0)]:
+        starts.update(a=audio, v=video)
+        assert ffmpeg_steps.late_start_padding("ffmpeg", Path("in.mkv"), 1) == []
+
+
+def test_extract_audio_args_put_the_padding_before_the_resampling():
+    args = ffmpeg_steps.extract_audio_args("ffmpeg", Path("in.mkv"), Path("o.wav"), 1, ["-af", "adelay=500:all=1"])
+
+    assert args == [
+        "ffmpeg", "-y", "-i", "in.mkv", "-map", "0:1", "-vn", "-af", "adelay=500:all=1",
+        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "o.wav",
+    ]
 
 
 # --- separation in overlapping parts -------------------------------------------------------------------------------
