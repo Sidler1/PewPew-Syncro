@@ -41,7 +41,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync --extra cuda
 ```
 
-This installs Python 3.12, torch with CUDA 13.2 and the bundled ffmpeg. The `cuda`, `rocm`, `rocm-gfx110x`, `separation-rocm` and `separation-cpu` extras exclude each other: only one of them can be installed in a `.venv` at a time.
+This installs Python 3.12, torch with CUDA 13.2 and the bundled ffmpeg. The `cuda`, `rocm`, `rocm-gfx110x`, `separation-rocm`, `separation-cuda` and `separation-cpu` extras exclude each other: only one of them can be installed in a `.venv` at a time.
 
 Run every command with the extra: `uv run --extra cuda …`. A plain `uv run` re-syncs the environment without the extra and swaps torch. If that broke torch or triton, recreate the environment: `rm -rf .venv && uv sync --extra cuda`.
 
@@ -119,3 +119,21 @@ Nothing below is measured yet; it needs an NVIDIA GPU. Fill the table from the t
 | `ctranslate2`, preset batch size (batched) | pending | pending | pending | pending |
 
 The question is whether the batched path is faster than the loop and by how much, whether its CER stays within the 0.5 points of the loop, and whether the peak VRAM stays under 8 GiB. `total.asr_guards` of the batched file shows how many spans the guards dropped or decoded again.
+
+## Optional: voice separation
+
+**The app does not need this, and steps 1 to 6 do not use it.** Install it only to use `--separate-voice`, which writes the voice and the background of the audio track as two WAV stems; what the step does and writes is in [usage.md](usage.md#voice-separation). The model package `msst` needs torch below 2.12, while the `cuda` extra uses torch 2.15.0, so the separation extra cannot be installed into the app's `.venv`. The step runs the model in its own environment, `.venv-separation` in the repository root:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-cuda
+```
+
+Run it in the repository root, once. Then process a video as before, with the app's extra:
+
+```bash
+uv run --extra cuda pewpew-syncro video.mkv --separate-voice
+```
+
+`separation-cuda` installs msst 0.1.0 with torch 2.11.0 and torchaudio 2.11.0 from PyPI, which is the CUDA build on Linux. It is **untested on an NVIDIA GPU**: the separation was run only on an AMD GPU and on the CPU, and the environment was only resolved, not installed and run, on the CUDA side. Feedback is welcome. Without a GPU, use `separation-cpu` (slow); the extra is taken from the torch of the app's environment, and `--separation-extra rocm|cuda|cpu` sets it.
+
+On the first run the step downloads the model files (checkpoint and config) from GitHub into `~/.cache/pewpew-syncro/bandit-plus/` and checks their SHA-256; allow `github.com` and `release-assets.githubusercontent.com` for it. `pesq`, a dependency of `msst`, is built from source, so a C compiler is needed (Ubuntu: `sudo apt install build-essential`). Without the extra the run fails before any work with the command to run, see [Troubleshooting](usage.md#troubleshooting).
