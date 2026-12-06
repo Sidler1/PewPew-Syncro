@@ -104,6 +104,32 @@ The last two columns are derived. A generate attempt is one batch at one tempera
 - Against the GPU [`best` block](bench_best_20261205.md) (another commit): the three clips without a fallback here have the same CER there; the two with one differ (0.586 here and 0.556 on the GPU for `humanity-balloons-1937`, 0.219 and 0.223 for `mr-thank-you-1936`). The GPU run counted nothing, so this does not show what fell back there.
 - The CPU runtimes say nothing about speed on the GPU.
 
+## Length-sorted decode: CPU effect
+
+**Result: on the CPU the sort did not make `best` faster in total (decode 4345.3 s unsorted, 4456.1 s sorted, +2.5 %), and CER did not regress (bench `TOTAL` 0.352 to 0.343).** Four of the five clips decoded 1.9 to 4.5 % faster; `humanity-balloons-1937` decoded 12.1 % slower and had one more generate attempt. One run of each, so this is an indication, not a proven effect.
+
+[Both report blocks](bench_asr-cpu-best-sorted_20261206.md), kept unchanged: unsorted at `3fa3f26` (the goal base), sorted at `c2ba223` (adds the [length sort](../../src/pewpew_syncro/steps/asr.py) of `49c226b`). Same command as the [count above](#counts): `pewpew-syncro-bench --asr-only --preset best` on the five public clips, GPU hidden, `transformers`, batch 4, one after the other. The commits differ only in `steps/asr.py` and its test.
+
+| Clip | `asr_decode_s` unsorted | sorted | Change | Generate attempts unsorted / sorted | CER unsorted / sorted |
+| --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 1565.7 | 1754.8 | +189.1 s (+12.1 %) | 7 / 8 | 0.5858 / 0.5503 |
+| mr-thank-you-1936 | 880.4 | 863.7 | -16.7 s (-1.9 %) | 5 / 5 | 0.2186 / 0.2186 |
+| priest-of-darkness-fight-1936 | 469.5 | 456.0 | -13.5 s (-2.9 %) | 2 / 2 | 1.4032* / 1.4032* |
+| sisters-gion-1936 | 670.6 | 656.4 | -14.2 s (-2.1 %) | 3 / 3 | 0.2935 / 0.2935 |
+| sisters-gion-quiet-1936 | 759.1 | 725.3 | -33.8 s (-4.5 %) | 3 / 3 | 0.8686* / 0.8686* |
+| TOTAL | 4345.3 | 4456.1 | +110.8 s (+2.5 %) | 20 / 21 | 0.3523 / 0.3430 |
+| TOTAL without `humanity-balloons-1937` | 2779.6 | 2701.4 | -78.2 s (-2.8 %) | 13 / 13 | |
+
+\* Not comparable on CER, left out of the bench `TOTAL`.
+
+- **CER did not regress.** Bench `TOTAL` (the three comparable clips): 0.3523 to 0.3430. Speech-only CER over all five clips, pooled like the [threshold section](vad-sweep.md#cpu-int8-vad-threshold) with a one-off script on the saved subtitle files (it reproduces every per-clip CER and the `TOTAL` of both blocks): 0.4689 to 0.4613. The subtitle files of the four other clips are byte-identical; only `humanity-balloons-1937` differs, from about 111 s on, 0.5858 to 0.5503. The sort is not shown to be the reason for that gain: see the next point.
+- **Fallback sampling changed on one clip.** The number of windows fed (54), decoded (54) and retried at a temperature above 0 (2: one each on `humanity-balloons-1937` and `mr-thank-you-1936`) is the same in both runs. The generate attempts rose from 20 to 21, all on `humanity-balloons-1937` (7 to 8): a retry batch holds only the windows that fell back, and the sort puts windows into other batches, so the retries ran on different input and sampled differently. The sampling is seeded (`ASR_SEED`, set once per clip before decoding in `steps/asr.py`), so the same batches would sample the same way; other batches draw other values from the same stream. The earlier [CPU block](bench_asr-cpu-best_20261206.md) (`a311235`, unsorted, 7 attempts, CER 0.5858, `asr_decode_s` 1561.0 s for that clip) agrees with the unsorted run here, so the unsorted result repeated.
+- **The slowdown is on the one clip with the extra attempt.** The extra generate attempt is a plausible cause of the 189 s, because a failing window can decode up to its token limit; the time of single attempts was not measured. Without that clip the sort saved 2.8 %.
+- **Spread:** the two unsorted runs (`a311235` and `3fa3f26`) differ by 0.3 % in total decode (4359.7 s and 4345.3 s) and by at most 1 % per clip. The 1.9 to 4.5 % gains of the four clips are above that, but one pair of runs cannot exclude a day-to-day effect (see [reading the runtimes](presets.md#reading-the-runtimes)).
+- **Gain is small on the clips:** each clip has 8 to 13 windows, so at most three batches of four; sorting changes little there. An episode has far more windows per batch; it was not measured.
+
+The regression check against [Baseline Stage 1](presets.md#baseline-stage-1) comes with the founder's next regular bench run. These are CPU values; no GPU run was requested for this.
+
 ## Unknown
 
 - VAD window count, window seconds and speech seconds of the episode.

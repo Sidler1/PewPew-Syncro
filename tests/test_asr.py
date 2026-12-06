@@ -931,6 +931,93 @@ def test_ct2_out_of_memory_falls_back_from_the_batched_pipeline_to_the_span_loop
     assert result.asr_stats.batch_size_used == 1
 
 
+UNSORTED_SPANS = [(0.0, 2.0), (5.0, 10.0), (12.0, 15.0)]  # 2 s, 5 s and 3 s long
+UNSORTED_SEGMENTS = [Segment(0.0, 1.0, "2"), Segment(5.0, 6.0, "5"), Segment(12.0, 13.0, "3")]
+
+
+def length_tagging_whisper(log, fails_above=None):
+    """A fake pipeline that answers each window with its length in seconds as the text."""
+
+    def whisper(inputs, batch_size, **kwargs):
+        seconds = [len(window["raw"]) // asr.SAMPLE_RATE for window in inputs]
+        log.append((batch_size, seconds))
+        if fails_above and batch_size > fails_above:
+            raise OutOfMemoryError("CUDA out of memory")
+        return [{"chunks": [{"timestamp": (0.0, 1.0), "text": str(n)}]} for n in seconds]
+
+    return whisper
+
+
+def test_transcribe_gives_windows_to_the_pipeline_longest_first(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    log = []
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=3)
+    asr._transcribe(length_tagging_whisper(log), [0.0] * asr.SAMPLE_RATE * 16, UNSORTED_SPANS, config)
+    assert log == [(3, [5, 3, 2])]
+
+
+def test_transcribe_returns_segments_in_time_order_for_unsorted_windows(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=3)
+    segments = asr._transcribe(length_tagging_whisper([]), [0.0] * asr.SAMPLE_RATE * 16, UNSORTED_SPANS, config)
+    assert segments == UNSORTED_SEGMENTS
+
+
+def test_transcribe_keeps_time_order_of_equally_long_windows_and_word_groups(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    log = []
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=2, asr_split_at_gaps=True)
+    spans = [(0.0, 3.0), (4.0, 7.0), (8.0, 9.0)]
+    segments = asr._transcribe(length_tagging_whisper(log), [0.0] * asr.SAMPLE_RATE * 10, spans, config)
+    assert log == [(2, [3, 3, 1])]
+    assert [(s.start, s.text) for s in segments] == [(0.0, "3"), (4.0, "3"), (8.0, "1")]
+
+
+def test_decode_counts_are_the_same_for_unsorted_windows(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+
+    class Whisper:
+        model = types.SimpleNamespace(_need_fallback=lambda *args: (False, False))
+        inner = staticmethod(length_tagging_whisper([]))
+
+        def __call__(self, inputs, batch_size, **kwargs):
+            for index in range(len(inputs)):
+                self.model._need_fallback(None, None, index, None, None, 1, 0.0)
+            return self.inner(inputs, batch_size, **kwargs)
+
+    whisper = Whisper()
+    asr._count_decoding(whisper)
+    whisper.decode_counts.windows = 99  # a stale count of an earlier attempt
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=3)
+    segments = asr._transcribe(whisper, [0.0] * asr.SAMPLE_RATE * 16, UNSORTED_SPANS, config)
+    assert segments == UNSORTED_SEGMENTS
+    assert whisper.decode_counts == DecodeCounts(windows=3, attempts=1, fallback_windows=0)
+
+
+def test_out_of_memory_retry_with_unsorted_windows_reuses_the_order_and_restores_time_order(monkeypatch):
+    context, _, _ = run_with_fake_whisper(monkeypatch, "transformers", batch_size=4, fits=1)
+    log = []
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: length_tagging_whisper(log, fails_above=2))
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * asr.SAMPLE_RATE * 16)
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: UNSORTED_SPANS)
+    result = asr.Transcribe().run(context)
+    assert log == [(4, [5, 3, 2]), (2, [5, 3, 2])]
+    assert result.segments == UNSORTED_SEGMENTS
+    assert result.asr_stats.batch_size_used == 2
+
+
+def test_ct2_batches_unsorted_spans_longest_first_and_returns_time_order(monkeypatch):
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=4)
+    # What the pipeline yields for the windows it was given: in its own batch order.
+    seen = fake_batched_pipeline(monkeypatch, [(5.5, 6.0, "5"), (12.5, 13.0, "3"), (0.5, 1.0, "2")])
+    segments = asr._transcribe_ct2(asr._load_ct2(config, "cpu"), [0.0] * asr.SAMPLE_RATE * 16, UNSORTED_SPANS, config)
+    (_, kwargs), = seen["batched"]
+    assert kwargs["clip_timestamps"] == [
+        {"start": 5.0, "end": 10.0}, {"start": 12.0, "end": 15.0}, {"start": 0.0, "end": 2.0}
+    ]
+    assert [(s.start, s.text) for s in segments] == [(0.5, "2"), (5.5, "5"), (12.5, "3")]
+
+
 @pytest.mark.parametrize("backend", ["transformers", "ctranslate2"])
 def test_transcribe_seeds_the_backend_before_decoding(monkeypatch, backend):
     context, events, _ = run_with_fake_whisper(monkeypatch, backend, batch_size=1, fits=1)

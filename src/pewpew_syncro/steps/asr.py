@@ -485,6 +485,11 @@ def _count_decoding(asr: Any) -> None:
     asr.model._need_fallback = counted
 
 
+def _longest_first(spans: list[tuple[float, float]]) -> list[int]:
+    """The indices of `spans`, longest span first; equal lengths keep their time order."""
+    return sorted(range(len(spans)), key=lambda i: spans[i][0] - spans[i][1])
+
+
 def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
     import torch
 
@@ -496,14 +501,18 @@ def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: 
     ]
     if not inputs:
         return []
+    # Longest first, so that a batch holds windows of similar length; the results go back to time order.
+    order = _longest_first(spans)
     with torch.inference_mode():
         results = asr(
-            inputs,
+            [inputs[i] for i in order],
             batch_size=config.asr_batch_size,
             return_timestamps="word" if config.asr_split_at_gaps else True,
             generate_kwargs=generate_kwargs(config),
         )
-    chunks_per_span = [result["chunks"] for result in results]
+    chunks_per_span: list[list[dict]] = [[] for _ in spans]
+    for i, result in zip(order, results):
+        chunks_per_span[i] = result["chunks"]
     if config.asr_split_at_gaps:
         chunks_per_span = [_group_words(words) for words in chunks_per_span]
     return collect_segments(spans, chunks_per_span)
@@ -594,7 +603,9 @@ def _transcribe_ct2_batched(
         **guards,
         without_timestamps=False,  # the pipeline's default would give one segment per span
         vad_filter=False,
-        clip_timestamps=[{"start": start, "end": end} for start, end in spans],  # seconds, not samples
+        # Seconds, not samples. The pipeline batches in this order, so longest first; the segments are
+        # matched to their spans by start time below, which restores the time order.
+        clip_timestamps=[{"start": spans[i][0], "end": spans[i][1]} for i in _longest_first(spans)],
         batch_size=config.asr_batch_size,
     )
     found_per_span: list[list[Any]] = [[] for _ in spans]
