@@ -245,6 +245,8 @@ Every founder GPU run that a page in `docs/` cites is committed 1:1 as `docs/ben
 
 Two CPU blocks that are not founder GPU runs are kept the same way: [bench_asr-cpu-best_20261206.md](bench_asr-cpu-best_20261206.md) and, with the unsorted and the sorted run of `best` in one file, [bench_asr-cpu-best-sorted_20261206.md](bench_asr-cpu-best-sorted_20261206.md) (see [Length-sorted decode](episode-asr-analysis.md#length-sorted-decode-cpu-effect)).
 
+The founder's whole-episode run of the [voice separation](../research/voice-separation-trial.md#whole-episode-run) (2026-12-06) is kept as [bench_separation-episode_20261206.md](bench_separation-episode_20261206.md). It is not a bench report block: `pewpew-syncro-bench` has no separation mode, so the file holds the whole output of the trial script, which ends with its JSON report. The home path prefix was replaced by `<repo>`; nothing else was changed except trailing spaces at line ends.
+
 If a block is not available, the summary page says that it is not kept in the repository. Neither the block nor a missing number is reconstructed.
 
 ### Subtitle files
