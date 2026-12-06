@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import resource
 import shutil
 import sys
 import tempfile
@@ -17,6 +16,7 @@ import wave
 from pathlib import Path
 
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR
+from pewpew_syncro.runtime_stats import cuda_peaks_gib, peak_rss_gib
 from pewpew_syncro.separation import CHECKPOINT, CONFIG
 from pewpew_syncro.separation_worker import extract_track, run_msst
 from pewpew_syncro.steps.ffmpeg import run_ffmpeg
@@ -25,7 +25,6 @@ from pewpew_syncro.tools import check_ffmpeg
 MODEL_DIR = BENCHMARKS_DIR / "media" / "bandit-plus"
 EPISODE_SECONDS = 24 * 60
 VRAM_LIMIT_GIB = 8
-GIB = 1024**3
 
 
 def timing(audio_seconds: float, wall_seconds: float) -> dict[str, float]:
@@ -80,10 +79,10 @@ def separate(args: argparse.Namespace, report: dict) -> None:
             run_msst(args.model_dir, in_dir, out_dir, args.cpu)
             report.update(timing(audio_seconds, time.monotonic() - began))
         finally:  # the peaks matter most when the run fails, for example out of memory
-            if not args.cpu:
-                reserved = torch.cuda.max_memory_reserved() / GIB
+            reserved, allocated = (None, None) if args.cpu else cuda_peaks_gib(torch)
+            if reserved is not None and allocated is not None:
                 report["peak_vram_reserved_gib"] = round(reserved, 2)
-                report["peak_vram_allocated_gib"] = round(torch.cuda.max_memory_allocated() / GIB, 2)
+                report["peak_vram_allocated_gib"] = round(allocated, 2)
                 report["vram_within_limit"] = reserved <= VRAM_LIMIT_GIB
         stems = out_dir / "clip"
         run_ffmpeg([
@@ -117,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as err:  # noqa: BLE001  any failure belongs in the report
         traceback.print_exc()
         report["error"] = f"{type(err).__name__}: {err}"
-    report["peak_rss_gib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024 / GIB, 2)  # KiB on Linux
+    report["peak_rss_gib"] = round(peak_rss_gib(), 2)
     text = json.dumps(report, indent=2)
     (args.output_dir / "trial.json").write_text(text + "\n", encoding="utf-8")
     print(text)

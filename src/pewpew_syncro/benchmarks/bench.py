@@ -36,11 +36,11 @@ from pewpew_syncro.benchmarks.vocal import (
     score_segments,
 )
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
-from pewpew_syncro.config import Config
+from pewpew_syncro.config import SEPARATION_EXTRAS, Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
-from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, Step, TranslateStats
+from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, SeparationStats, Step, TranslateStats
 from pewpew_syncro.steps.ffmpeg import ExtractAudio
 from pewpew_syncro.steps.subtitles import render_srt
 from pewpew_syncro.steps.translate import TIMING_FIELDS
@@ -143,6 +143,7 @@ class ClipResult:
     asr_load_seconds: float | None = None
     asr_decode_seconds: float | None = None
     cer_comparable: bool = True
+    separation_stats: SeparationStats | None = None
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -456,6 +457,7 @@ def _run_stats(context: PipelineContext, transcribed: bool = True) -> dict[str, 
         "asr_batch_size_used": stats.batch_size_used,
         "asr_load_seconds": stats.load_seconds,
         "asr_decode_seconds": stats.decode_seconds,
+        "separation_stats": context.separation_stats,
     }
 
 
@@ -824,6 +826,10 @@ def build_episode_report(
     """The report of one preset on one episode; `results` is empty when the episode failed."""
     report = build_report(config, limit_gb, [], {}, failed, backend, timestamp, system=system)
     sections = {result.name: episode_section(result) for result in results}
+    if config.separate_voice:  # n/a (None) when the worker's figures were unreadable
+        for result in results:
+            stats = result.separation_stats
+            sections[result.name]["separation"] = None if stats is None else dataclasses.asdict(stats)
     total = next(iter(sections.values()), None)
     return {
         **report,
@@ -995,6 +1001,25 @@ def _runtime_tables(sections: dict[str, dict[str, Any]], asr_only: bool) -> str:
     return f"Ollama timings of translation, summed over its chat requests\n{_timing_table(sections, asr_only)}\n\nrealtime factor = audio seconds / step seconds (rt_transcribe: audio seconds / asr_decode_s)\n{_speed_table(sections, asr_only)}"
 
 
+def _separation_table(sections: dict[str, dict[str, Any]]) -> str:
+    """Runtime and peak memory measured inside the voice separation worker, n/a where it gave none."""
+
+    def cell(value: float | None, digits: int) -> str:
+        return "n/a" if value is None else f"{value:.{digits}f}"
+
+    keys = [
+        ("wall_seconds", 1), ("extract_seconds", 1), ("model_seconds", 1), ("mix_seconds", 1),
+        ("peak_vram_reserved_gib", 2), ("peak_vram_allocated_gib", 2), ("peak_rss_gib", 2),
+    ]
+    rows = [
+        [name, *(cell((section["separation"] or {}).get(key), digits) for key, digits in keys)]
+        for name, section in sections.items()
+        if "separation" in section
+    ]
+    header = ["clip", "total s", "extract s", "model s", "mix s", "VRAM reserved GiB", "VRAM allocated GiB", "peak RAM GiB"]
+    return f"voice separation (worker process; VRAM n/a on the CPU)\n{format_table(header, rows)}"
+
+
 def _format_episode(report: dict[str, Any]) -> str:
     """The console output of an episode report: runtime and memory per step, no scores."""
     sections = report["clips"]
@@ -1006,7 +1031,8 @@ def _format_episode(report: dict[str, Any]) -> str:
         [[name, *(str(s["translate"][key]) for key in TRANSLATE_COLUMNS.values())] for name, s in sections.items()],
     )
     preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
-    return f"{preset}\n\n{_steps_table(rows)}\n\ntranslation counts\n{counts}\n\n{_stats_tables(sections)}\n\n{_runtime_tables(sections, False)}"
+    text = f"{preset}\n\n{_steps_table(rows)}\n\ntranslation counts\n{counts}\n\n{_stats_tables(sections)}\n\n{_runtime_tables(sections, False)}"
+    return f"{text}\n\n{_separation_table(sections)}" if any("separation" in s for s in sections.values()) else text
 
 
 def format_report(report: dict[str, Any]) -> str:
@@ -1463,6 +1489,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--vad-only", action="store_true",
         help="run only the VAD on the CPU, for every combination of the --vad-* value lists",
     )
+    parser.add_argument(
+        "--separate-voice", action="store_true",
+        help="with --episode: also run the voice separation step (needs a separation extra) and report its runtime and peak memory",
+    )
+    parser.add_argument(
+        "--separation-extra", choices=SEPARATION_EXTRAS,
+        help="extra of the separation environment (default: from the installed torch)",
+    )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit or Ollama offloads to the CPU")
     return parser
@@ -1569,6 +1603,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("several --vad-threshold, --vad-pad-ms, --vad-min-speech-ms or --vad-merge-gap-s values need --vad-only")
     if args.vad_only and not args.vad:
         parser.error("--no-vad cannot be used with --vad-only, which measures the VAD")
+    if (args.separate_voice or args.separation_extra) and not args.episode:
+        parser.error("--separate-voice and --separation-extra need --episode")
     if args.episode:
         partial_modes = {"--translate-only": args.translate_only, "--asr-only": args.asr_only}
         excluded = [name for name, given in {**partial_modes, "--glossary": args.glossary}.items() if given]
@@ -1600,6 +1636,8 @@ def main(argv: list[str] | None = None) -> int:
                     **{**model_options(args), "preset": preset, "vad_threshold": args.vad_threshold[0], "vad_pad_ms": args.vad_pad_ms[0]},
                     vad_min_speech_ms=args.vad_min_speech_ms[0],
                     vad_merge_gap_s=args.vad_merge_gap_s[0],
+                    separate_voice=args.separate_voice,
+                    separation_extra=args.separation_extra,
                 )))
         except ValueError as err:
             parser.error(str(err))

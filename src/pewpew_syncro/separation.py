@@ -8,8 +8,11 @@ environment, fetches and verifies the model files, and starts the worker.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.metadata
+import json
+import logging
 import os
 import subprocess
 import urllib.error
@@ -18,9 +21,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from pewpew_syncro.config import Config
-from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.steps.base import PipelineContext, SeparationStats
 from pewpew_syncro.steps.ffmpeg import stderr_tail
 from pewpew_syncro.tools import ToolError, check_ffmpeg, fail_message
+
+log = logging.getLogger(__name__)
 
 RELEASE_URL = "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v.1.0.3"
 CHECKPOINT = "model_bandit_plus_dnr_sdr_11.47.chpt"
@@ -139,6 +144,48 @@ def check_separation(config: Config) -> None:
     ensure_models()
 
 
+def read_stats(stdout: str) -> SeparationStats | None:
+    """The stats the worker printed as the last line of its stdout; None, with a warning, when they are unusable."""
+    lines = [line for line in (stdout or "").splitlines() if line.strip()]
+    try:
+        values = json.loads(lines[-1])
+        if not isinstance(values, dict):
+            raise TypeError("not a JSON object")
+        known = {field.name for field in dataclasses.fields(SeparationStats)}
+        stats = SeparationStats(**{key: values[key] for key in known if key in values})
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float, type(None)))
+            for value in dataclasses.astuple(stats)
+        ) or stats.wall_seconds is None:
+            raise ValueError("a value is not a number")
+    except IndexError:
+        log.warning("Voice separation reported no runtime or memory figures; the stems are written.")
+        return None
+    except (ValueError, TypeError) as err:  # JSONDecodeError is a ValueError; a missing wall_seconds is a TypeError
+        log.warning("Voice separation reported unreadable runtime or memory figures (%s); the stems are written.", err)
+        return None
+    return stats
+
+
+def format_stats(stats: SeparationStats) -> str:
+    """One line: the runtime with its phases, then the peak VRAM and RAM."""
+
+    def seconds(value: float | None) -> str:
+        return "n/a" if value is None else f"{value:.1f} s"
+
+    def gib(value: float | None) -> str:
+        return "n/a" if value is None else f"{value:.2f} GiB"
+
+    vram = (
+        "n/a (CPU)" if stats.peak_vram_reserved_gib is None
+        else f"{gib(stats.peak_vram_reserved_gib)} reserved / {gib(stats.peak_vram_allocated_gib)} allocated"
+    )
+    return (
+        f"{seconds(stats.wall_seconds)} (extract {seconds(stats.extract_seconds)}, model {seconds(stats.model_seconds)}, "
+        f"mix {seconds(stats.mix_seconds)}), peak VRAM {vram}, peak RAM {gib(stats.peak_rss_gib)}"
+    )
+
+
 class SeparateVoice:
     """Write the voice and the background of the source-language audio track next to the subtitles.
 
@@ -172,4 +219,7 @@ class SeparateVoice:
             if not stem.is_file():
                 raise SeparationError(f"Voice separation finished without writing {stem}.")
         artifacts = {**context.artifacts, "voice": config.voice_path, "background": config.background_path}
-        return replace(context, artifacts=artifacts)
+        stats = read_stats(result.stdout)
+        if stats is not None:
+            log.info("Voice separation: %s", format_stats(stats))
+        return replace(context, artifacts=artifacts, separation_stats=stats)

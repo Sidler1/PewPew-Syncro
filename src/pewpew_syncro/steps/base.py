@@ -89,6 +89,23 @@ class AsrStats:
 
 
 @dataclass
+class SeparationStats:
+    """What the voice separation worker measured over its whole run, in seconds and GiB.
+
+    The phases are the ffmpeg extraction, the model run (loading included) and the ffmpeg mix of the background.
+    The VRAM peaks are None on the CPU. `peak_rss_gib` is that of the worker process.
+    """
+
+    wall_seconds: float
+    extract_seconds: float | None = None
+    model_seconds: float | None = None
+    mix_seconds: float | None = None
+    peak_vram_reserved_gib: float | None = None
+    peak_vram_allocated_gib: float | None = None
+    peak_rss_gib: float | None = None
+
+
+@dataclass
 class PipelineContext:
     config: Config
     audio_path: Path | None = None
@@ -102,6 +119,8 @@ class PipelineContext:
     output_video: Path | None = None
     # Intermediate files of optional steps (e.g. TTS, voice separation), by name.
     artifacts: dict[str, Path] = field(default_factory=dict)
+    # Set by the voice separation step; None when it did not run or its figures were unreadable.
+    separation_stats: SeparationStats | None = None
 
 
 class Step(Protocol):
