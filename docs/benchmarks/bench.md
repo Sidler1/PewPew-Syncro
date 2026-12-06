@@ -226,6 +226,8 @@ Every founder GPU run that a page in `docs/` cites is committed 1:1 as `docs/ben
 2. Name the file. `<date>` is the day in the block's `date:` line as `YYYYMMDD`. `<mode>` is the preset for a clip run with one preset (`best`, `fast`). A block is never split: for a clip run with both presets `<mode>` is `fast_best`, for an episode run with both presets `episode`. Other runs are named after what ran, for example `vad_stem` for a [VAD-only sweep](#vad-only-sweep) on a voice stem. Blocks that would get the same name need a more specific `<mode>`.
 3. Link the file from the summary page that cites the run.
 
+Two CPU blocks that are not founder GPU runs are kept the same way: [bench_asr-cpu-best_20261206.md](bench_asr-cpu-best_20261206.md) and, with the unsorted and the sorted run of `best` in one file, [bench_asr-cpu-best-sorted_20261206.md](bench_asr-cpu-best-sorted_20261206.md) (see [Length-sorted decode](episode-asr-analysis.md#length-sorted-decode-cpu-effect)).
+
 If a block is not available, the summary page says that it is not kept in the repository. Neither the block nor a missing number is reconstructed.
 
 ### Subtitle files
