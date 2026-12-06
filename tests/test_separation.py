@@ -435,7 +435,7 @@ def run_worker_in_full(
         heard["loads"] = heard.get("loads", 0) + 1
         return separator
 
-    def fake_extract(ffmpeg, source, wav, language, start=None, length=None):
+    def fake_extract(ffmpeg, source, wav, language):
         extracted.append((source, language))
         if track is None:
             write_wav(wav, WORKER_TRACK_SECONDS, rate=RATE)
@@ -744,8 +744,8 @@ def test_late_audio_is_padded_once_at_the_track_start_and_the_stems_match_the_tr
     real_extract = separation_worker.extract_track
     kept = {}
 
-    def extract(ffmpeg, source, wav, language, start=None, length=None):
-        frame = real_extract(ffmpeg, source, wav, language, start, length)
+    def extract(ffmpeg, source, wav, language):
+        frame = real_extract(ffmpeg, source, wav, language)
         kept["track"] = sf.read(wav, dtype="float32", always_2d=True)
         return frame
 

@@ -996,6 +996,8 @@ The [VAD-only](bench.md) counts of the two annotated clips on the original mix a
 | Annotation ([unchecked](vocalizations.md#sources-of-the-current-annotation)) | 12 cues: 6 speech, 6 vocalization; 11 ambiguous | 24 cues: 16 speech, 8 vocalization; 13 ambiguous |
 | Runs | One separation, one VAD run per input | One separation, one VAD run per input |
 
+The stems of this section were separated with the old whole-file trial script, which is gone; the commands below use the step's worker (`separation_worker`, in parts of 300 s), which separates the same model but may differ slightly at the part seams. The recorded counts are those of the old script's stems.
+
 ### Commands: `priest-of-darkness-fight-1936`
 
 From the repository root, after [downloading the weights and config](../research/voice-separation-trial.md#3-weights-and-config):
@@ -1004,8 +1006,10 @@ From the repository root, after [downloading the weights and config](../research
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=""
 CLIP=priest-of-darkness-fight-1936
 uv run --extra separation-cpu pewpew-syncro-fetch-clips --only $CLIP
-uv run --extra separation-cpu python -m pewpew_syncro.benchmarks.voice_separation \
-  benchmarks/media/$CLIP/clip.mkv benchmarks/results/voice-separation/priest-cpu --cpu
+uv run --extra separation-cpu python -m pewpew_syncro.separation_worker \
+  benchmarks/media/$CLIP/clip.mkv --language ja --ffmpeg "$(command -v ffmpeg)" --model-dir benchmarks/media/bandit-plus --cpu \
+  --voice-out benchmarks/results/voice-separation/priest-cpu/voice.wav \
+  --background-out benchmarks/results/voice-separation/priest-cpu/rest.wav
 mkdir -p benchmarks/results/vad-stem/$CLIP
 ffmpeg -i benchmarks/results/voice-separation/priest-cpu/voice.wav -c:a copy benchmarks/results/vad-stem/$CLIP/clip.mkv
 # original mix
@@ -1107,8 +1111,9 @@ export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=""
 CLIP=priest-of-darkness-fight-1936
 STEM=benchmarks/results/voice-separation/priest-cpu-regen
 OUT=benchmarks/results/vad-stem-norm
-uv run --extra separation-cpu python -m pewpew_syncro.benchmarks.voice_separation \
-  benchmarks/media/$CLIP/clip.mkv $STEM --cpu
+uv run --extra separation-cpu python -m pewpew_syncro.separation_worker \
+  benchmarks/media/$CLIP/clip.mkv --language ja --ffmpeg "$(command -v ffmpeg)" --model-dir benchmarks/media/bandit-plus --cpu \
+  --voice-out $STEM/voice.wav --background-out $STEM/rest.wav
 mkdir -p $OUT/raw/$CLIP $OUT/normalised/$CLIP
 ffmpeg -i $STEM/voice.wav -c:a copy $OUT/raw/$CLIP/clip.mkv
 ffmpeg -i $STEM/voice.wav -af volume=15.8dB -c:a pcm_f32le $OUT/normalised/$CLIP/clip.mkv
