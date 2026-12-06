@@ -13,7 +13,6 @@ import json
 import re
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -29,6 +28,7 @@ from pewpew_syncro.separation import CHECKPOINT, CONFIG, SeparationError
 from pewpew_syncro.steps.base import SeparationStats
 from pewpew_syncro.steps.ffmpeg import (
     audio_streams,
+    late_start_padding,
     probe_listing,
     run_ffmpeg,
     select_audio_stream,
@@ -40,28 +40,7 @@ PART_SECONDS = 300.0
 OVERLAP_SECONDS = 5.0
 # One video frame, the tolerance of the stem lengths, when the video's frame rate is unknown.
 DEFAULT_FRAME_SECONDS = 1 / 24
-_PTS_TIME = re.compile(r"pts_time:(-?\d+(?:\.\d+)?)")
 _VIDEO_FPS = re.compile(r"^ *Stream #0:\d+.*?: Video: .*?, (\d+(?:\.\d+)?) fps", re.MULTILINE)
-
-
-def first_timestamp(ffmpeg: str, source: Path, kind: str, index: int | None = None) -> float | None:
-    """Seconds at which the first audio ("a") or video ("v") frame starts, as the container stores it.
-
-    Read from the first frame (`-copyts` keeps the stored time instead of shifting it to 0). None when there is
-    no such stream or ffmpeg cannot tell, which callers treat as 0.
-    """
-    mapping = f"0:{index}" if index is not None else f"0:{kind}:0"
-    filtering = ["-af", "ashowinfo"] if kind == "a" else ["-vf", "showinfo"]
-    command = [
-        ffmpeg, "-hide_banner", "-copyts", "-i", str(source), "-map", mapping, f"-frames:{kind}", "1",
-        *filtering, "-f", "null", "-",
-    ]
-    try:
-        result = subprocess.run(command, check=False, capture_output=True, text=True, errors="replace")
-    except OSError:
-        return None
-    found = _PTS_TIME.search(result.stderr)
-    return float(found[1]) if found else None
 
 
 def frame_seconds(listing: str) -> float:
@@ -69,13 +48,6 @@ def frame_seconds(listing: str) -> float:
     found = _VIDEO_FPS.search(listing)
     fps = float(found[1]) if found else 0.0
     return 1 / fps if fps > 0 else DEFAULT_FRAME_SECONDS
-
-
-def late_start(audio: float | None, video: float | None) -> float:
-    """Seconds the audio starts after the video; 0 when it starts with it or earlier, or a start is unknown."""
-    if audio is None or video is None:
-        return 0.0
-    return max(0.0, audio - video)
 
 
 def extract_track(ffmpeg: str, source: Path, wav: Path, language: str) -> float:
@@ -87,13 +59,7 @@ def extract_track(ffmpeg: str, source: Path, wav: Path, language: str) -> float:
     listing = probe_listing(ffmpeg, source)
     chosen = select_audio_stream(audio_streams(listing), language)
     mapping = [] if chosen is None else ["-map", f"0:{chosen.index}"]
-    padding: list[str] = []
-    offset = late_start(
-        first_timestamp(ffmpeg, source, "a", None if chosen is None else chosen.index),
-        first_timestamp(ffmpeg, source, "v"),
-    )
-    if round(offset * 1000) > 0:
-        padding = ["-af", f"adelay={round(offset * 1000)}:all=1"]
+    padding = late_start_padding(ffmpeg, source, None if chosen is None else chosen.index)
     run_ffmpeg([
         ffmpeg, "-y", "-i", str(source), *mapping,
         "-vn", *padding, "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(wav),

@@ -25,6 +25,7 @@ _SUBTITLE_STREAM = re.compile(r"^ *Stream #0:(\d+).*?: Subtitle: (\w+)", re.MULT
 # Groups: stream index, language tag if any, stream description.
 _AUDIO_STREAM = re.compile(r"^ *Stream #0:(\d+)(?:\[\w+\])?(?:\(([^)]*)\))?: Audio: (.*)$", re.MULTILINE)
 _CHANNELS = re.compile(r"\d+ Hz, (\d+ channels|[^ ,]+)")
+_PTS_TIME = re.compile(r"pts_time:(-?\d+(?:\.\d+)?)")
 
 # ISO 639-1 -> ISO 639-2/B, the codes Matroska stores.
 _ISO_639_2 = {
@@ -87,12 +88,52 @@ def select_audio_stream(streams: Sequence[AudioStream], source_lang: str) -> Aud
     return chosen
 
 
-def extract_audio_args(ffmpeg: str, video: Path, wav: Path, stream: int | None = None) -> list[str]:
-    """Arguments that write the audio of input stream `stream` to `wav`; None leaves the choice to ffmpeg."""
+def first_timestamp(ffmpeg: str, source: Path, kind: str, index: int | None = None) -> float | None:
+    """Seconds at which the first audio ("a") or video ("v") frame starts, as the container stores it.
+
+    Read from the first frame (`-copyts` keeps the stored time instead of shifting it to 0). None when there is
+    no such stream or ffmpeg cannot tell, which callers treat as 0.
+    """
+    mapping = f"0:{index}" if index is not None else f"0:{kind}:0"
+    filtering = ["-af", "ashowinfo"] if kind == "a" else ["-vf", "showinfo"]
+    command = [
+        ffmpeg, "-hide_banner", "-copyts", "-i", str(source), "-map", mapping, f"-frames:{kind}", "1",
+        *filtering, "-f", "null", "-",
+    ]
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True, errors="replace")
+    except OSError:
+        return None
+    found = _PTS_TIME.search(result.stderr)
+    return float(found[1]) if found else None
+
+
+def late_start(audio: float | None, video: float | None) -> float:
+    """Seconds the audio starts after the video; 0 when it starts with it or earlier, or a start is unknown."""
+    if audio is None or video is None:
+        return 0.0
+    return max(0.0, audio - video)
+
+
+def late_start_padding(ffmpeg: str, source: Path, stream: int | None) -> list[str]:
+    """The `-af` arguments that put the audio of input stream `stream` at the time the video puts it, so that a
+    track that starts after the video begins with that much silence; no arguments when it starts with the video
+    or earlier, or a start is unknown. The offset is in whole milliseconds."""
+    offset = late_start(first_timestamp(ffmpeg, source, "a", stream), first_timestamp(ffmpeg, source, "v"))
+    milliseconds = round(offset * 1000)
+    return ["-af", f"adelay={milliseconds}:all=1"] if milliseconds > 0 else []
+
+
+def extract_audio_args(
+    ffmpeg: str, video: Path, wav: Path, stream: int | None = None, padding: Sequence[str] = ()
+) -> list[str]:
+    """Arguments that write the audio of input stream `stream` to `wav`; None leaves the choice to ffmpeg.
+
+    `padding` is the `-af` of `late_start_padding`."""
     mapping = [] if stream is None else ["-map", f"0:{stream}"]
     return [
         ffmpeg, "-y", "-i", str(video), *mapping,
-        "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(wav),
+        "-vn", *padding, "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(wav),
     ]
 
 
@@ -162,9 +203,9 @@ class ExtractAudio:
         ffmpeg = check_ffmpeg()
         streams = audio_streams(probe_listing(ffmpeg, config.input_video))
         chosen = select_audio_stream(streams, config.source_lang)
-        run_ffmpeg(
-            extract_audio_args(ffmpeg, config.input_video, config.audio_path, chosen.index if chosen else None)
-        )
+        stream = chosen.index if chosen else None
+        padding = late_start_padding(ffmpeg, config.input_video, stream)
+        run_ffmpeg(extract_audio_args(ffmpeg, config.input_video, config.audio_path, stream, padding))
         return replace(context, audio_path=config.audio_path)
 
 
