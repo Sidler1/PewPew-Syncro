@@ -31,7 +31,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--vad-pad-ms MS ...` | Padding around each VAD speech span in milliseconds, 0 or more (default `30`, `Config.vad_pad_ms`). Stored as `settings.vad_pad_ms`. Several values need `--vad-only` |
 | `--vad-min-speech-ms MS ...` | VAD speech spans shorter than this many milliseconds are dropped, 0 or more (default `250`, `Config.vad_min_speech_ms`). Stored as `settings.vad_min_speech_ms`. Several values need `--vad-only` |
 | `--vad-merge-gap-s S ...` | Same as the main command: [merge speech spans](../usage.md#merging-spans) at most `S` seconds apart (default `1`, the value `Config.vad_merge_gap_s` has, from a [CPU measurement](vad-sweep.md#cpu-int8-merging-vad-spans) with the [GPU confirmation](vad-sweep.md#confirm-on-a-gpu) pending; `0` is off). No effect with `--no-vad`. Stored as `settings.vad_merge_gap_s`. The [unmatched causes](#unmatched-cues-by-cause) then refer to the merged windows. Several values need `--vad-only` |
-| `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep). Not together with `--translate-only`, `--asr-only` or `--no-vad` |
+| `--vad-only` | Run only the VAD on the CPU, see [VAD-only sweep](#vad-only-sweep); with `--episode` on that video, see [VAD sweep of an episode](#vad-sweep-of-an-episode). Not together with `--translate-only`, `--asr-only` or `--no-vad` |
 | `--clips NAME ...` | Benchmark only these clips. Not together with `--episode` |
 | `--episode FILE` | Run the whole pipeline on this video instead of the clips and measure it, without references, see [Episode runs](#episode-runs) |
 | `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
@@ -124,7 +124,7 @@ Without `--preset` it runs `fast` and then `best` (a normal run defaults to `bes
 
 Every step of the pipeline runs and is measured: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt` and `mux_subtitles`. The opening and ending are detected from the chapters of the video as in the main command ([skipping](../usage.md#skipping-opening-and-ending)); the bench has no series or manual range options. The checks before the first step and this detection are in no step time.
 
-The model options, `--preset`, `--no-vad`, one value each of the four `--vad-*` options, `--output`, `--vram-limit-gb` and `--fail-over-limit` apply; `--media` has no effect. `--clips`, `--translate-only`, `--asr-only`, `--vad-only` and `--glossary` are usage errors with `--episode`, as is a `FILE` that does not exist (exit code 2).
+The model options, `--preset`, `--no-vad`, one value each of the four `--vad-*` options, `--output`, `--vram-limit-gb` and `--fail-over-limit` apply; `--media` has no effect. `--clips`, `--translate-only`, `--asr-only` and `--glossary` are usage errors with `--episode`, as is a `FILE` that does not exist (exit code 2). `--vad-only` is allowed and changes the run to a [VAD sweep of the episode](#vad-sweep-of-an-episode).
 
 ### Files
 
@@ -186,6 +186,7 @@ The run ends with one report block on stdout (same start and end lines as the [r
 | `cues_without_span` | `cues without span` | Cues no speech span overlaps |
 | `spans` | `spans` | Number of speech spans |
 | `span_seconds` | `span s` | Summed length of the spans in seconds |
+| `audio_seconds` | `audio s` | Duration of the extracted audio in seconds; `null` (`unknown`) when it could not be read |
 
 `annotation` is `null` for a clip without a [`vocalizations.tsv`](vocalizations.md). Otherwise it fills a second table, `annotated lines without a span`, and in `total` it covers only the annotated clips:
 
@@ -199,6 +200,22 @@ The run ends with one report block on stdout (same start and end lines as the [r
 | `vocalization_drop_ratio` | `drop ratio` | `vocalizations_without_span` / `vocalizations` |
 
 A ratio is `null` (`n/a` in the table) when there is no line of that kind. Any overlap counts, so a span that overlaps only the edge of a line already covers it. A setting with fewer lost lines usually passes more `span_seconds` on to Whisper; the sweep does not show what Whisper makes of them. The exit code is 1 when a clip fails, no clip ran or the sweep crashed.
+
+### VAD sweep of an episode
+
+`--episode FILE --vad-only` sweeps the VAD over one whole video, for example to count the speech windows an episode gives Whisper at each `--vad-merge-gap-s` value. It runs ffmpeg and Silero on the CPU only: no ASR, no translation, no Whisper or Ollama, no GPU.
+
+```bash
+uv run pewpew-syncro-bench --episode ~/videos/episode.mkv --vad-only --vad-merge-gap-s 0 1 3 30 --output benchmarks/results/episode-vad.json
+```
+
+The report block and the JSON are those of the [VAD-only sweep](#vad-only-sweep) with one clip named after the video file without its suffix, one row per setting (one per gap in the example) and these differences:
+
+- `spans` is the number of windows fed to Whisper at that setting, `span_seconds` their summed length and `audio_seconds` the duration of the audio.
+- There are no reference subtitles, so `cues` and `cues_without_span` are `null` (`n/a` in the table) and `annotation` is `null`. Nothing is scored.
+- The JSON has `episode` with the file name, and the block has an `episode:` line. Neither holds the path of the video; the `Results:` line and messages of a failed run show paths relative to the repository, or with `~` for the home folder, so the block can be [kept](#kept-report-blocks) as it is.
+
+`--clips`, `--translate-only`, `--asr-only` and `--glossary` are still usage errors with `--episode`, and so is `--no-vad` with `--vad-only` (exit code 2). The exit code is 1 when the extraction fails or the sweep crashes.
 
 A measured grid and the [decision to keep `vad_threshold` at 0.5](vad-sweep.md#decision-the-default-stays-vad_threshold--05) are in [vad-sweep.md](vad-sweep.md).
 
