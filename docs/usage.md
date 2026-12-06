@@ -8,7 +8,7 @@ uv run --extra rocm pewpew-syncro video.mkv     # RDNA3: --extra rocm-gfx110x, N
 
 Always pass the extra (`rocm`, `rocm-gfx110x` or `cuda`; see the [GPU table](install-rocm.md#2-uv-and-the-python-packages)): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra <extra>`. The examples below use `rocm`; replace it with your extra.
 
-The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt`, `mux_subtitles`. Without a series, `translate` unloads the translation model from Ollama when it ends. With `--series` a seventh step, `suggest`, runs right after `translate`: the model stays loaded between the two and `suggest` unloads it when it ends; if the translation fails, it is unloaded at once. Before the first step it checks ffmpeg and Ollama.
+The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt`, `mux_subtitles`. Without a series, `translate` unloads the translation model from Ollama when it ends. With `--series` a seventh step, `suggest`, runs right after `translate`: the model stays loaded between the two and `suggest` unloads it when it ends; if the translation fails, it is unloaded at once. Before the first step it checks ffmpeg and Ollama. With [`--separate-voice`](#voice-separation) one more step, `separate_voice`, runs last, after `mux_subtitles`.
 
 ## Options
 
@@ -34,6 +34,8 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--library` | `library.sqlite3` | Series library file |
 | `--opening`, `--ending` | none | Opening or ending to skip as `START-END`, seconds or mm:ss, see [Skipping opening and ending](#skipping-opening-and-ending) |
 | `--import-characters` | none | Character list file (TSV, CSV or JSON) to add to `--series` as pending suggestions instead of processing a video, see [Series](#series) |
+| `--separate-voice` | off | Also write the voice and the background of the audio track as two WAV stems, see [Voice separation](#voice-separation) |
+| `--separation-extra` | from torch | `rocm`, `cuda` or `cpu`: the extra of the separation environment; needs `--separate-voice` to matter, see [Voice separation](#voice-separation) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -290,6 +292,41 @@ Everything else stays speech: any kanji, other scripts, a single mora, ordinary 
 
 The recognised segments (`Segment.kind`, `PipelineContext.segments`) keep their `kind`. Translation, [glossary suggestions](features/glossary.md) and the `.srt` files use only the `speech` segments, so a vocalization is neither translated nor written to the subtitle file. A missed or wrong classification costs one line, not the transcript. Data without a `kind` is speech. The web job view does not show the kind. How well the rule works on a clip is measured by the [vocalization benchmark](benchmarks/vocalizations.md).
 
+## Voice separation
+
+`--separate-voice` (`Config.separate_voice`, **off by default**) splits the audio track of the source language into two stems with BandIt Plus: the voice (the speech) and the background (music and effects mixed). The stems are written next to the subtitles, see [Outputs](#outputs). The step is the last one, after the video is muxed, so a failure of the separation leaves the subtitles and the `.mkv` written.
+
+**ASR and VAD are not changed.** They still run on the original mix (`video.wav`); the stems are made separately, from the same audio track as chosen by [Audio track](#audio-track). The stems do not change the subtitles. The web interface does not offer the step.
+
+**Install the separation extra first.** The model package `msst` needs torch below 2.12, while the app's extras use torch 2.15.0, so the two cannot share an environment. The step runs the model in a worker process of its own environment, `.venv-separation` in the repository root, which you create once with the extra for your GPU. Run it in the repository root; it does not touch `.venv`:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-rocm   # AMD, see install-rocm.md
+UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-cuda   # NVIDIA, see install-cuda.md
+UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-cpu    # no GPU: slow
+```
+
+Then run the app as before, with the app's own extra:
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --separate-voice
+```
+
+The extra of the separation is taken from the torch of the app's environment (`+rocm` gives `rocm`, `+cpu` gives `cpu`, any other build gives `cuda`; without torch, `cpu`). `--separation-extra rocm|cuda|cpu` sets it explicitly; `cpu` runs the model on the CPU, any other value needs a GPU that torch in `.venv-separation` can see. Install steps and package versions: [AMD](install-rocm.md#optional-voice-separation) and [NVIDIA](install-cuda.md#optional-voice-separation).
+
+**Model files, downloaded on first use.** The checkpoint `model_bandit_plus_dnr_sdr_11.47.chpt` and its config `config_dnr_bandit_bsrnn_multi_mus64.yaml` come from release `v.1.0.3` of Music-Source-Separation-Training on GitHub and are kept in `$XDG_CACHE_HOME/pewpew-syncro/bandit-plus/` (default `~/.cache/pewpew-syncro/bandit-plus/`). The release publishes no checksums, so the program checks each file against a SHA-256 recorded in the [trial](research/voice-separation-trial.md#3-weights-and-config) (files as downloaded on 2026-12-05). A download goes to a `.part` file and is moved into place only when the sum matches; on a mismatch or a network error it is removed and the run fails with an error. A cached file with a wrong sum is deleted and downloaded again. The hosts are `github.com` and `release-assets.githubusercontent.com`. The licence of the weights is not stated by the release, see [Licences](research/voice-separation-trial.md#licences).
+
+**Checked before any work.** Right after the ffmpeg check, and before the ASR and Ollama checks, the run looks for `.venv-separation/bin/python` with `msst` and fetches and verifies the model files. A missing extra fails the run at once with `Error:` (no traceback) and the exact command to run, and exit code 1:
+
+```text
+Error: Voice separation is not installed: <repository>/.venv-separation has no msst.
+Fix: in the repository root run `UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-rocm`; ...
+```
+
+The command names the extra that fits your torch (or `--separation-extra`). Network and checksum problems also show up at this point, before the speech recognition.
+
+**Runtime and VRAM, measured.** On the RX 9070 (`separation-rocm`, torch 2.11.0+rocm7.2) a whole 24-minute episode (1422.14 s of audio) took 394.62 s (about 6.6 min, 16.65 s per minute of audio, 3.6 times faster than real time) with a peak of 0.97 GiB VRAM reserved by torch (0.71 GiB allocated), well within 8 GiB. The host process peaked at 10.26 GiB RAM. This is one founder run of the trial script, which calls the same functions as the step's worker; the step itself prints no runtime or VRAM. The time covers the model run (model loading included) but not the ffmpeg extraction and mixing, and it comes on top of the rest of the run. Whole output: [bench_separation-episode_20261206.md](benchmarks/bench_separation-episode_20261206.md); details: [trial](research/voice-separation-trial.md#whole-episode-run). The separation quality has not been rated yet.
+
 ## Outputs
 
 For `video.mkv` and the defaults, in `output/`:
@@ -300,8 +337,10 @@ For `video.mkv` and the defaults, in `output/`:
 | `video.ja.srt` | Japanese transcript (at most 2 lines of 16 characters, read at 7 characters per second), without vocalizations and skip ranges, named after `--source-lang`; written before the translation, so it is there even if that fails |
 | `video.de.srt` | Translated subtitles (at most 2 lines of 42 characters, read at 17 characters per second) |
 | `video.de.mkv` | The source streams, copied, plus the new subtitles as a track tagged with the target language |
+| `video.ja.voice.wav` | Only with [`--separate-voice`](#voice-separation): the speech stem of the source-language audio track, named after `--source-lang` |
+| `video.ja.background.wav` | Only with `--separate-voice`: music and effects of that track mixed (32-bit float WAV) |
 
-The tool prints the paths of the `.srt` and the `.mkv` when it finishes.
+The tool prints the paths of the `.srt` and the `.mkv` when it finishes, and with `--separate-voice` also `Voice stem: ...` and `Background stem: ...`.
 
 The `.mkv` keeps every video, audio and subtitle track of the source and its attachments (such as the fonts of ASS subtitles), copied without re-encoding. The new track is the first subtitle track and the only one flagged as default; other flags such as `forced` stay. Matroska cannot hold every subtitle format:
 
@@ -345,5 +384,8 @@ Errors print `Error:`, the problem, a `Fix:` line and the pages to read, and the
 | `Ollama could not translate with '...' (HTTP ...): ...` | Ollama rejected the request; the text after the colon is Ollama's own error. For a memory error (for example `model requires more system memory`) run with `--preset fast` or free GPU memory used by other programs (see [Translation model and CPU offload](#translation-model-and-cpu-offload)). The same message appears on a failed web job and in the `failed` entry of the benchmark. |
 | `Ollama at ... did not answer the request for '...' (batch of ... lines, timeout 600 s): ...` | The connection failed or the answer took longer than the timeout. Check that `ollama serve` is running; with `--preset fast` the model answers faster. |
 | `Could not unload '...' from Ollama` | A warning, not an error: the translation model may stay in VRAM. Run `ollama stop <model>`. |
+| `Voice separation is not installed: ... has no msst.` | `--separate-voice` was given but `.venv-separation` is missing or has no `msst`. Run the command in the `Fix:` line in the repository root (see [Voice separation](#voice-separation)). |
+| `Could not download the voice separation file ...` / `The downloaded voice separation file ... is corrupt` | The model download failed or its SHA-256 did not match; the file was not kept. Check that `github.com` and `release-assets.githubusercontent.com` are reachable and run again. |
+| `Voice separation failed with exit code ...` | The worker failed; the last lines of its output follow. The subtitles and the `.mkv` are already written. `torch sees no GPU` means the separation extra has no usable GPU: use `--separation-extra cpu` with the `separation-cpu` environment. |
 | `Input video not found` | The path is wrong. |
 | `No GPU available, running speech recognition on the CPU` | torch has no GPU build or no GPU is visible. Run `uv sync --extra <extra>` and repeat the verification in the install guide. |

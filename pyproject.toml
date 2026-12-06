@@ -41,12 +41,19 @@ cuda = [
   "nvidia-cublas-cu12==12.*",
   "nvidia-cudnn-cu12==9.*",
 ]
-# Voice separation trial only (docs/research/voice-separation-trial.md); msst needs torch below 2.12.
+# Voice separation (--separate-voice, src/pewpew_syncro/separation.py). msst needs torch below 2.12, the app's
+# extras use 2.15, so these extras conflict with them and are synced into their own environment (.venv-separation).
 separation-rocm = [
   "msst[bandit]==0.1.0",
   "torch==2.11.0",
   "torchaudio==2.11.0",
   "triton-rocm==3.6.0",
+]
+# torch 2.11.0 from PyPI, which is the CUDA build on Linux.
+separation-cuda = [
+  "msst[bandit]==0.1.0",
+  "torch==2.11.0",
+  "torchaudio==2.11.0",
 ]
 separation-cpu = [
   "msst[bandit]==0.1.0",
@@ -77,6 +84,7 @@ conflicts = [[
   { extra = "rocm-gfx110x" },
   { extra = "cuda" },
   { extra = "separation-rocm" },
+  { extra = "separation-cuda" },
   { extra = "separation-cpu" },
 ]]
 # torch asks for rocm[device-all] (every GPU); each extra lists the device wheels of its chips instead.

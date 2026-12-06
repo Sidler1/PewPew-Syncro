@@ -5,6 +5,7 @@ Local pipeline that transcribes a Japanese video and adds German subtitles.
 - [Install on AMD (ROCm)](docs/install-rocm.md)
 - [Install on NVIDIA (CUDA)](docs/install-cuda.md)
 - [Usage](docs/usage.md)
+- [Voice separation (opt-in `--separate-voice`)](docs/usage.md#voice-separation)
 - [Web interface](docs/web.md)
 - [Known limitations (alpha)](docs/known-limitations.md)
 - [Alpha acceptance](docs/alpha-acceptance.md)

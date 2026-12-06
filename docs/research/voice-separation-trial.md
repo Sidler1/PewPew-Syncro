@@ -1,10 +1,12 @@
 # Voice separation trial: BandIt Plus
 
-State as of 2026-12-05. Candidate and alternatives: [local-ai-stack.md, section 5](local-ai-stack.md#5-voice-separation-remove-speech-keep-music-and-effects). Outcome: BandIt Plus ran on the RX 9070, the separation quality is not rated yet ([recommendation](#recommendation)).
+State as of 2026-12-06. Candidate and alternatives: [local-ai-stack.md, section 5](local-ai-stack.md#5-voice-separation-remove-speech-keep-music-and-effects). Outcome: BandIt Plus ran on the RX 9070, the separation quality is not rated yet ([recommendation](#recommendation)).
 
 ## Purpose
 
-A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are two optional extras in `pyproject.toml` (`separation-rocm`, `separation-cpu`), and the pipeline never imports the trial script [`voice_separation.py`](../../src/pewpew_syncro/benchmarks/voice_separation.py).
+The app now has an opt-in step built from this trial: [Voice separation in usage.md](../usage.md#voice-separation) (`--separate-voice`, off by default). The sections below are the trial itself.
+
+A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are optional extras in `pyproject.toml` (`separation-rocm`, `separation-cuda`, `separation-cpu`), and the pipeline never imports the trial script [`voice_separation.py`](../../src/pewpew_syncro/benchmarks/voice_separation.py).
 
 ## Candidate
 
@@ -21,7 +23,7 @@ If the trial fails, the fallback named in the research is Demucs `htdemucs_ft`; 
 
 ## Install on ROCm (RX 9070)
 
-The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda` and `separation-cpu`.
+The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda`, `separation-cuda` and `separation-cpu`.
 
 **Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the script ran [on the CPU](#cpu-sandbox-check). Under `separation-rocm`, one [run on the RX 9070](#gpu-result) separated a full clip without error. That is the only evidence for torch 2.11.0+rocm7.2 on this card (gfx1201); [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
 
@@ -253,6 +255,31 @@ The printed JSON, with the ffmpeg output in `error` shortened to `[...]`:
 }
 ```
 
+### Whole-episode run
+
+The founder ran the same script on the whole episode on the RX 9070 on 2026-12-06, one run, in the separation environment of the step (`UV_PROJECT_ENVIRONMENT=.venv-separation`, extra `separation-rocm`, torch 2.11.0+rocm7.2), with the weights already checked by SHA-256. This is the run that replaces the extrapolation above. The pipeline step `--separate-voice` prints no runtime or VRAM, so the trial script was used; it calls the same `extract_track` and `run_msst` as the step's worker. The episode is the one of the [bench episode run](../benchmarks/bench_episode_20261205.md) (1422.1 s of audio, the same length as in its report). The whole output is kept as [bench_separation-episode_20261206.md](../benchmarks/bench_separation-episode_20261206.md); the home path prefix in it is replaced by `<repo>`, nothing else was changed except trailing spaces at line ends.
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-separation uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation \
+  benchmarks/results/episode.mkv benchmarks/results/separation-episode
+```
+
+| Item | Value |
+| --- | --- |
+| GPU | RX 9070, reported as `cuda:0 (AMD Radeon Graphics)` |
+| Input | whole episode, 1422.14 s |
+| Model load | 9.36 s |
+| Separation (`Elapsed time`, 1 BigShifts pass) | 384.16 s |
+| Wall time (`wall_seconds`) | 394.62 s (about 6.6 min), 3.6 times faster than real time |
+| Per audio minute | 16.65 s |
+| Peak VRAM, reserved / allocated | 0.97 GiB / 0.71 GiB, within the 8 GiB limit |
+| Peak host RSS | 10.26 GiB (3.55 GiB on the 195.3 s clip, so it grows with the length of the track) |
+| Error | none |
+
+`wall_seconds` is the time of `msst inference`; ffmpeg extraction and the mixing of the background stem come on top and are not measured. The same warnings as in the [clip run](#gpu-result) were printed, including `ComplexHalf`. The founder gave no listening impression for this run.
+
+The 504.3 s extrapolated from the clip was too high: the episode took 394.62 s, close to the 399.6 s the script extrapolated for 24 minutes from this very run. The peak VRAM did not change with the length (0.97 GiB reserved in both runs).
+
 ## Founder listening rating
 
 The founder gave no rating, so nothing is known about the separation quality. Scale: 1 to 5 (5 = best) with a short comment, after listening to `voice.wav` and `rest.wav`.
@@ -270,9 +297,10 @@ The founder gave no rating, so nothing is known about the separation quality. Sc
 
 | Criterion | Finding | Verdict |
 | --- | --- | --- |
-| Runtime against a 24-minute episode | 504.3 s (about 8.4 min), about 2.9 times faster than real time. It would add to ASR and translation, which the bench derives as [2.7 min per episode for `best`](../benchmarks/bench_best_20261205.md) on the RX 9070 | Fast enough to continue, though it would be the larger share of the run |
-| Peak VRAM against 8 GiB | 0.97 GiB reserved by torch | Passes with a wide margin |
-| Stability | One successful run on a 195.3 s clip, no crash or instability reported | No problem seen; one short run says little about long or repeated runs |
+| Runtime of a whole episode | Measured: 394.62 s (about 6.6 min) for 1422.14 s of audio, 3.6 times faster than real time ([whole-episode run](#whole-episode-run)). It would add to ASR and translation, which the bench derives as [2.7 min per episode for `best`](../benchmarks/bench_best_20261205.md) on the RX 9070 | Fast enough to continue, though it would be the larger share of the run |
+| Peak VRAM against 8 GiB | 0.97 GiB reserved by torch, on the clip and on the whole episode | Passes with a wide margin |
+| Peak host memory | 10.26 GiB RSS on the whole episode | Fine on a 62 GiB machine; it grows with the length of the track |
+| Stability | Two successful runs, a 195.3 s clip and a whole episode, no crash or instability reported | No problem seen; no repeated or longer runs |
 | Founder's rating | not provided | **Open, and decisive** |
 
 Runtime, VRAM and stability give no reason to switch. Quality is the purpose of the trial and is still unjudged, and the `ComplexHalf` [warning](#gpu-result) is a possible quality risk.
@@ -280,5 +308,5 @@ Runtime, VRAM and stability give no reason to switch. Quality is the purpose of 
 Next:
 
 1. Listen to `voice.wav` and `rest.wav` in `benchmarks/results/voice-separation/dbz-gpu/` on the founder's machine and fill in the [rating](#founder-listening-rating). No new run is needed while the files are there.
-2. If the overall answer is yes, continue. Before an integration: clarify the [weights licence](#licences), solve the [torch version conflict](#install-on-rocm-rx-9070) with the project, and run a whole episode.
+2. If the overall answer is yes, continue. Before an integration: clarify the [weights licence](#licences); the torch version conflict is solved by the separate `.venv-separation` of the [step](../usage.md#voice-separation), and the whole episode has [run](#whole-episode-run).
 3. If it is no, test Demucs `htdemucs_ft`, the [fallback in the research](local-ai-stack.md#5-voice-separation-remove-speech-keep-music-and-effects), on the same clip. It is trained on music, so listen for what lands in the wrong stem.
