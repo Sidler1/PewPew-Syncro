@@ -1,6 +1,6 @@
 """Run stage 1 (extract audio, transcribe, translate) or only its ASR on the fetched clips and measure it, or sweep the VAD.
 
-With --episode the whole pipeline runs on one video without references and is only measured.
+With --episode the whole pipeline runs on one video without references and is only measured; with --vad-only it only sweeps the VAD on that video.
 """
 
 from __future__ import annotations
@@ -487,14 +487,16 @@ def benchmark_episode(
 class VadResult:
     """What the speech spans of one VAD setting cover of a clip's references.
 
-    In `annotation` a line is dropped when no span overlaps it.
+    In `annotation` a line is dropped when no span overlaps it. `cues` and `cues_without_span` are
+    None for a video without reference subtitles.
     """
 
-    cues: int
-    cues_without_span: int
+    cues: int | None
+    cues_without_span: int | None
     spans: int
     span_seconds: float
     annotation: VocalScore | None = None
+    audio_seconds: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         score = self.annotation
@@ -503,6 +505,7 @@ class VadResult:
             "cues_without_span": self.cues_without_span,
             "spans": self.spans,
             "span_seconds": round(self.span_seconds, 3),
+            "audio_seconds": None if self.audio_seconds is None else round(self.audio_seconds, 3),
             "annotation": None if score is None else {
                 "speech": score.speech,
                 "speech_without_span": score.speech_without_text,
@@ -514,26 +517,31 @@ class VadResult:
         }
 
 
-def score_spans(clip: ClipInput, spans: list[tuple[float, float]]) -> VadResult:
-    """Compare speech spans with the ja cues and, when there is one, the annotation of a clip."""
+def score_spans(clip: ClipInput, spans: list[tuple[float, float]], audio_seconds: float | None = None) -> VadResult:
+    """Compare speech spans with the ja cues and, when there is one, the annotation of a clip.
+
+    Without ja cues (an episode) there is nothing to compare: the cue counts are None, not 0.
+    """
     unmatched = classify_unmatched(clip.ja, [], AsrStats(vad_spans=spans))
     segments = [Segment(start, end, "") for start, end in spans]
     return VadResult(
-        cues=len(clip.ja),
-        cues_without_span=unmatched["no_vad_span"],
+        cues=len(clip.ja) if clip.ja else None,
+        cues_without_span=unmatched["no_vad_span"] if clip.ja else None,
         spans=len(spans),
         span_seconds=sum(end - start for start, end in spans),
         annotation=score_segments(clip.annotation, segments) if clip.annotation else None,
+        audio_seconds=audio_seconds,
     )
 
 
 def sum_vad(parts: list[VadResult]) -> VadResult:
     return VadResult(
-        cues=sum(p.cues for p in parts),
-        cues_without_span=sum(p.cues_without_span for p in parts),
+        cues=_sum_known([p.cues for p in parts]),
+        cues_without_span=_sum_known([p.cues_without_span for p in parts]),
         spans=sum(p.spans for p in parts),
         span_seconds=sum(p.span_seconds for p in parts),
         annotation=_sum_scores([p.annotation for p in parts if p.annotation]),
+        audio_seconds=_sum_known([p.audio_seconds for p in parts]),
     )
 
 
@@ -544,7 +552,8 @@ def sweep_clip(clip: ClipInput, configs: list[Config]) -> list[VadResult]:
         context = Pipeline([ExtractAudio()]).run(PipelineContext(extract))
         audio = asr._read_audio(context.audio_path)
         spans = (asr.merge_spans(asr._speech_spans(audio, config), max_gap=config.vad_merge_gap_s) for config in configs)
-        return [score_spans(clip, skip.clip_spans(found, context.skip_ranges)) for found in spans]
+        seconds = _audio_seconds(context.audio_path)
+        return [score_spans(clip, skip.clip_spans(found, context.skip_ranges), seconds) for found in spans]
 
 
 def combine_timing(parts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1264,8 +1273,12 @@ def build_vad_report(
     failed: dict[str, str],
     timestamp: datetime,
     system: dict[str, str],
+    episode: str | None = None,
 ) -> dict[str, Any]:
-    """The result of a VAD sweep; every list of settings is in the order of `configs`."""
+    """The result of a VAD sweep; every list of settings is in the order of `configs`.
+
+    `episode` is the file name of the video of an episode sweep, which has no reference subtitles.
+    """
 
     def rows(parts: list[VadResult]) -> list[dict[str, Any]]:
         return [
@@ -1279,6 +1292,7 @@ def build_vad_report(
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
         "mode": "vad_only",
+        **({"episode": episode} if episode else {}),
         "system": system,
         "clips": {name: rows(parts) for name, parts in results.items()},
         "total": rows([sum_vad(list(parts)) for parts in zip(*results.values())]) if results else [],
@@ -1296,6 +1310,9 @@ def render_vad_report(
     def info(key: str) -> str:
         return system.get(key) or "unknown"
 
+    def count(value: int | None) -> str:
+        return "n/a" if value is None else str(value)
+
     sections = {**report["clips"], **({"TOTAL": report["total"]} if report["total"] else {})}
     rows, annotated = [], []
     for name, settings in sections.items():
@@ -1305,8 +1322,8 @@ def render_vad_report(
                 f"{values['vad_merge_gap_s']:g}",
             ]
             rows.append([
-                *key, str(values["cues"]), str(values["cues_without_span"]), str(values["spans"]),
-                f"{values['span_seconds']:.1f}",
+                *key, count(values["cues"]), count(values["cues_without_span"]), str(values["spans"]),
+                f"{values['span_seconds']:.1f}", _seconds_cell(values["audio_seconds"]),
             ])
             score = values["annotation"]
             if score:
@@ -1319,13 +1336,14 @@ def render_vad_report(
         BLOCK_START,
         f"status: {status}",
         "mode: VAD only (CPU, no ASR, no translation)",
+        *([f"episode: {report['episode']} (no references: cues n/a)"] if report.get("episode") else []),
         *_commit_lines(system),
         f"date: {info('date')}",
         f"CPU: {info('cpu_model')}, cores {info('cpu_cores')}, RAM {info('ram_total')}",
         f"OS: {info('os')}",
     ]
     if rows:
-        header = ["clip", "threshold", "pad ms", "min speech ms", "gap s", "cues", "cues without span", "spans", "span s"]
+        header = ["clip", "threshold", "pad ms", "min speech ms", "gap s", "cues", "cues without span", "spans", "span s", "audio s"]
         lines += ["", format_table(header, rows)]
     if annotated:
         header = [
@@ -1424,7 +1442,7 @@ def build_parser() -> argparse.ArgumentParser:
     chosen.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
     chosen.add_argument(
         "--episode", type=Path, metavar="FILE",
-        help=f"run the whole pipeline on this video instead of the clips and measure it, without references; presets default to {' and '.join(EPISODE_PRESETS)}",
+        help=f"run the whole pipeline on this video instead of the clips and measure it, without references; presets default to {' and '.join(EPISODE_PRESETS)}; with --vad-only only the VAD runs, on the CPU",
     )
     parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="JSON result file (default: benchmarks/results/<timestamp>.json)")
@@ -1508,7 +1526,7 @@ def _write_results(reports: list[dict[str, Any]], output: Path | None, now: date
 
 
 def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
-    """Sweep the VAD settings over the clips; expected errors fail a clip, anything else ends the sweep."""
+    """Sweep the VAD settings over the clips or the episode; expected errors fail it, anything else ends the sweep."""
     now = datetime.now(timezone.utc)
     results: dict[str, list[VadResult]] = {}
     skipped: dict[str, str] = {}
@@ -1516,8 +1534,11 @@ def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
     notes: list[str] = []
     crash, name = None, "-"
     try:
-        clips, found_skipped = find_clips(CLIPS_DIR, args.media, args.clips)
-        skipped.update(found_skipped)
+        if args.episode:
+            clips = [ClipInput(args.episode.stem, args.episode, [], [])]  # no references
+        else:
+            clips, found_skipped = find_clips(CLIPS_DIR, args.media, args.clips)
+            skipped.update(found_skipped)
         if not clips:
             notes.append("No clip to benchmark.")
         for clip in clips:
@@ -1530,7 +1551,8 @@ def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
                 print(f"Error in {name}: {err}", file=sys.stderr)
     except (Exception, KeyboardInterrupt):
         crash = Crash("-", name, "vad", redact_paths(traceback.format_exc()))
-    report = build_vad_report(configs, results, skipped, failed, now, {k: redact_paths(v) for k, v in collect_system_info(ollama=False).items()})
+    system = {k: redact_paths(v) for k, v in collect_system_info(ollama=False).items()}
+    report = build_vad_report(configs, results, skipped, failed, now, system, args.episode.name if args.episode else None)
     if crash:
         report["crash"] = dataclasses.asdict(crash)
     files = _write_results([report], args.output, now, notes)
@@ -1548,10 +1570,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.vad_only and not args.vad:
         parser.error("--no-vad cannot be used with --vad-only, which measures the VAD")
     if args.episode:
-        partial_modes = {"--translate-only": args.translate_only, "--asr-only": args.asr_only, "--vad-only": args.vad_only}
+        partial_modes = {"--translate-only": args.translate_only, "--asr-only": args.asr_only}
         excluded = [name for name, given in {**partial_modes, "--glossary": args.glossary}.items() if given]
         if excluded:
-            parser.error(f"--episode runs the full pipeline and cannot be used with {', '.join(excluded)}")
+            parser.error(f"--episode runs the full pipeline (or only the VAD with --vad-only) and cannot be used with {', '.join(excluded)}")
         if not args.episode.is_file():
             parser.error(f"--episode: file not found: {args.episode}")
     names = [path.parent.name for path in sorted(CLIPS_DIR.glob("*/metadata.json"))]
