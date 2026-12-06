@@ -6,7 +6,7 @@ State as of 2026-12-06. Candidate and alternatives: [local-ai-stack.md, section 
 
 The app now has an opt-in step built from this trial: [Voice separation in usage.md](../usage.md#voice-separation) (`--separate-voice`, off by default). The sections below are the trial itself.
 
-A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are optional extras in `pyproject.toml` (`separation-rocm`, `separation-cuda`, `separation-cpu`), and the pipeline never imports the trial script [`voice_separation.py`](../../src/pewpew_syncro/benchmarks/voice_separation.py).
+A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are optional extras in `pyproject.toml` (`separation-rocm`, `separation-cuda`, `separation-cpu`), and the trial ran through a script, `benchmarks/voice_separation.py`, that is **gone**: it handed the whole file to one `msst inference` call (`run_msst`), a second code path next to the step's worker. The only path now is `separate()` in [`separation_worker.py`](../../src/pewpew_syncro/separation_worker.py), which the step runs and `pewpew-syncro-bench --separation` measures (runtime and peak VRAM and RAM as `SeparationStats`). The figures below were **measured with the old whole-file script** and stay as history, unless a section says otherwise; their commands are given for the remaining path under [Separate a clip](#4-separate-a-clip).
 
 ## Candidate
 
@@ -25,7 +25,7 @@ If the trial fails, the fallback named in the research is Demucs `htdemucs_ft`; 
 
 The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda`, `separation-cuda` and `separation-cpu`.
 
-**Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the script ran [on the CPU](#cpu-sandbox-check). Under `separation-rocm`, one [run on the RX 9070](#gpu-result) separated a full clip without error. That is the only evidence for torch 2.11.0+rocm7.2 on this card (gfx1201); [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
+**Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the old trial script ran [on the CPU](#cpu-sandbox-check). Under `separation-rocm`, one [run on the RX 9070](#gpu-result) separated a full clip without error. That is the only evidence for torch 2.11.0+rocm7.2 on this card (gfx1201); [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
 
 Needed first:
 
@@ -69,28 +69,25 @@ EOF
 ### 4. Separate a clip
 
 ```bash
-uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation INPUT OUTPUT_DIR --start 0 --length 45
+uv run --extra separation-rocm python -m pewpew_syncro.separation_worker INPUT --language ja \
+  --ffmpeg "$(command -v ffmpeg)" --model-dir benchmarks/media/bandit-plus \
+  --voice-out OUTPUT_DIR/voice.wav --background-out OUTPUT_DIR/rest.wav
 ```
 
-`INPUT` is an existing video or audio file; the Japanese audio track is used, picked as the pipeline picks it. Without `--start` and `--length` (seconds) the whole file is separated. `--model-dir` names another folder with the weights and config. `--cpu`, with `--extra separation-cpu`, runs without a GPU, much slower.
+`INPUT` is an existing video or audio file; the audio track of `--language` is used, picked as the pipeline picks it. The whole file is separated, in parts of 300 s with 5 s of overlap ([usage.md](../usage.md#voice-separation)); an excerpt is not cut by the worker, so cut it first with ffmpeg if you need one. `--model-dir` names the folder with the weights and config (step 3; the step itself uses `~/.cache/pewpew-syncro/bandit-plus/`). `--cpu`, with `--extra separation-cpu`, runs without a GPU, much slower. To measure the step on the public clips and score the stems, use `pewpew-syncro-bench --separation` ([bench.md](../benchmarks/bench.md#separation-quality)).
 
-`OUTPUT_DIR` then holds:
-
-- `voice.wav`: the `speech` stem.
-- `rest.wav`: `music` plus `effects`, the track without speech.
-- `trial.json`, also printed:
+The worker writes `voice.wav` (the `speech` stem) and `rest.wav` (`music` plus `effects`, the track without speech), and prints one JSON line as the last line of stdout, the `SeparationStats`:
 
 | Field | Meaning |
 | --- | --- |
-| `audio_seconds`, `wall_seconds` | length of the excerpt; time of `msst inference`, including model loading and writing the stems, without audio extraction and mixing |
-| `seconds_per_audio_minute`, `episode_24min_seconds` | that rate per audio minute and for a 24-minute episode; a short excerpt overstates it, because model loading counts |
-| `device` | `cpu` or the GPU name |
+| `wall_seconds` | the whole call, including audio extraction, model loading and the stems |
+| `extract_seconds`, `model_seconds`, `mix_seconds` | extraction of the track; the model, with its loading; summing the background and writing the stems |
 | `peak_vram_reserved_gib`, `peak_vram_allocated_gib` | torch's `max_memory_reserved` and `max_memory_allocated`; `null` on the CPU. Memory outside torch's allocator is not counted ([Peak VRAM and the limit](../benchmarks/bench.md#peak-vram-and-the-limit)) |
-| `vram_limit_gib`, `vram_within_limit` | the 8 GiB limit and whether the reserved peak is within it; `null` on the CPU |
-| `peak_rss_gib` | peak host memory of the Python process (`ru_maxrss`), without ffmpeg |
-| `error` | `null`, or the exception; the exit status is then 1. A process that the system kills writes no report |
+| `peak_rss_gib` | peak host memory of the worker process (`ru_maxrss`), without ffmpeg |
 
-The script sets no allocator variables.
+The worker sets no allocator variables.
+
+**History: the old script.** The runs below were made with `python -m pewpew_syncro.benchmarks.voice_separation INPUT OUTPUT_DIR [--start S --length L] [--cpu]`, which wrote `voice.wav`, `rest.wav` and a `trial.json` with `audio_seconds`, `wall_seconds` (the time of `msst inference` alone, with model loading and writing, without extraction and mixing), `seconds_per_audio_minute`, `episode_24min_seconds`, `device`, the VRAM peaks, `vram_limit_gib` (8), `vram_within_limit`, `peak_rss_gib` and `error`. Its `wall_seconds` is therefore not the `wall_seconds` of `SeparationStats`.
 
 ## Hosts to allow
 
@@ -121,10 +118,18 @@ The code licences do not cover the weights. Use them for this local trial only, 
 
 **CPU only: says nothing about the GPU or about separation quality.** Run on 2026-12-05 in the agent sandbox (20 logical CPUs, `separation-cpu`, torch 2.11.0+cpu). `dbz-goku-vs-vegeta` is only on the founder's machine, so the input was the first 45 s of the [bench clip](../benchmarks/clips.md) `humanity-balloons-1937`:
 
+To repeat it with the remaining path (the worker has no `--start`/`--length`, so cut the excerpt first):
+
 ```bash
-HF_HUB_OFFLINE=1 uv run --extra separation-cpu python -m pewpew_syncro.benchmarks.voice_separation \
-  benchmarks/media/humanity-balloons-1937/clip.mkv benchmarks/results/voice-separation/cpu --start 0 --length 45 --cpu
+mkdir -p benchmarks/results/voice-separation/cpu
+ffmpeg -y -i benchmarks/media/humanity-balloons-1937/clip.mkv -t 45 -c copy benchmarks/results/voice-separation/cpu/excerpt.mkv
+HF_HUB_OFFLINE=1 uv run --extra separation-cpu python -m pewpew_syncro.separation_worker \
+  benchmarks/results/voice-separation/cpu/excerpt.mkv --language ja --ffmpeg "$(command -v ffmpeg)" \
+  --model-dir benchmarks/media/bandit-plus --cpu \
+  --voice-out benchmarks/results/voice-separation/cpu/voice.wav --background-out benchmarks/results/voice-separation/cpu/rest.wav
 ```
+
+**History:** the figures below were measured with the old whole-file script (`voice_separation.py ... --start 0 --length 45 --cpu`), not with the worker; its `wall_seconds` is the time of `msst inference` alone.
 
 | Value | Result (CPU only) |
 | --- | --- |
@@ -164,13 +169,18 @@ Go on only if it prints `OK`.
 On the full clip (195.3 s):
 
 ```bash
-uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation \
-  benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4 benchmarks/results/voice-separation/dbz-gpu
+mkdir -p benchmarks/results/voice-separation/dbz-gpu
+uv run --extra separation-rocm python -m pewpew_syncro.separation_worker \
+  benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4 --language ja --ffmpeg "$(command -v ffmpeg)" \
+  --model-dir benchmarks/media/bandit-plus \
+  --voice-out benchmarks/results/voice-separation/dbz-gpu/voice.wav --background-out benchmarks/results/voice-separation/dbz-gpu/rest.wav
 ```
+
+The result below was measured with the old whole-file script (`python -m pewpew_syncro.benchmarks.voice_separation INPUT benchmarks/results/voice-separation/dbz-gpu`), which is gone; a run of the command above reports `SeparationStats` instead of the JSON shown.
 
 ### GPU result
 
-Reported by the founder on 2026-12-05; no separate run date was given.
+History, measured with the old whole-file script. Reported by the founder on 2026-12-05; no separate run date was given.
 
 | Item | Value |
 | --- | --- |
@@ -257,11 +267,15 @@ The printed JSON, with the ffmpeg output in `error` shortened to `[...]`:
 
 ### Whole-episode run
 
-The founder ran the same script on the whole episode on the RX 9070 on 2026-12-06, one run, in the separation environment of the step (`UV_PROJECT_ENVIRONMENT=.venv-separation`, extra `separation-rocm`, torch 2.11.0+rocm7.2), with the weights already checked by SHA-256. This is the run that replaces the extrapolation above. The pipeline step `--separate-voice` prints no runtime or VRAM, so the trial script was used; it calls the same `extract_track` and `run_msst` as the step's worker. The episode is the one of the [bench episode run](../benchmarks/bench_episode_20261205.md) (1422.1 s of audio, the same length as in its report). The whole output is kept as [bench_separation-episode_20261206.md](../benchmarks/bench_separation-episode_20261206.md); the home path prefix in it is replaced by `<repo>`, nothing else was changed except trailing spaces at line ends. Since then the step reports its own runtime and peak memory ([Voice separation in usage.md](../usage.md#voice-separation)); the figures here stay the reference. **This run, and its 10.26 GiB of peak RAM, was made before the step separated in parts:** the trial script still hands the whole file to one `msst inference` call, as the step's worker did then. The step's worker now works in parts ([Peak RAM with parts](#peak-ram-with-parts-cpu)), so the 10.26 GiB figure no longer describes the step.
+History, measured with the old whole-file script (now removed). The founder ran the same script on the whole episode on the RX 9070 on 2026-12-06, one run, in the separation environment of the step (`UV_PROJECT_ENVIRONMENT=.venv-separation`, extra `separation-rocm`, torch 2.11.0+rocm7.2), with the weights already checked by SHA-256. This is the run that replaces the extrapolation above. The pipeline step `--separate-voice` printed no runtime or VRAM then, so the trial script was used; it called the same `extract_track` as the step's worker, but `run_msst` for the model. The episode is the one of the [bench episode run](../benchmarks/bench_episode_20261205.md) (1422.1 s of audio, the same length as in its report). The whole output is kept as [bench_separation-episode_20261206.md](../benchmarks/bench_separation-episode_20261206.md); the home path prefix in it is replaced by `<repo>`, nothing else was changed except trailing spaces at line ends. Since then the step reports its own runtime and peak memory ([Voice separation in usage.md](../usage.md#voice-separation)); the figures here stay the reference. **This run, and its 10.26 GiB of peak RAM, was made before the step separated in parts:** the trial script handed the whole file to one `msst inference` call, as the step's worker did then. The step's worker works in parts ([Peak RAM with parts](#peak-ram-with-parts-cpu)) and is now the only path, so the 10.26 GiB figure no longer describes the step.
+
+The command of the remaining path, which reports `SeparationStats` as its last line (the figures below were not measured with it):
 
 ```bash
-UV_PROJECT_ENVIRONMENT=.venv-separation uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation \
-  benchmarks/results/episode.mkv benchmarks/results/separation-episode
+mkdir -p benchmarks/results/separation-episode
+UV_PROJECT_ENVIRONMENT=.venv-separation uv run --extra separation-rocm python -m pewpew_syncro.separation_worker \
+  benchmarks/results/episode.mkv --language ja --ffmpeg "$(command -v ffmpeg)" --model-dir benchmarks/media/bandit-plus \
+  --voice-out benchmarks/results/separation-episode/voice.wav --background-out benchmarks/results/separation-episode/rest.wav
 ```
 
 | Item | Value |
@@ -284,7 +298,7 @@ The 504.3 s extrapolated from the clip was too high: the episode took 394.62 s, 
 
 **CPU only: says nothing about the GPU, the speed on it or the separation quality.** The step's worker (`separation_worker.py`) separates the track in parts of 300 s that overlap by 5 s, with the model loaded once and the stems appended with a linear crossfade ([usage.md](../usage.md#voice-separation)). The founder's 10.26 GiB for the 1422 s episode was [measured before this](#whole-episode-run). This section checks, in the agent sandbox, that the peak RAM no longer follows the length of the track. It was run on 2026-12-06 (20 logical CPUs, `separation-cpu`, torch 2.11.0+cpu), at the commit that introduced the parts.
 
-The trial script `benchmarks/voice_separation.py` does not go through the parts (it calls `run_msst` on the whole excerpt), so the worker itself was run. Its last output line is the JSON of `SeparationStats`, whose `peak_rss_gib` is the `ru_maxrss` of the worker process (without ffmpeg).
+The old trial script (`benchmarks/voice_separation.py`, removed since) did not go through the parts (it called `run_msst` on the whole excerpt), so the worker itself was run. Its last output line is the JSON of `SeparationStats`, whose `peak_rss_gib` is the `ru_maxrss` of the worker process (without ffmpeg).
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-cpu
