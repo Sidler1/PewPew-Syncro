@@ -1,4 +1,4 @@
-"""Peak memory readings shared by the voice separation worker and its trial script."""
+"""Peak memory readings of the voice separation worker (SeparationStats)."""
 
 from __future__ import annotations
 

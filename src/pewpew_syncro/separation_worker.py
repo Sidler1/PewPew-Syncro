@@ -18,7 +18,6 @@ import sys
 import tempfile
 import time
 from dataclasses import asdict
-from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
@@ -79,29 +78,24 @@ def late_start(audio: float | None, video: float | None) -> float:
     return max(0.0, audio - video)
 
 
-def extract_track(
-    ffmpeg: str, source: Path, wav: Path, language: str, start: float | None = None, length: float | None = None
-) -> float:
-    """Write the audio track of `language`, or an excerpt of it, as the 44.1 kHz stereo the model expects.
+def extract_track(ffmpeg: str, source: Path, wav: Path, language: str) -> float:
+    """Write the audio track of `language` as the 44.1 kHz stereo the model expects.
 
     The track is aligned with the video at t=0: when the audio starts later than the video, the start of the WAV is
-    padded with silence by that offset. An excerpt (`start`) is not padded. Returns the duration of one video frame.
+    padded with silence by that offset. Returns the duration of one video frame.
     """
     listing = probe_listing(ffmpeg, source)
     chosen = select_audio_stream(audio_streams(listing), language)
-    seek = [] if start is None else ["-ss", str(start)]
-    limit = [] if length is None else ["-t", str(length)]
     mapping = [] if chosen is None else ["-map", f"0:{chosen.index}"]
     padding: list[str] = []
-    if start is None:
-        offset = late_start(
-            first_timestamp(ffmpeg, source, "a", None if chosen is None else chosen.index),
-            first_timestamp(ffmpeg, source, "v"),
-        )
-        if round(offset * 1000) > 0:
-            padding = ["-af", f"adelay={round(offset * 1000)}:all=1"]
+    offset = late_start(
+        first_timestamp(ffmpeg, source, "a", None if chosen is None else chosen.index),
+        first_timestamp(ffmpeg, source, "v"),
+    )
+    if round(offset * 1000) > 0:
+        padding = ["-af", f"adelay={round(offset * 1000)}:all=1"]
     run_ffmpeg([
-        ffmpeg, "-y", *seek, "-i", str(source), *limit, *mapping,
+        ffmpeg, "-y", "-i", str(source), *mapping,
         "-vn", *padding, "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(wav),
     ])
     return frame_seconds(listing)
@@ -141,27 +135,6 @@ def check_stem_lengths(track: Path, stems: dict[str, Path], tolerance: float) ->
                 f"(allowed difference: one video frame, {tolerance:.3f} s); the stems would not line up with the video.",
                 "run again; if it repeats, report it with the video's audio track.",
             ))
-
-
-def run_msst(model_dir: Path, in_dir: Path, out_dir: Path, cpu: bool) -> None:
-    """Run `msst inference` in this process, so that torch's memory peaks and the RSS cover it."""
-    (script,) = entry_points(group="console_scripts", name="msst")
-    main_function = script.load()
-    argv = sys.argv
-    sys.argv = [
-        "msst", "inference", "--model_type", "bandit",
-        "--config_path", str(model_dir / CONFIG),
-        "--start_check_point", str(model_dir / CHECKPOINT),
-        "--input_folder", str(in_dir), "--store_dir", str(out_dir),
-        *(["--force_cpu"] if cpu else ["--device_ids", "0"]),
-    ]
-    try:
-        main_function()
-    except SystemExit as err:
-        if err.code not in (None, 0):
-            raise RuntimeError(f"msst inference exited with {err.code}") from err
-    finally:
-        sys.argv = argv
 
 
 def load_separator(model_dir: Path, cpu: bool) -> Any:
