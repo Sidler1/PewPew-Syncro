@@ -325,7 +325,7 @@ Fix: in the repository root run `UV_PROJECT_ENVIRONMENT=.venv-separation uv sync
 
 The command names the extra that fits your torch (or `--separation-extra`). Network and checksum problems also show up at this point, before the speech recognition.
 
-The measured runtime and VRAM of the step are not in this documentation yet; the [trial](research/voice-separation-trial.md) has the earlier measurement of the script it grew from.
+**Runtime and VRAM, measured.** On the RX 9070 (`separation-rocm`, torch 2.11.0+rocm7.2) a whole 24-minute episode (1422.14 s of audio) took 394.62 s (about 6.6 min, 16.65 s per minute of audio, 3.6 times faster than real time) with a peak of 0.97 GiB VRAM reserved by torch (0.71 GiB allocated), well within 8 GiB. The host process peaked at 10.26 GiB RAM. This is one founder run of the trial script, which calls the same functions as the step's worker; the step itself prints no runtime or VRAM. The time covers the model run (model loading included) but not the ffmpeg extraction and mixing, and it comes on top of the rest of the run. Whole output: [bench_separation-episode_20261206.md](benchmarks/bench_separation-episode_20261206.md); details: [trial](research/voice-separation-trial.md#whole-episode-run). The separation quality has not been rated yet.
 
 ## Outputs
 
