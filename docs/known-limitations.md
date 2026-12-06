@@ -10,6 +10,10 @@ The cause is the voice activity detection (VAD), which does not find these lines
 
 The output video keeps the original audio, so you can hear a missing line and add it to the `.srt` file by hand.
 
+## Files whose audio starts after the video
+
+Some files hold an audio track that starts after the video (for example 0.5 s in). The audio extraction reads both start times from the first frames and pads the start of the extracted audio with silence by that difference, in whole milliseconds, both for the 16 kHz audio that the recognition reads and for the [voice separation](usage.md#voice-separation). So the subtitles and the stems share the time base of the video, as the skip ranges and chapter times do. Audio that starts with the video or earlier is not changed (no negative shift), and a start that ffmpeg cannot report counts as 0. Subtitles written for such a file before this change show up early by the offset (the recognition counted from the start of the audio, not of the video) and need a new run.
+
 ## NVIDIA (CUDA) is untested
 
 The pipeline has not been tested on an NVIDIA GPU. Feedback on [installing](install-cuda.md) and running it there is welcome.
