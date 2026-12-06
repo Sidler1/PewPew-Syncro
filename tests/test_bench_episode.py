@@ -8,6 +8,7 @@ import pytest
 from test_bench import fake_meter, offload_meter
 
 from pewpew_syncro import pipeline as pipeline_module
+from pewpew_syncro import tools
 from pewpew_syncro.benchmarks import bench
 from pewpew_syncro.steps import asr, ffmpeg, sections, translate
 from pewpew_syncro.steps.base import DecodeCounts, Segment, TranslateStats
@@ -143,12 +144,89 @@ def test_a_failing_step_is_reported_as_a_failed_episode(episode, capsys, monkeyp
     assert reports_in(out)[0]["total"] is None
 
 
-@pytest.mark.parametrize("other", [["--asr-only"], ["--translate-only"], ["--vad-only"], ["--glossary"], ["--clips", "a"]])
+@pytest.mark.parametrize(
+    "other",
+    [
+        ["--asr-only"], ["--translate-only"], ["--glossary"], ["--clips", "a"],
+        ["--vad-only", "--glossary"], ["--vad-only", "--clips", "a"], ["--vad-only", "--asr-only"], ["--vad-only", "--translate-only"],
+    ],
+)
 def test_episode_excludes_the_clip_options(episode, capsys, other):
     with pytest.raises(SystemExit) as stopped:
         run_episode(episode, capsys, *other)
     assert stopped.value.code == 2
     assert "--episode" in capsys.readouterr().err
+
+
+def test_episode_still_refuses_no_vad_with_vad_only(episode, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        run_episode(episode, capsys, "--vad-only", "--no-vad")
+    assert stopped.value.code == 2
+    assert "--no-vad cannot be used with --vad-only" in capsys.readouterr().err
+
+
+def test_episode_vad_only_needs_an_existing_file(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--episode", str(tmp_path / "none.mkv"), "--vad-only"])
+    assert stopped.value.code == 2
+    assert "file not found" in capsys.readouterr().err
+
+
+@pytest.fixture
+def vad_episode(episode, monkeypatch):
+    """The episode fixture where only the extraction and the VAD may run, with three spans at 1-2, 3-4 and 8-9 s."""
+
+    def forbidden(name):
+        def fail(*args, **kwargs):
+            raise AssertionError(f"{name} must not run in a VAD sweep")
+
+        return fail
+
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(1.0, 2.0), (3.0, 4.0), (8.0, 9.0)])
+    monkeypatch.setattr(asr, "_load_asr", forbidden("loading Whisper"))
+    monkeypatch.setattr(asr, "_transcribe", forbidden("transcribe"))
+    monkeypatch.setattr(translate.Translate, "run", forbidden("translate"))
+    monkeypatch.setattr(bench, "benchmark_episode", forbidden("the episode pipeline"))
+    monkeypatch.setattr(tools, "ollama_version", forbidden("Ollama"))
+    monkeypatch.setattr(bench, "REPO_ROOT", episode.parent)
+    return episode
+
+
+def test_episode_vad_only_sweeps_the_vad_with_one_row_per_gap_and_no_references(vad_episode, capsys):
+    code, out = run_episode(vad_episode, capsys, "--vad-only", "--vad-merge-gap-s", "0", "1.5", "5")
+    assert code == 0
+    report = json.loads((vad_episode.parent / "out.json").read_text(encoding="utf-8"))
+    assert (report["mode"], report["episode"], list(report["clips"])) == ("vad_only", "ep01.mp4", ["ep01"])
+    rows = report["clips"]["ep01"]
+    assert [(r["vad_merge_gap_s"], r["spans"], r["span_seconds"], r["audio_seconds"]) for r in rows] == [
+        (0.0, 3, 3.0, 10.0), (1.5, 2, 4.0, 10.0), (5.0, 1, 8.0, 10.0),
+    ]
+    assert all(r["cues"] is None and r["cues_without_span"] is None and r["annotation"] is None for r in rows)
+    assert report["skipped"] == {} and report["failed"] == {}
+    assert out.startswith(bench.BLOCK_START) and out.strip().endswith(bench.BLOCK_END)
+    assert "mode: VAD only (CPU, no ASR, no translation)" in out and "episode: ep01.mp4" in out
+    table = [line.split() for line in out.splitlines() if line.startswith("ep01 ")]
+    assert [row[4:] for row in table] == [["0", "n/a", "n/a", "3", "3.0", "10.0"], ["1.5", "n/a", "n/a", "2", "4.0", "10.0"], ["5", "n/a", "n/a", "1", "8.0", "10.0"]]
+    assert json.loads(out.strip().splitlines()[-2]) == report
+
+
+def test_episode_vad_only_shows_no_absolute_path(vad_episode, capsys):
+    code, out = run_episode(vad_episode, capsys, "--vad-only")
+    assert code == 0
+    assert str(vad_episode.parent) not in out
+    assert str(vad_episode.parent) not in (vad_episode.parent / "out.json").read_text(encoding="utf-8")
+    assert "Results: out.json" in out
+
+
+def test_episode_vad_only_reports_a_failing_extraction_and_exits_1(vad_episode, capsys, monkeypatch):
+    def unreadable(path):
+        raise OSError(f"cannot read {vad_episode}")
+
+    monkeypatch.setattr(asr, "_read_audio", unreadable)
+    code, out = run_episode(vad_episode, capsys, "--vad-only")
+    assert code == 1
+    assert "failed ep01: cannot read ep01.mp4" in out
+    assert str(vad_episode.parent) not in out
 
 
 def test_a_missing_episode_file_is_a_usage_error(tmp_path, capsys):
