@@ -229,6 +229,67 @@ def test_episode_vad_only_reports_a_failing_extraction_and_exits_1(vad_episode, 
     assert str(vad_episode.parent) not in out
 
 
+# --- skip ranges --------------------------------------------------------------------------------------------------
+
+# An opening chapter at 0-2.5 s and an ending chapter at 8.5-10 s of the 10 s episode.
+CHAPTERS = {
+    "chapters": [
+        {"start_time": "0", "end_time": "2.5", "tags": {"title": "OP"}},
+        {"start_time": "2.5", "end_time": "8.5", "tags": {"title": "Part A"}},
+        {"start_time": "8.5", "end_time": "10", "tags": {"title": "Ending"}},
+    ]
+}
+SKIP = {
+    "ranges": [
+        {"kind": "opening", "source": "chapter", "start": 0.0, "end": 2.5},
+        {"kind": "ending", "source": "chapter", "start": 8.5, "end": 10.0},
+    ],
+    "removed_seconds": 4.0,
+}
+SKIP_LINE = "skip ranges ep01: opening chapter 0.0-2.5 s, ending chapter 8.5-10.0 s; removed 4.0 s"
+
+
+def test_episode_vad_only_applies_the_chapter_detector_of_the_pipeline_and_records_the_ranges(vad_episode, capsys, monkeypatch):
+    monkeypatch.setattr(sections, "read_chapters", lambda *args: CHAPTERS)
+    code, out = run_episode(vad_episode, capsys, "--vad-only", "--vad-merge-gap-s", "0")
+    assert code == 0
+    report = json.loads((vad_episode.parent / "out.json").read_text(encoding="utf-8"))
+    (row,) = report["clips"]["ep01"]
+    # 1-2 s lies inside the opening, 8-9 s is cut to 8-8.5 s by the ending; 3-4 s stays.
+    assert (row["spans"], row["span_seconds"]) == (2, 1.5)
+    assert report["skip"] == {"ep01": SKIP}
+    assert SKIP_LINE in out.splitlines()
+    assert json.loads(out.strip().splitlines()[-2]) == report
+    assert str(vad_episode.parent) not in out
+
+
+def test_episode_vad_only_without_chapters_records_no_ranges(vad_episode, capsys):
+    code, out = run_episode(vad_episode, capsys, "--vad-only", "--vad-merge-gap-s", "0")
+    report = json.loads((vad_episode.parent / "out.json").read_text(encoding="utf-8"))
+    assert code == 0
+    assert report["skip"] == {"ep01": {"ranges": [], "removed_seconds": 0.0}}
+    assert "skip ranges ep01: none; removed 0.0 s" in out.splitlines()
+
+
+def test_the_episode_run_records_the_skip_ranges_in_the_block_and_the_json(episode, capsys, monkeypatch):
+    monkeypatch.setattr(sections, "read_chapters", lambda *args: CHAPTERS)
+    code, out = run_episode(episode, capsys, "--preset", "fast")
+    assert code == 0
+    (report,) = reports_in(out)
+    assert report["total"]["skip"] == SKIP and report["clips"]["ep01"]["skip"] == SKIP
+    saved = json.loads((episode.parent / "out.json").read_text(encoding="utf-8"))
+    assert saved["total"]["skip"] == SKIP
+    assert SKIP_LINE in out.splitlines()
+
+
+def test_the_episode_run_without_chapters_records_no_ranges(episode, capsys):
+    code, out = run_episode(episode, capsys, "--preset", "fast")
+    (report,) = reports_in(out)
+    assert code == 0
+    assert report["total"]["skip"] == {"ranges": [], "removed_seconds": 0.0}
+    assert "skip ranges ep01: none; removed 0.0 s" in out.splitlines()
+
+
 def test_a_missing_episode_file_is_a_usage_error(tmp_path, capsys):
     with pytest.raises(SystemExit) as stopped:
         bench.main(["--episode", str(tmp_path / "none.mkv")])
