@@ -4,7 +4,9 @@ State as of 2026-12-05. Candidate and alternatives: [local-ai-stack.md, section 
 
 ## Purpose
 
-A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are two optional extras in `pyproject.toml` (`separation-rocm`, `separation-cpu`), and the pipeline never imports the trial script [`voice_separation.py`](../../src/pewpew_syncro/benchmarks/voice_separation.py).
+The app now has an opt-in step built from this trial: [Voice separation in usage.md](../usage.md#voice-separation) (`--separate-voice`, off by default). The sections below are the trial itself.
+
+A trial, not an integration: find out whether BandIt Plus removes Japanese speech and keeps music and effects well enough, and what it costs on the RX 9070. The app pipeline and the default install stay unchanged: the packages are optional extras in `pyproject.toml` (`separation-rocm`, `separation-cuda`, `separation-cpu`), and the pipeline never imports the trial script [`voice_separation.py`](../../src/pewpew_syncro/benchmarks/voice_separation.py).
 
 ## Candidate
 
@@ -21,7 +23,7 @@ If the trial fails, the fallback named in the research is Demucs `htdemucs_ft`; 
 
 ## Install on ROCm (RX 9070)
 
-The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda` and `separation-cpu`.
+The project's `rocm` extra cannot be reused: `msst` 0.1.0 requires `torch<2.12`, the project pins torch 2.15.0, and the `rocm7.14` index has no torch below 2.14 for Python 3.12. `separation-rocm` therefore uses torch 2.11.0 from the `rocm7.2` index. It conflicts with `rocm`, `rocm-gfx110x`, `cuda`, `separation-cuda` and `separation-cpu`.
 
 **Checked so far:** both extras are locked in `uv.lock` (uv 0.13.13). `separation-cpu` was installed and the script ran [on the CPU](#cpu-sandbox-check). Under `separation-rocm`, one [run on the RX 9070](#gpu-result) separated a full clip without error. That is the only evidence for torch 2.11.0+rocm7.2 on this card (gfx1201); [MSST's compatibility notes](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/compatibility.md) mention CUDA, not ROCm.
 

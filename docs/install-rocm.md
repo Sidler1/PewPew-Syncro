@@ -91,7 +91,7 @@ Pick the extra for your GPU. Use it in every `uv sync` and `uv run` below, and r
 | RDNA4 | gfx1200 (RX 9060 / 9060 XT), gfx1201 (RX 9070 / 9070 XT) | `rocm` |
 | RDNA3 | gfx1100, gfx1101, gfx1102 (RX 7600 to RX 7900 series) | `rocm-gfx110x` |
 
-`rocm` and `rocm-gfx110x` each install only the device wheels of their chips. These two, `cuda` and the two [trial extras](#optional-voice-separation-trial-extras) all exclude each other (`[tool.uv] conflicts` in `pyproject.toml`).
+`rocm` and `rocm-gfx110x` each install only the device wheels of their chips. These two, `cuda` and the three [separation extras](#optional-voice-separation) all exclude each other (`[tool.uv] conflicts` in `pyproject.toml`).
 
 **Other AMD GPUs are not supported.** To request support, open an issue on the project repository with the GPU name and its gfx target (`rocminfo | grep gfx`).
 
@@ -147,15 +147,25 @@ uv run --extra rocm pewpew-syncro-fetch-models
 
 This downloads the Whisper models of both presets from Hugging Face (whisper-large-v3: about 3.1 GB, whisper-large-v3-turbo: about 1.6 GB; the ctranslate2 models are skipped because faster-whisper is not installed on ROCm) and runs `ollama pull` for both translation models. Runs load the models offline, so run this once before the first video; see [usage.md](usage.md#models).
 
-## Optional: voice separation trial extras
+## Optional: voice separation
 
-**The app does not need them, and steps 1 to 6 do not use them.** They are tooling for the [voice separation trial](research/voice-separation-trial.md), which has its own steps, hosts and licence notes. Its package `msst` needs torch below 2.12, so they pin an older torch than the app.
+**The app does not need this, and steps 1 to 6 do not use it.** Install it only to use `--separate-voice`, which writes the voice and the background of the audio track as two WAV stems; what the step does and writes is in [usage.md](usage.md#voice-separation). The model package `msst` needs torch below 2.12, so the separation extras pin an older torch than the app and cannot be installed into the app's `.venv`. The step runs the model in its own environment, `.venv-separation` in the repository root:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-rocm
+```
+
+Run it in the repository root, once. Then process a video as before, with the app's extra:
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --separate-voice
+```
 
 | Extra | For | Versions in `uv.lock` | Index of torch packages |
 | --- | --- | --- | --- |
-| `separation-rocm` | the trial on an AMD GPU; run only on an RX 9070 | msst 0.1.0, torch `2.11.0+rocm7.2`, torchaudio `2.11.0+rocm7.2`, triton-rocm 3.6.0 | `pytorch-rocm72` (`https://download.pytorch.org/whl/rocm7.2`), also for triton-rocm |
-| `separation-cpu` | the trial without a GPU | msst 0.1.0, torch `2.11.0+cpu`, torchaudio `2.11.0+cpu` (Linux) | `pytorch-cpu` (`https://download.pytorch.org/whl/cpu`) |
+| `separation-rocm` | separation on an AMD GPU; run only on an RX 9070 | msst 0.1.0, torch `2.11.0+rocm7.2`, torchaudio `2.11.0+rocm7.2`, triton-rocm 3.6.0 | `pytorch-rocm72` (`https://download.pytorch.org/whl/rocm7.2`), also for triton-rocm |
+| `separation-cpu` | separation without a GPU, slow (`--separation-extra cpu`) | msst 0.1.0, torch `2.11.0+cpu`, torchaudio `2.11.0+cpu` (Linux) | `pytorch-cpu` (`https://download.pytorch.org/whl/cpu`) |
 
-Neither installs the ROCm SDK packages of the `rocm` extras.
+Neither installs the ROCm SDK packages of the `rocm` extras. The extra is taken from the torch of the app's environment; `--separation-extra` sets it. `[tool.uv] conflicts` declares `rocm`, `rocm-gfx110x`, `cuda`, `separation-rocm`, `separation-cuda` and `separation-cpu` mutually exclusive, so a command takes only one of them: that is why the separation has its own environment. The same extras also serve the [voice separation trial](research/voice-separation-trial.md#install-on-rocm-rx-9070), which syncs `separation-rocm` into `.venv` instead; `uv sync --extra rocm` (or your extra) switches `.venv` back.
 
-`[tool.uv] conflicts` declares `rocm`, `rocm-gfx110x`, `cuda`, `separation-rocm` and `separation-cpu` mutually exclusive, so a command takes only one of them. `uv run --extra separation-rocm` switches `.venv` to the trial packages; `uv sync --extra rocm` (or your extra) switches it back.
+On the first run the step downloads the model files (checkpoint and config) from GitHub into `~/.cache/pewpew-syncro/bandit-plus/` and checks their SHA-256; allow `github.com` and `release-assets.githubusercontent.com` for it. `pesq`, a dependency of `msst`, is built from source, so a C compiler is needed (Ubuntu: `sudo apt install build-essential`). Without the extra the run fails before any work with the command to run, see [Troubleshooting](usage.md#troubleshooting).
