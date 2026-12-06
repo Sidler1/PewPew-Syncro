@@ -14,7 +14,9 @@ import wave
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 from pewpew_syncro import cli, pipeline, runtime_stats, separation, separation_worker
 from pewpew_syncro.cli import build_parser, config_from_args
@@ -392,49 +394,84 @@ def write_wav(path: Path, seconds: float, label: bytes = b"", rate: int = 8000, 
 
 
 WORKER_TRACK_SECONDS = 10.0
+RATE = 8000  # sample rate of the fake tracks; the worker takes it from the file
 
 
-def run_worker(monkeypatch, tmp_path, stem_seconds: dict[str, float], cpu: bool = True):
-    """The worker with msst and ffmpeg faked: extraction writes a 10 s track, msst its three stems of the given
-    lengths (speech, music and effects), ffmpeg's mix of music and effects writes `stem_seconds["mix"]`."""
+class FakeSeparator:
+    """The model of msst, faked: a context manager whose `separate` returns the speech as the input, the music as a
+    quarter and the effects as another quarter of it (so the background is half the input), scaled by `gains[call]`.
+    `seconds` makes the music and the effects that long, whatever the input."""
+
+    def __init__(self, gains=(1.0,), seconds=None):
+        self.gains, self.seconds, self.inputs = gains, seconds, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return None
+
+    def separate(self, audio, sample_rate=None):
+        assert sample_rate == RATE and audio.dtype == np.float32 and audio.shape[0] == 2  # (channels, samples)
+        gain = self.gains[min(len(self.inputs), len(self.gains) - 1)]
+        self.inputs.append(audio.copy())
+        quarter = np.zeros((2, round(self.seconds * RATE)), np.float32) if self.seconds is not None else audio * 0.25
+        return {"speech": audio * gain, "music": quarter * gain, "effects": quarter * gain}
+
+
+def run_worker_in_full(
+    monkeypatch, tmp_path, stem_seconds: dict[str, float], cpu: bool = True, track=None, separator=None
+):
+    """The worker with msst and the extraction faked: extraction writes `track` (frames, 2 array at 8 kHz; default a
+    10 s silence) and returns it as the 16-bit WAV reads back in `extracted_track` of the result; the model is
+    `separator`, by default one whose music and effects are `stem_seconds["mix"]` long."""
     extracted = []
     wants_cpu = cpu
+    separator = separator or FakeSeparator(seconds=stem_seconds["mix"] if stem_seconds["mix"] != WORKER_TRACK_SECONDS else None)
+    heard = {}
 
-    def fake_run_msst(model_dir, in_dir, out_dir, cpu):
-        assert (in_dir / "clip.wav").is_file() and cpu is wants_cpu
-        stems = out_dir / "clip"
-        stems.mkdir(parents=True)
-        for name in ("speech", "music", "effects"):
-            write_wav(stems / f"{name}.wav", WORKER_TRACK_SECONDS, label=name.encode().ljust(8))
+    def fake_load_separator(model_dir, cpu):
+        assert cpu is wants_cpu and model_dir == tmp_path
+        heard["loads"] = heard.get("loads", 0) + 1
+        return separator
 
     def fake_extract(ffmpeg, source, wav, language, start=None, length=None):
         extracted.append((source, language))
-        write_wav(wav, WORKER_TRACK_SECONDS)
+        if track is None:
+            write_wav(wav, WORKER_TRACK_SECONDS, rate=RATE)
+        else:
+            sf.write(wav, track, RATE, subtype="PCM_16")
+        heard["track"] = sf.read(wav, dtype="float32", always_2d=True)[0]
         return 1 / 25
 
-    def fake_ffmpeg(args):
-        write_wav(Path(args[-1]), stem_seconds["mix"], label=b"mixed   ", float32=True)
-
-    monkeypatch.setattr(separation_worker, "run_msst", fake_run_msst)
+    monkeypatch.setattr(separation_worker, "load_separator", fake_load_separator)
     monkeypatch.setattr(separation_worker, "extract_track", fake_extract)
-    monkeypatch.setattr(separation_worker, "run_ffmpeg", fake_ffmpeg)
     out = tmp_path / "out"
     status = separation_worker.main([
         str(tmp_path / "clip.mp4"), "--language", "ja", "--ffmpeg", "ffmpeg", "--model-dir", str(tmp_path),
         "--voice-out", str(out / "clip.ja.voice.wav"), "--background-out", str(out / "clip.ja.background.wav"),
         *(["--cpu"] if cpu else []),
     ])
-    return status, extracted, out
+    return status, extracted, out, heard, separator
 
 
-def test_worker_writes_voice_and_the_mix_of_music_and_effects_and_leaves_nothing_else(monkeypatch, tmp_path):
-    """msst and ffmpeg are faked: msst writes its three stems, ffmpeg writes its last argument."""
-    status, extracted, out = run_worker(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS})
+def run_worker(monkeypatch, tmp_path, stem_seconds: dict[str, float], cpu: bool = True):
+    """`run_worker_in_full` with the defaults: status, the extractions made and the output folder."""
+    return run_worker_in_full(monkeypatch, tmp_path, stem_seconds, cpu)[:3]
 
+
+def test_worker_writes_voice_and_the_sum_of_music_and_effects_and_leaves_nothing_else(monkeypatch, tmp_path):
+    signal = np.random.default_rng(1).uniform(-0.5, 0.5, (round(WORKER_TRACK_SECONDS * RATE), 2))
+
+    status, extracted, out, heard, _ = run_worker_in_full(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=signal)
+
+    voice, rate = sf.read(out / "clip.ja.voice.wav", dtype="float32", always_2d=True)
+    background, _ = sf.read(out / "clip.ja.background.wav", dtype="float32", always_2d=True)
     assert status == 0
     assert extracted == [(tmp_path / "clip.mp4", "ja")]
-    assert (out / "clip.ja.voice.wav").read_bytes().endswith(b"speech  ")
-    assert (out / "clip.ja.background.wav").read_bytes().endswith(b"mixed   ")
+    assert rate == RATE and heard["loads"] == 1
+    np.testing.assert_allclose(voice, heard["track"], atol=1e-6)
+    np.testing.assert_allclose(background, heard["track"] * 0.5, atol=1e-6)
     assert sorted(path.name for path in out.iterdir()) == ["clip.ja.background.wav", "clip.ja.voice.wav"]
 
 
@@ -577,6 +614,166 @@ def test_first_timestamps_are_read_from_the_container(tmp_path):
     assert separation_worker.first_timestamp(FFMPEG, tmp_path / "missing.mkv", "a") is None
 
 
+# --- separation in overlapping parts -------------------------------------------------------------------------------
+
+PART, OVERLAP = 2.0, 0.5  # seconds, small enough for a short signal
+
+
+@pytest.fixture
+def small_parts(monkeypatch):
+    monkeypatch.setattr(separation_worker, "PART_SECONDS", PART)
+    monkeypatch.setattr(separation_worker, "OVERLAP_SECONDS", OVERLAP)
+
+
+def noise(seconds: float, seed: int = 7):
+    """A signal in which every sample differs, so that a gap, a repeat or a shift shows."""
+    return np.random.default_rng(seed).uniform(-0.5, 0.5, (round(seconds * RATE), 2))
+
+
+def written(out: Path):
+    voice = sf.read(out / "clip.ja.voice.wav", dtype="float32", always_2d=True)[0]
+    background = sf.read(out / "clip.ja.background.wav", dtype="float32", always_2d=True)[0]
+    return voice, background
+
+
+def test_a_track_of_several_parts_is_joined_without_gap_shift_or_level_jump(monkeypatch, tmp_path, small_parts):
+    # 5.3 s: parts of 2 s that start every 1.5 s -> 0-2, 1.5-3.5, 3-5, 4.5-5.3 (four parts, three seams)
+    status, _, out, heard, separator = run_worker_in_full(
+        monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=noise(5.3)
+    )
+
+    voice, background = written(out)
+    track = heard["track"]
+    assert status == 0
+    assert len(voice) == len(background) == len(track)  # the length of the input, to the sample
+    np.testing.assert_allclose(voice, track, atol=1e-6)  # every sample, so also around the seams
+    np.testing.assert_allclose(background, track * 0.5, atol=1e-6)
+    assert [len(audio[0]) / RATE for audio in separator.inputs] == [2.0, 2.0, 2.0, 0.8]
+    assert heard["loads"] == 1  # the model is loaded once for all parts
+
+
+def test_each_part_starts_where_the_overlap_of_the_previous_one_begins(monkeypatch, tmp_path, small_parts):
+    _, _, _, heard, separator = run_worker_in_full(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=noise(5.3))
+
+    hop = round((PART - OVERLAP) * RATE)
+    for number, audio in enumerate(separator.inputs):
+        np.testing.assert_array_equal(audio.T, heard["track"][number * hop: number * hop + round(PART * RATE)])
+
+
+def test_the_overlap_is_a_linear_crossfade_between_the_two_parts(monkeypatch, tmp_path, small_parts):
+    # constant input; the model's level drops from 1.0 to 0.5 in the second part: the seam must glide down linearly
+    level = 0.5
+    track = np.full((round(3.0 * RATE), 2), level)  # parts 0-2 and 1.5-3: the seam is 1.5-2 s
+    _, _, out, heard, _ = run_worker_in_full(
+        monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=track, separator=FakeSeparator(gains=(1.0, 0.5))
+    )
+
+    voice, _ = written(out)
+    x = heard["track"][0, 0]
+    seam = slice(round(1.5 * RATE), round(2.0 * RATE))
+    steps = np.diff(voice[:, 0])
+    np.testing.assert_allclose(voice[: seam.start, 0], x, atol=1e-6)  # first part before the seam
+    np.testing.assert_allclose(voice[seam.stop:, 0], 0.5 * x, atol=1e-6)  # second part after it
+    np.testing.assert_allclose(steps[seam.start: seam.stop - 1], -0.5 * x / (OVERLAP * RATE + 1), atol=1e-6)  # one slope
+    assert voice[seam, 0].min() > 0.5 * x and voice[seam, 0].max() < x  # strictly between the two levels
+    assert np.abs(steps).max() < 0.5 * x / (OVERLAP * RATE) * 1.1  # no jump anywhere
+
+
+def test_a_track_shorter_than_one_part_makes_exactly_one_model_call_with_the_whole_track(monkeypatch, tmp_path):
+    status, _, out, heard, separator = run_worker_in_full(  # default parts of 300 s
+        monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=noise(WORKER_TRACK_SECONDS)
+    )
+
+    voice, background = written(out)
+    assert status == 0 and len(separator.inputs) == 1
+    np.testing.assert_array_equal(separator.inputs[0].T, heard["track"])
+    np.testing.assert_allclose(voice, heard["track"], atol=1e-6)
+    np.testing.assert_allclose(background, heard["track"] * 0.5, atol=1e-6)
+
+
+def test_a_track_of_exactly_one_part_is_one_part(monkeypatch, tmp_path, small_parts):
+    _, _, out, heard, separator = run_worker_in_full(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=noise(PART))
+
+    assert len(separator.inputs) == 1
+    np.testing.assert_allclose(written(out)[0], heard["track"], atol=1e-6)
+
+
+def test_the_default_parts_are_about_five_minutes_with_a_few_seconds_of_overlap():
+    assert 240 <= separation_worker.PART_SECONDS <= 360
+    assert 2 <= separation_worker.OVERLAP_SECONDS <= 10
+
+
+def test_a_stem_a_few_samples_off_in_a_part_is_fitted_and_the_output_keeps_the_input_length(
+    monkeypatch, tmp_path, small_parts
+):
+    class Short(FakeSeparator):  # a model that returns three samples too few for every part
+        def separate(self, audio, sample_rate=None):
+            return {name: stem[:, :-3] for name, stem in super().separate(audio, sample_rate).items()}
+
+    _, _, out, heard, _ = run_worker_in_full(
+        monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=noise(5.3), separator=Short()
+    )
+
+    voice, background = written(out)
+    assert len(voice) == len(background) == len(heard["track"])
+
+
+def test_a_stem_more_than_one_frame_off_in_a_later_part_fails_and_leaves_no_stem(
+    monkeypatch, tmp_path, small_parts, capsys
+):
+    class Late(FakeSeparator):  # the third part comes back half a second short
+        def separate(self, audio, sample_rate=None):
+            stems = super().separate(audio, sample_rate)
+            return stems if len(self.inputs) < 3 else {name: stem[:, : -RATE // 2] for name, stem in stems.items()}
+
+    status, _, out, _, _ = run_worker_in_full(
+        monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, track=noise(5.3), separator=Late()
+    )
+
+    err = capsys.readouterr().err
+    assert status == 1 and "voice stem" in err and "1.500 s" in err and "2.000 s" in err and "Traceback" not in err
+    assert not list(out.iterdir())
+
+
+@needs_ffmpeg
+def test_late_audio_is_padded_once_at_the_track_start_and_the_stems_match_the_track_in_every_part(
+    monkeypatch, tmp_path, small_parts
+):
+    video = tmp_path / "late.mkv"
+    make_video(video, audio_delay=0.5)  # 0.5 s of padding plus 2 s of tone: 2.5 s, parts 0-2 and 1.5-2.5
+    real_extract = separation_worker.extract_track
+    kept = {}
+
+    def extract(ffmpeg, source, wav, language, start=None, length=None):
+        frame = real_extract(ffmpeg, source, wav, language, start, length)
+        kept["track"] = sf.read(wav, dtype="float32", always_2d=True)
+        return frame
+
+    class Real44k(FakeSeparator):
+        def separate(self, audio, sample_rate=None):
+            assert sample_rate == 44100
+            self.inputs.append(audio.copy())
+            return {"speech": audio, "music": audio * 0.25, "effects": audio * 0.25}
+
+    separator = Real44k()
+    monkeypatch.setattr(separation_worker, "extract_track", extract)
+    monkeypatch.setattr(separation_worker, "load_separator", lambda model_dir, cpu: separator)
+    out = tmp_path / "out"
+
+    status = separation_worker.main([
+        str(video), "--language", "ja", "--ffmpeg", FFMPEG, "--model-dir", str(tmp_path),
+        "--voice-out", str(out / "v.wav"), "--background-out", str(out / "b.wav"), "--cpu",
+    ])
+
+    track, rate = kept["track"]
+    voice, _ = sf.read(out / "v.wav", dtype="float32", always_2d=True)
+    assert status == 0 and len(separator.inputs) == 2
+    assert len(voice) == len(track)  # equal to the extracted length (which has the padding in it)
+    assert np.abs(track[: int(0.45 * rate)]).max() == 0  # silence over the late start
+    np.testing.assert_allclose(voice, track, atol=1e-6)  # nothing shifted by the join, no second padding at a part
+    assert np.abs(voice[int(1.6 * rate): int(1.9 * rate)]).max() > 0.01  # the tone goes on in the second part
+
+
 # --- runtime and memory stats ------------------------------------------------------------------------------------
 
 GIB = 1024**3
@@ -597,15 +794,15 @@ def last_line(text: str) -> str:
 
 
 def test_worker_prints_the_runtime_with_its_phases_as_the_last_stdout_line(monkeypatch, tmp_path, capsys):
-    # started, extraction begins, model begins, mix begins, mix done, finished
-    monkeypatch.setattr(separation_worker, "time", fake_clock(100.0, 101.0, 103.0, 110.0, 112.0, 115.0))
+    # started, extraction begins, model loading begins, (one part:) model done, stems written, all parts done, finished
+    monkeypatch.setattr(separation_worker, "time", fake_clock(100.0, 101.0, 103.0, 105.0, 107.0, 108.0, 115.0))
 
     status, _, _ = run_worker(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS})
 
     stats = json.loads(last_line(capsys.readouterr().out))
     assert status == 0
     assert (stats["wall_seconds"], stats["extract_seconds"], stats["model_seconds"], stats["mix_seconds"]) == (
-        15.0, 2.0, 7.0, 2.0,
+        15.0, 2.0, 3.0, 2.0,
     )
 
 
