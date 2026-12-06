@@ -82,6 +82,8 @@ Against the [acceptance criteria](../alpha-acceptance.md):
 
 The report's own `minutes per 24-min episode` line, derived from this episode's realtime factor, says 3.0 (`fast`) and 5.8 (`best`). It was one run of one episode.
 
+**VAD windows of this episode:** a later CPU-only [VAD sweep](bench.md#vad-sweep-of-an-episode) of the same episode (founder's report block, [bench_vad-episode_20261206.md](bench_vad-episode_20261206.md), commit `186dbd6`, 2026-12-06) found 136 windows of 556.5 s at the default merge gap of 1 s; the [ASR analysis](episode-asr-analysis.md#vad-windows-of-the-episode) uses them.
+
 ## Results (GPU)
 
 Run of 2026-12-02 (report time 12:33 +01:00), checked against the code and the report's own sums. Six clips ran, none was skipped or failed, and nothing crashed. This block was recorded before the bench printed audio lengths and realtime factors, so it has none (see Speed below); later blocks carry them per clip and in `TOTAL` ([Realtime factor](bench.md#realtime-factor)).
