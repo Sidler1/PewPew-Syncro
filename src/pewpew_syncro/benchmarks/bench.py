@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
 import resource
 import sys
 import tempfile
@@ -47,6 +48,7 @@ from pewpew_syncro.tools import _base_url, _get_json, _normalize_model, check_ff
 from pewpew_syncro.vocalization import SPEECH
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
+REPO_ROOT = BENCHMARKS_DIR.parent
 GLOSSARY_NAME = "glossary.txt"
 OWN_VIDEO_SUFFIXES = (".mp4", ".mkv", ".webm")
 GIB = 2**30
@@ -1171,6 +1173,32 @@ def _vad_line(settings: dict[str, Any]) -> str:
     return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true){merge}{shortest}"
 
 
+def display_path(path: Path | str) -> str:
+    """A path as the report shows it: relative to the repository root, else with the home folder as `~`, else as is."""
+    given = Path(path)
+    if not given.is_absolute():
+        return str(path)
+    for root, mark in ((REPO_ROOT, ""), (Path.home(), "~")):
+        try:
+            rest = given.relative_to(root).as_posix()
+        except ValueError:
+            continue
+        if not mark:
+            return rest
+        return mark if rest == "." else f"{mark}/{rest}"
+    return str(path)
+
+
+def redact_paths(text: str) -> str:
+    """`text` with the absolute repository prefix removed and the home prefix written as `~`."""
+    for root, mark in ((REPO_ROOT, ""), (Path.home(), "~")):
+        prefix = root.as_posix().rstrip("/")
+        if prefix:
+            text = re.sub(re.escape(prefix) + r"/", f"{mark}/" if mark else "", text)
+            text = re.sub(re.escape(prefix) + r"(?![\w.\-/])", mark or ".", text)
+    return text
+
+
 def _commit_lines(system: dict[str, str]) -> list[str]:
     modified = system.get("modified")
     return [f"commit: {system.get('commit') or 'unknown'}", *([f"modified: {modified}"] if modified else [])]
@@ -1223,7 +1251,7 @@ def render_report(
             "", f"CRASH in preset {crash.preset}, clip {crash.clip}, step {crash.step}; results above are partial.",
             crash.trace.rstrip(),
         ]
-    lines += ["", *notes, *(f"Results: {path}" for path in files), *(f"Subtitles: {path}/" for path in subtitle_folders), "", "result JSON (one line per preset):"]
+    lines += ["", *notes, *(f"Results: {display_path(path)}" for path in files), *(f"Subtitles: {display_path(path)}/" for path in subtitle_folders), "", "result JSON (one line per preset):"]
     lines += [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in reports]
     lines.append(BLOCK_END)
     return "\n".join(lines)
@@ -1311,7 +1339,7 @@ def render_vad_report(
         lines += ["", *problems]
     if crash:
         lines += ["", f"CRASH in clip {crash.clip}; results above are partial.", crash.trace.rstrip()]
-    lines += ["", *notes, *(f"Results: {path}" for path in files), "", "result JSON (one line):"]
+    lines += ["", *notes, *(f"Results: {display_path(path)}" for path in files), "", "result JSON (one line):"]
     lines.append(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
     lines.append(BLOCK_END)
     return "\n".join(lines)
@@ -1352,7 +1380,7 @@ def find_clips(
         annotation = parse_annotation(annotation_path.read_text(encoding="utf-8")) if annotation_path.is_file() else []
         needed = ("ja",) if annotation or asr_only else ("ja", "de")
         if not translate_only and not video.is_file():
-            skipped[name] = f"not fetched ({video} missing); run pewpew-syncro-fetch-clips"
+            skipped[name] = f"not fetched (<media>/{video.relative_to(media_dir).as_posix()} missing); run pewpew-syncro-fetch-clips"
         elif any(not refs[lang] for lang in needed):
             missing = [f"{lang}.srt" for lang in needed if not refs[lang]]
             skipped[name] = f"{' and '.join(missing)} missing or empty"
@@ -1454,7 +1482,7 @@ def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str
                     )
                 run.results.append(result)
             except EXPECTED_ERRORS as err:
-                run.failed[name] = str(err)
+                run.failed[name] = redact_paths(str(err))
                 print(f"Error in {name}: {err}", file=sys.stderr)
     return 0
 
@@ -1475,7 +1503,7 @@ def _write_results(reports: list[dict[str, Any]], output: Path | None, now: date
             path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             files.append(path)
         except OSError as err:
-            notes.append(f"Result file {path} not written: {err}")
+            notes.append(f"Result file {display_path(path)} not written: {redact_paths(str(err))}")
     return files
 
 
@@ -1498,11 +1526,11 @@ def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
             try:
                 results[name] = sweep_clip(clip, configs)
             except EXPECTED_ERRORS as err:
-                failed[name] = str(err)
+                failed[name] = redact_paths(str(err))
                 print(f"Error in {name}: {err}", file=sys.stderr)
     except (Exception, KeyboardInterrupt):
-        crash = Crash("-", name, "vad", traceback.format_exc())
-    report = build_vad_report(configs, results, skipped, failed, now, collect_system_info(ollama=False))
+        crash = Crash("-", name, "vad", redact_paths(traceback.format_exc()))
+    report = build_vad_report(configs, results, skipped, failed, now, {k: redact_paths(v) for k, v in collect_system_info(ollama=False).items()})
     if crash:
         report["crash"] = dataclasses.asdict(crash)
     files = _write_results([report], args.output, now, notes)
@@ -1565,10 +1593,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         code = _run(args, runs, skipped, notes, where)
     except (Exception, KeyboardInterrupt):
-        crash = Crash(where.preset, where.clip, where.step, traceback.format_exc())
+        crash = Crash(where.preset, where.clip, where.step, redact_paths(traceback.format_exc()))
         code = 1
 
     system = collect_system_info(ollama=False) if args.asr_only else collect_system_info(runs[0].config.ollama_host)
+    system = {key: redact_paths(value) for key, value in system.items()}  # e.g. OLLAMA_MODELS in `env`
     reports = []
     for run in [r for r in runs if r.started] or runs:
         if args.episode:

@@ -214,6 +214,8 @@ Every run ends with exactly one block on stdout, between `===== PEWPEW BENCH REP
 - CPU model, cores, RAM, OS and Ollama version. A value that could not be determined shows `unknown`.
 - The tables below (a summary first: models, results, CER/chrF per clip and one line per preset with the minutes per 24-minute episode, see [Realtime factor](#realtime-factor)), the skipped and failed clips with their reasons, the paths of the result files and of the [subtitle folders](#subtitle-files) and one compact JSON line per preset (the same content as the result file, with the machine under `system`).
 
+No user path is printed, in the block or in the result JSON: a path inside the repository is written relative to it, one under the home folder with `~`, and a clip that was not fetched is skipped with `not fetched (<media>/<clip>/clip.mkv missing)`, relative to the `--media` folder. Home and repository prefixes in failed-clip messages, tracebacks and environment values are replaced the same way.
+
 The block is also printed after an unexpected error. It then holds the results so far, the preset, clip and step that failed, the traceback and, in the JSON, a `crash` entry; the exit code is 1. The bench never writes [presets.md](presets.md); an agent checks the numbers in the block and fills it. A real block (RX 9070, both presets) is kept unchanged in [bench_result.md](bench_result.md); its checked values and findings are in [presets.md](presets.md#results-gpu).
 
 ### Kept report blocks
