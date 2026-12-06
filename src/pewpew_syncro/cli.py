@@ -7,7 +7,14 @@ import sys
 from pathlib import Path
 
 from pewpew_syncro import glossary, skip
-from pewpew_syncro.config import ASR_BACKENDS, DEFAULT_PRESET, PRESETS, TRANSLATION_CONTEXT_MODES, Config
+from pewpew_syncro.config import (
+    ASR_BACKENDS,
+    DEFAULT_PRESET,
+    PRESETS,
+    SEPARATION_EXTRAS,
+    TRANSLATION_CONTEXT_MODES,
+    Config,
+)
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import default_pipeline
 from pewpew_syncro.steps.base import PipelineContext
@@ -117,6 +124,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--ending", type=_range, metavar="START-END", help="ending to skip, same format as --opening"
     )
     parser.add_argument(
+        "--separate-voice", action="store_true",
+        help="also write the voice and the background of the audio track as two WAV stems (needs a separation extra)",
+    )
+    parser.add_argument(
+        "--separation-extra", choices=SEPARATION_EXTRAS,
+        help="extra of the separation environment (default: from the installed torch)",
+    )
+    parser.add_argument(
         "--import-characters", type=Path, metavar="FILE",
         help="add the characters of a TSV, CSV or JSON file to --series as pending suggestions, then exit",
     )
@@ -151,6 +166,8 @@ def config_from_args(args: argparse.Namespace) -> Config:
         skip_opening=args.opening,
         skip_ending=args.ending,
         vad_merge_gap_s=args.vad_merge_gap_s,
+        separate_voice=args.separate_voice,
+        separation_extra=args.separation_extra,
         **series,
         **model_options(args),
     )
@@ -188,6 +205,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"Subtitles: {context.srt_path}")
     print(f"Video: {context.output_video}")
+    for kind in ("voice", "background"):
+        if kind in context.artifacts:
+            print(f"{kind.capitalize()} stem: {context.artifacts[kind]}")
     for found in context.skip_ranges:
         print(f"Skipped {found.kind}: {found.start:g}-{found.end:g} s ({found.source})")
     return 0
