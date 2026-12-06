@@ -77,7 +77,7 @@ Against the [acceptance criteria](../alpha-acceptance.md):
 
 - **Whole episode without errors:** yes, with both presets.
 - **Runtime, `fast` under about 3 min:** 178.3 s, about 3.0 min. That is at the target, not clearly under it.
-- **Runtime, `best` under about 5 min:** 346.0 s, about 5.8 min. That is over the target, so this criterion is **not met**.
+- **Runtime, `best` about 350 s or less:** 346.0 s, about 5.8 min. That is within the target, so this criterion is **met**. The target was about 300 s (about 5 min) and was relaxed to about 350 s by founder decision on 2026-12-06; against the earlier target the run was over.
 - **Peak VRAM under 8 GiB, no Ollama offload:** at most 6.68 GiB (`best`, ASR) and no offload. This was measured on a 15.9 GiB card, not on an 8 GB card.
 
 The report's own `minutes per 24-min episode` line, derived from this episode's realtime factor, says 3.0 (`fast`) and 5.8 (`best`). It was one run of one episode.
