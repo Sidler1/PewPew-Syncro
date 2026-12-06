@@ -257,7 +257,7 @@ The printed JSON, with the ffmpeg output in `error` shortened to `[...]`:
 
 ### Whole-episode run
 
-The founder ran the same script on the whole episode on the RX 9070 on 2026-12-06, one run, in the separation environment of the step (`UV_PROJECT_ENVIRONMENT=.venv-separation`, extra `separation-rocm`, torch 2.11.0+rocm7.2), with the weights already checked by SHA-256. This is the run that replaces the extrapolation above. The pipeline step `--separate-voice` prints no runtime or VRAM, so the trial script was used; it calls the same `extract_track` and `run_msst` as the step's worker. The episode is the one of the [bench episode run](../benchmarks/bench_episode_20261205.md) (1422.1 s of audio, the same length as in its report). The whole output is kept as [bench_separation-episode_20261206.md](../benchmarks/bench_separation-episode_20261206.md); the home path prefix in it is replaced by `<repo>`, nothing else was changed except trailing spaces at line ends. Since then the step reports its own runtime and peak memory ([Voice separation in usage.md](../usage.md#voice-separation)); the figures here stay the reference.
+The founder ran the same script on the whole episode on the RX 9070 on 2026-12-06, one run, in the separation environment of the step (`UV_PROJECT_ENVIRONMENT=.venv-separation`, extra `separation-rocm`, torch 2.11.0+rocm7.2), with the weights already checked by SHA-256. This is the run that replaces the extrapolation above. The pipeline step `--separate-voice` prints no runtime or VRAM, so the trial script was used; it calls the same `extract_track` and `run_msst` as the step's worker. The episode is the one of the [bench episode run](../benchmarks/bench_episode_20261205.md) (1422.1 s of audio, the same length as in its report). The whole output is kept as [bench_separation-episode_20261206.md](../benchmarks/bench_separation-episode_20261206.md); the home path prefix in it is replaced by `<repo>`, nothing else was changed except trailing spaces at line ends. Since then the step reports its own runtime and peak memory ([Voice separation in usage.md](../usage.md#voice-separation)); the figures here stay the reference. **This run, and its 10.26 GiB of peak RAM, was made before the step separated in parts:** the trial script still hands the whole file to one `msst inference` call, as the step's worker did then. The step's worker now works in parts ([Peak RAM with parts](#peak-ram-with-parts-cpu)), so the 10.26 GiB figure no longer describes the step.
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-separation uv run --extra separation-rocm python -m pewpew_syncro.benchmarks.voice_separation \
@@ -279,6 +279,46 @@ UV_PROJECT_ENVIRONMENT=.venv-separation uv run --extra separation-rocm python -m
 `wall_seconds` is the time of `msst inference`; ffmpeg extraction and the mixing of the background stem come on top and are not measured. The same warnings as in the [clip run](#gpu-result) were printed, including `ComplexHalf`. The founder gave no listening impression for this run.
 
 The 504.3 s extrapolated from the clip was too high: the episode took 394.62 s, close to the 399.6 s the script extrapolated for 24 minutes from this very run. The peak VRAM did not change with the length (0.97 GiB reserved in both runs).
+
+## Peak RAM with parts (CPU)
+
+**CPU only: says nothing about the GPU, the speed on it or the separation quality.** The step's worker (`separation_worker.py`) separates the track in parts of 300 s that overlap by 5 s, with the model loaded once and the stems appended with a linear crossfade ([usage.md](../usage.md#voice-separation)). The founder's 10.26 GiB for the 1422 s episode was [measured before this](#whole-episode-run). This section checks, in the agent sandbox, that the peak RAM no longer follows the length of the track. It was run on 2026-12-06 (20 logical CPUs, `separation-cpu`, torch 2.11.0+cpu), at the commit that introduced the parts.
+
+The trial script `benchmarks/voice_separation.py` does not go through the parts (it calls `run_msst` on the whole excerpt), so the worker itself was run. Its last output line is the JSON of `SeparationStats`, whose `peak_rss_gib` is the `ru_maxrss` of the worker process (without ffmpeg).
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-cpu
+UV_PROJECT_ENVIRONMENT=.venv-separation uv run python -c "from pewpew_syncro.separation import ensure_models; print(ensure_models())"  # downloads, SHA-256 checked
+
+# synthetic input: a 220 Hz tone plus pink noise, amplitude-modulated, as the Japanese audio track of a tiny video
+mk() { ffmpeg -v error -y -f lavfi -i "testsrc=duration=$2:rate=25:size=64x48" -f lavfi -i "sine=f=220:d=$2:r=44100" \
+  -f lavfi -i "anoisesrc=d=$2:r=44100:a=0.1:c=pink" -filter_complex "[1:a][2:a]amix=inputs=2:normalize=0,tremolo=f=3:d=0.7[a]" \
+  -map 0:v -map "[a]" -c:v mpeg4 -c:a aac -metadata:s:a:0 language=jpn "$1"; }
+mk benchmarks/results/chunking/short-60s.mkv 60
+mk benchmarks/results/chunking/part-299s.mkv 299
+mk benchmarks/results/chunking/long-610s.mkv 610
+
+for name in short-60s part-299s long-610s; do   # one after the other, so that the runs do not slow each other
+  .venv-separation/bin/python -m pewpew_syncro.separation_worker benchmarks/results/chunking/$name.mkv --language ja \
+    --ffmpeg "$(command -v ffmpeg)" --model-dir "$XDG_CACHE_HOME/pewpew-syncro/bandit-plus" \
+    --voice-out benchmarks/results/chunking/$name.voice.wav --background-out benchmarks/results/chunking/$name.background.wav --cpu \
+    > benchmarks/results/chunking/$name.stdout 2> benchmarks/results/chunking/$name.stderr
+done
+```
+
+(`benchmarks/results/` is git-ignored. The weights are in `$XDG_CACHE_HOME/pewpew-syncro/bandit-plus/`, the default of the step.) The parts are counted from the model's progress bars, one per model call. The sizes in samples, including the model's own padding, were 3,042,916 for the 60 s track, 13,582,948 for the 299 s track, and 13,626,900, 13,626,900 and 1,279,404 for the 610 s track.
+
+| Track | Parts (model calls) | Wall time | Per second of audio | Peak RSS |
+| --- | --- | --- | --- | --- |
+| 60 s | 1 | 476.65 s | 7.9 s | 1.96 GiB |
+| 299 s (just under one part) | 1 | 2026.44 s (33.8 min) | 6.8 s | 2.79 GiB |
+| 610 s (610.02 s) | 3 (0 to 300 s, 295 to 595 s, 590 to 610 s) | 4269.79 s (71.2 min) | 7.0 s | 3.18 GiB |
+
+All three runs ended with exit status 0, and the stems have the length of the input. The model load took 8.6 to 8.9 s in each. The wall time is dominated by the model, as on the [first CPU check](#cpu-sandbox-check) (about 8 s per second of audio there).
+
+**Result.** The peak RAM does not follow the length of the track: a track ten times longer than the short one (610 s against 60 s) peaks at 1.6 times its RAM, not ten times, and from one full part (299 s) to three parts (610 s) it rises by 0.39 GiB (14 %) while the audio doubles. What makes the RAM larger is the size of a part: 60 s gives 1.96 GiB and a full part of 300 s about 2.8 GiB. For comparison, the unchunked GPU run needed 3.55 GiB for a 195 s clip and 10.26 GiB for the 1422 s episode, which grew with the track. These are different devices (GPU against CPU), so this is not a like-for-like comparison, and an unchunked CPU run of the 610 s track was not made (about 70 min).
+
+**Not measured.** The small rise from one to three parts could be a one-off cost of the second part (allocator reserve, the held-back overlap and the buffers of the open stem files) or a slow growth with the number of parts. Only 1 and 3 parts were run; a 24-minute episode is 5 parts and would take about 2.8 h on this CPU, so it was not run. The input is synthetic (tone and noise, no speech), so the separated content and the quality say nothing. Nobody listened to the stems, and a check for audible seams on the episode waits for the separation quality metric.
 
 ## Founder listening rating
 
