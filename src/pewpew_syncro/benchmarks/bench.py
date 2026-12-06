@@ -1,6 +1,7 @@
 """Run stage 1 (extract audio, transcribe, translate) or only its ASR on the fetched clips and measure it, or sweep the VAD.
 
 With --episode the whole pipeline runs on one video without references and is only measured; with --vad-only it only sweeps the VAD on that video.
+With --separation only the voice separation step runs on the clips and its stems are scored against the cues (docs/benchmarks/bench.md).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from pewpew_syncro import skip
+from pewpew_syncro.benchmarks import separation_metrics
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
 from pewpew_syncro.benchmarks.sysinfo import collect_system_info
@@ -38,6 +40,8 @@ from pewpew_syncro.benchmarks.vocal import (
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import SEPARATION_EXTRAS, Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
+from pewpew_syncro.separation import SeparateVoice, SeparationError, check_separation, detect_extra
+from pewpew_syncro.separation_worker import OVERLAP_SECONDS, PART_SECONDS, extract_track
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, SeparationStats, Step, TranslateStats
@@ -71,6 +75,13 @@ POLL_INTERVAL_S = 0.5
 EPISODE_S = 24 * 60
 BLOCK_START = "===== PEWPEW BENCH REPORT ====="
 BLOCK_END = "===== END REPORT ====="
+EXCERPT_SECONDS = 20.0  # length of the listening excerpts of --separation
+EXCERPT_DIR = "excerpts"
+SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db")
+SEPARATION_STAT_KEYS = (
+    "wall_seconds", "extract_seconds", "model_seconds", "mix_seconds",
+    "peak_vram_reserved_gib", "peak_vram_allocated_gib", "peak_rss_gib",
+)
 EPISODE_PRESETS = ("fast", "best")  # of --episode without --preset
 REFERENCE_KEYS = ("cer", "chrf", "timing", "unmatched_cues", "vocalization")  # sections of an episode lack them
 NOT_COMPARABLE_NOTE = "* CER not comparable (unreliable reference, see docs/benchmarks/clips.md): left out of the TOTAL CER"
@@ -1489,6 +1500,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--vad-only", action="store_true",
         help="run only the VAD on the CPU, for every combination of the --vad-* value lists",
     )
+    only.add_argument(
+        "--separation", action="store_true",
+        help="run only the voice separation step on the clips with a ja.srt and score the stems against the cues "
+        "(voice leakage, RMS ratio, music and effects loss); writes 20 s listening excerpts next to the result file",
+    )
     parser.add_argument(
         "--separate-voice", action="store_true",
         help="with --episode: also run the voice separation step (needs a separation extra) and report its runtime and peak memory",
@@ -1594,6 +1610,218 @@ def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
     return 1 if crash or failed or not results else 0
 
 
+def excerpt_offset(cues: list[tuple[float, float]], duration: float) -> float:
+    """Start of the listening excerpt: the start of the first cue (0 without cues), kept so that it fits the clip."""
+    first = cues[0][0] if cues else 0.0
+    return max(0.0, min(first, duration - EXCERPT_SECONDS))
+
+
+def write_excerpts(folder: Path, name: str, offset: float, rate: int, stems: dict[str, Any]) -> dict[str, str]:
+    """Write `EXCERPT_SECONDS` (or what the clip has left) from `offset` of each signal as `<folder>/<name>.<kind>.wav`.
+
+    Returns the file names of the kinds relative to the folder's parent, which holds the result file.
+    """
+    import soundfile
+
+    folder.mkdir(parents=True, exist_ok=True)
+    first, last = round(offset * rate), round((offset + EXCERPT_SECONDS) * rate)
+    written = {}
+    for kind, signal in stems.items():
+        path = folder / f"{name}.{kind}.wav"
+        soundfile.write(str(path), signal[first:last], rate, subtype="FLOAT")
+        written[kind] = f"{folder.name}/{path.name}"
+    return written
+
+
+def separate_clip(clip: ClipInput, config: Config, excerpt_folder: Path) -> dict[str, Any]:
+    """Run the separation step on one clip and score the stems against the cues of its ja.srt.
+
+    The step is the one of the pipeline (its worker process, parts and stats); the mix is the same extracted track
+    the worker separates, so both are aligned with the video. Leakage is measured on the whole background stem
+    and counted inside the cues; the RMS ratio inside the cues, the loss outside them.
+    """
+    import soundfile
+
+    with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
+        clip_config = dataclasses.replace(config, input_video=clip.video, output_dir=Path(scratch))
+        context = SeparateVoice().run(PipelineContext(clip_config))
+        mix_path = Path(scratch) / "mix.wav"
+        extract_track(check_ffmpeg(), clip.video, mix_path, config.source_lang)
+        mix, rate = soundfile.read(str(mix_path), dtype="float32", always_2d=True)
+        background, background_rate = soundfile.read(str(context.artifacts["background"]), dtype="float32", always_2d=True)
+    if background_rate != rate:
+        raise SeparationError(f"The background stem has {background_rate} Hz, the extracted track {rate} Hz.")
+    duration = len(mix) / rate
+    cues = separation_metrics.merge_intervals(((cue.start, cue.end) for cue in clip.ja), duration)
+    outside = separation_metrics.complement_intervals(cues, duration)
+    offset = excerpt_offset(cues, duration)
+    stats = dataclasses.asdict(context.separation_stats) if context.separation_stats else {}
+    return {
+        "audio_seconds": round(duration, 3),
+        "cues": len(cues),
+        "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
+        "voice_leakage": separation_metrics.voice_leakage(background, rate, cues, vad=separation_metrics.silero_speech_spans),
+        "rms_ratio_db": separation_metrics.rms_ratio_db(background, mix, rate, cues),
+        "music_effects_loss_db": separation_metrics.music_effects_loss_db(mix, background, rate, outside),
+        **{key: stats.get(key) for key in SEPARATION_STAT_KEYS},
+        "excerpt_start_s": round(offset, 3),
+        "excerpts": write_excerpts(excerpt_folder, clip.name, offset, rate, {"mix": mix, "background": background}),
+    }
+
+
+def _mean(values: list[float | None]) -> float | None:
+    known = [value for value in values if value is not None]
+    return sum(known) / len(known) if known else None
+
+
+def _max(values: list[float | None]) -> float | None:
+    known = [value for value in values if value is not None]
+    return max(known) if known else None
+
+
+def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """The TOTAL row: the metrics are means over the clips, audio and runtime sums, the peaks maxima."""
+    if not clips:
+        return None
+    rows = list(clips.values())
+    wall = [row["wall_seconds"] for row in rows]
+    return {
+        "clips": len(rows),
+        "audio_seconds": sum(row["audio_seconds"] for row in rows),
+        "cues": sum(row["cues"] for row in rows),
+        **{key: _mean([row[key] for row in rows]) for key in SEPARATION_METRICS},
+        "wall_seconds": None if None in wall else sum(wall),
+        "peak_vram_reserved_gib": _max([row["peak_vram_reserved_gib"] for row in rows]),
+        "peak_vram_allocated_gib": _max([row["peak_vram_allocated_gib"] for row in rows]),
+        "peak_rss_gib": _max([row["peak_rss_gib"] for row in rows]),
+    }
+
+
+def build_separation_report(
+    config: Config,
+    results: dict[str, dict[str, Any]],
+    skipped: dict[str, str],
+    failed: dict[str, str],
+    timestamp: datetime,
+    system: dict[str, str],
+) -> dict[str, Any]:
+    """The result of a separation run; the excerpt paths in it are relative to the folder of the result file."""
+    return {
+        "timestamp": timestamp.isoformat(timespec="seconds"),
+        "mode": "separation",
+        "settings": {
+            "separation_extra": config.separation_extra or detect_extra(),
+            "language": config.source_lang,
+            "part_seconds": PART_SECONDS,
+            "overlap_seconds": OVERLAP_SECONDS,
+            "excerpt_seconds": EXCERPT_SECONDS,
+        },
+        "system": system,
+        "clips": results,
+        "total": separation_total(results),
+        "skipped": skipped,
+        "failed": failed,
+    }
+
+
+def render_separation_report(
+    report: dict[str, Any], files: list[Path] = (), notes: list[str] = (), crash: Crash | None = None
+) -> str:
+    """The one block a separation run ends with: machine, result table, skipped and failed clips, JSON."""
+    system, settings = report["system"], report["settings"]
+
+    def info(key: str) -> str:
+        return system.get(key) or "unknown"
+
+    def cell(value: float | None, digits: int) -> str:
+        return "n/a" if value is None else f"{value:.{digits}f}"
+
+    sections = {**report["clips"], **({"TOTAL": report["total"]} if report["total"] else {})}
+    rows = [
+        [
+            name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
+            cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1), cell(values["wall_seconds"], 1),
+            cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
+        ]
+        for name, values in sections.items()
+    ]
+    status = "CRASHED" if crash else "completed with failed clips" if report["failed"] else "ok"
+    lines = [
+        BLOCK_START,
+        f"status: {status}",
+        "mode: separation quality (BandIt Plus worker of the pipeline step; metrics with Silero VAD on the CPU)",
+        f"separation: extra {settings['separation_extra']}, parts of {settings['part_seconds']:g} s "
+        f"with {settings['overlap_seconds']:g} s overlap, language {settings['language']}",
+        *_commit_lines(system),
+        f"date: {info('date')}",
+        f"GPU: {info('gpu')}, VRAM {info('vram_total')}",
+        f"CPU: {info('cpu_model')}, cores {info('cpu_cores')}, RAM {info('ram_total')}",
+        f"OS: {info('os')}",
+    ]
+    if rows:
+        header = [
+            "clip", "audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "wall s", "peak VRAM GiB", "peak RSS GiB",
+        ]
+        lines += [
+            "", format_table(header, rows), "",
+            "leakage: share of the cue time with VAD speech in the background stem (0 = none left)",
+            "RMS in cues: background relative to the mix inside the cues in dB (the voice removed lowers it)",
+            f"loss out of cues: energy of mix - background relative to the mix outside the cues in dB "
+            f"({separation_metrics.DB_FLOOR:g} = floor, nothing lost; 0 = all lost)",
+            "TOTAL: the three metrics are means over the clips, audio s and wall s sums, the peaks maxima; n/a = not measured",
+            f"excerpts: {settings['excerpt_seconds']:g} s of mix and background per clip from the start of its first cue "
+            f"(kept inside the clip) as {EXCERPT_DIR}/<clip>.mix.wav and <clip>.background.wav next to the result file",
+        ]
+    problems = [f"skipped {clip}: {why}" for clip, why in report["skipped"].items()]
+    problems += [f"failed {clip}: {why}" for clip, why in report["failed"].items()]
+    if problems:
+        lines += ["", *problems]
+    if crash:
+        lines += ["", f"CRASH in clip {crash.clip}; results above are partial.", crash.trace.rstrip()]
+    lines += ["", *notes, *(f"Results: {display_path(path)}" for path in files), "", "result JSON (one line):"]
+    lines.append(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
+    lines.append(BLOCK_END)
+    return "\n".join(lines)
+
+
+def _separation_only(args: argparse.Namespace, config: Config) -> int:
+    """Separate every clip with a ja.srt and score the stems; expected errors fail a clip, anything else ends the run."""
+    now = datetime.now(timezone.utc)
+    results: dict[str, dict[str, Any]] = {}
+    failed: dict[str, str] = {}
+    notes: list[str] = []
+    crash, name = None, "-"
+    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, asr_only=True)  # only ja.srt is needed
+    excerpt_folder = _result_base(args.output, now).parent / EXCERPT_DIR
+    try:
+        if not clips:
+            notes.append("No clip to benchmark.")
+        else:
+            try:
+                check_separation(config)
+            except EXPECTED_ERRORS as err:
+                failed.update({clip.name: redact_paths(str(err)) for clip in clips})
+                print(f"Error: {err}", file=sys.stderr)
+                clips = []
+        for clip in clips:
+            name = clip.name
+            print(f"separation: {name}", file=sys.stderr, flush=True)
+            try:
+                results[name] = separate_clip(clip, config, excerpt_folder)
+            except EXPECTED_ERRORS as err:
+                failed[name] = redact_paths(str(err))
+                print(f"Error in {name}: {err}", file=sys.stderr)
+    except (Exception, KeyboardInterrupt):
+        crash = Crash("-", name, "separation", redact_paths(traceback.format_exc()))
+    system = {k: redact_paths(v) for k, v in collect_system_info(ollama=False).items()}
+    report = build_separation_report(config, results, skipped, failed, now, system)
+    if crash:
+        report["crash"] = dataclasses.asdict(crash)
+    files = _write_results([report], args.output, now, notes)
+    print(render_separation_report(report, files, notes, crash), flush=True)
+    return 1 if crash or failed or not results else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the benchmark; stdout gets exactly one report block, also after an unexpected error."""
     parser = build_parser()
@@ -1603,8 +1831,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("several --vad-threshold, --vad-pad-ms, --vad-min-speech-ms or --vad-merge-gap-s values need --vad-only")
     if args.vad_only and not args.vad:
         parser.error("--no-vad cannot be used with --vad-only, which measures the VAD")
-    if (args.separate_voice or args.separation_extra) and not args.episode:
-        parser.error("--separate-voice and --separation-extra need --episode")
+    if args.separation:
+        excluded = [
+            name for name, given in {
+                "--episode": args.episode, "--glossary": args.glossary, "--separate-voice": args.separate_voice,
+                "--preset": args.presets,
+            }.items() if given
+        ]
+        if excluded:
+            parser.error(f"--separation runs only the separation step and cannot be used with {', '.join(excluded)}")
+    elif (args.separate_voice or args.separation_extra) and not args.episode:
+        parser.error("--separate-voice and --separation-extra need --episode (or --separation for --separation-extra)")
     if args.episode:
         partial_modes = {"--translate-only": args.translate_only, "--asr-only": args.asr_only}
         excluded = [name for name, given in {**partial_modes, "--glossary": args.glossary}.items() if given]
@@ -1616,6 +1853,12 @@ def main(argv: list[str] | None = None) -> int:
     unknown = set(args.clips or ()) - set(names)
     if unknown:
         parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
+    if args.separation:
+        try:
+            separation_config = Config(input_video=Path(), source_lang=args.source_lang, separation_extra=args.separation_extra)
+        except ValueError as err:
+            parser.error(str(err))
+        return _separation_only(args, separation_config)
     if args.vad_only:
         try:
             configs = [
