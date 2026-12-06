@@ -39,7 +39,8 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
 | `--translate-only` | Skip audio and ASR: the `translate` step runs on the `ja.srt` cues of each clip, so no fetched media is needed. CER and timing then compare the reference with itself (0), and only chrF and the translate runtime mean something. Stored as `settings.translate_only`. Used for [translation-models.md](translation-models.md) and [translation-context.md](translation-context.md) |
 | `--asr-only` | Run only `extract_audio` and `transcribe`, without Ollama, see [ASR-only runs](#asr-only-runs). Stored as `settings.asr_only`. Not together with `--translate-only` or `--vad-only` |
-| `--separation` | Run only the voice separation step on the clips with a `ja.srt` and score the stems against the cues, see [Separation quality](#separation-quality). Not together with `--translate-only`, `--asr-only`, `--vad-only`, `--episode`, `--glossary`, `--separate-voice` or `--preset`. `--separation-extra` selects the environment, `--clips` the clips |
+| `--separation` | Run only the voice separation step on the clips with a `ja.srt` and score the stems against the cues, see [Separation quality](#separation-quality). Not together with `--translate-only`, `--asr-only`, `--vad-only`, `--episode`, `--glossary`, `--separate-voice` or `--preset`. `--clips` selects the clips. Run it with [`scripts/bench-separation.sh`](#separation-script) |
+| `--separation-extra {rocm,cuda,cpu}` | Extra of the separation environment `.venv-separation` (default: from the installed torch, see [Voice separation](../usage.md#voice-separation)). With `--separation` or `--episode --separate-voice` |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit or Ollama ran the translation model partly on the CPU ([offload](#ollama-cpu-offload)) |
 
@@ -242,9 +243,40 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `peak_rss_gib` | `peak RSS GiB` | Peak RAM of the worker process |
 | `audio_seconds`, `cues`, `cue_seconds` | `audio s`, `cues` | Length of the track, merged cues and their summed length |
 
+**What good values look like.** There is no measured range yet: the only real run of the mode is one [CPU check](#separation-script) on one noisy 1937 clip, and no GPU run. The three values are relative like the other bench numbers: compare runs and models on the same clips. By their definitions the direction is:
+
+| Metric | Unit | Better | Reading |
+| --- | --- | --- | --- |
+| `voice_leakage` | share, 0 to 1 | Towards 0 | 0 means Silero finds no speech in the background inside the cues, 1 means speech in all cue time. Silero is the judge, so quiet speech remnants below its threshold do not count; it says nothing about the sound quality. The 1930s clips have noisy, narrow-band audio, so Silero may also flag noise and music as speech and the value need not reach 0 |
+| `rms_ratio_db` | dB | Clearly below 0 | 0 dB means the background is as loud as the mix inside the cues (the voice was not removed), a negative value means the background there is quieter. Music and effects under the voice also count, so a very low value can mean that they were removed with the voice. Read it together with `music_effects_loss_db` |
+| `music_effects_loss_db` | dB | Towards -120 (the floor) | Outside the cues the background should equal the mix, so what is lost (mix minus background) should be small against the mix: -120 is nothing lost, 0 dB is all of it. A high value outside speech means music and effects were taken out with the voice, or the stem is shifted or distorted |
+
+None of the three tells whether the result sounds good: a stem that is silent in the cues has perfect leakage and RMS values, and the loss value outside the cues is what exposes it. Use the [listening excerpts](#separation-quality) for that; the founder's [listening rating](../research/voice-separation-trial.md#founder-listening-rating) is still open. `wall s` and the peaks show the cost: the [whole-episode run](../usage.md#voice-separation) took 394.62 s for 1422.14 s of audio at 0.97 GiB VRAM reserved on the RX 9070.
+
 A metric is `null` (`n/a`) when it is undefined, for example no cues. The `TOTAL` row has the means of the three metrics over the clips, the sums of audio and wall seconds and the maxima of the peaks. The block has the standard frame, `mode: separation quality`, the `separation:` line (extra, part and overlap length) and the JSON line; the JSON has `mode` `separation`, `settings`, `system`, `clips`, `total`, `skipped` and `failed`. The exit code is 1 when a clip fails, no clip ran or the run crashed.
 
 **Listening excerpts.** For each clip a 20 s excerpt of the mix and of the background is written next to the result file as `excerpts/<clip>.mix.wav` and `excerpts/<clip>.background.wav` (float WAV at the track's 44.1 kHz). The offset is the start of the first cue, moved back so that the excerpt fits in the clip; a clip shorter than 20 s is written whole. Mix and background always use the same offset (`excerpt_start_s` in the JSON). The JSON names the files relative to its own folder (`excerpts/<clip>.mix.wav`), and the block shows the `Results:` path like the other modes, so no absolute path ends up in a [kept block](#kept-report-blocks).
+
+### Separation script
+
+[`scripts/bench-separation.sh`](../../scripts/bench-separation.sh) does the whole run in one command, from the repository root, with relative paths only:
+
+```bash
+scripts/bench-separation.sh                          # AMD: separation-rocm, all public clips
+scripts/bench-separation.sh --clips humanity-balloons-1937   # only these clips (fetched, too)
+SEPARATION_EXTRA=cuda scripts/bench-separation.sh    # NVIDIA
+```
+
+It runs, in this order, and stops at the first failing step:
+
+1. `UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-<extra>`: the [separation environment](../usage.md#voice-separation).
+2. `uv sync --extra <app extra>`: the environment the bench itself runs in (`rocm` for `SEPARATION_EXTRA=rocm`, `cuda` for `cuda`, none for `cpu`; `APP_EXTRA=rocm-gfx110x` overrides it).
+3. `pewpew-syncro-fetch-clips` for the public clips (with `--clips NAME ...` only those; `SKIP_FETCH=1` skips it). Clips that are not public, such as `dbz-goku-vs-vegeta`, are not part of it.
+4. `pewpew-syncro-bench --separation --separation-extra <extra> --output benchmarks/results/separation/<UTC time>/result.json`. The run fetches and checks the BandIt Plus weights first ([model files](../usage.md#voice-separation)); other arguments of the script are passed on.
+
+It sets no allocator variable or other environment tuning. At the end it prints the whole [report block](#report-block) between two marker lines, saved as `report-block.txt` next to the result, and the folder of the excerpts, `benchmarks/results/separation/<UTC time>/excerpts/` (`<clip>.mix.wav` and `<clip>.background.wav`). The exit code is that of the bench: 1 when a clip fails, no clip ran or the run crashed, the block is printed then too. `benchmarks/results/` is git-ignored; to keep a block as a [founder run](#kept-report-blocks), commit it as `docs/benchmarks/bench_separation_<date>.md`.
+
+**Checked so far (2026-12-06, agent sandbox, CPU only):** `bash -n`, and the four steps with `SEPARATION_EXTRA=cpu scripts/bench-separation.sh --clips humanity-balloons-1937` (an i5-14600KF, `separation-cpu`; environments already installed, clip and weights already present, so the downloads were not exercised there). It exited with 0 and printed the block, the excerpt folder and the result path, and wrote both excerpt files. `humanity-balloons-1937` (150.0 s, 27 cues): `leakage` 0.755, `RMS in cues dB` -1.6, `loss out of cues dB` -28.9, 1064.9 s wall, peak RAM 2.22 GiB. This is one noisy 1930s clip on the CPU: it shows that the mode runs, not how well the model separates. The high leakage and the small RMS drop mean that Silero still finds speech in the background stem and the background is nearly as loud as the mix in the cues, but nobody has listened to the excerpts, and the clip's narrow-band noise may count as speech for Silero, so do not read it as a verdict on BandIt Plus. The block of this run is not kept. Nobody has run the script on a GPU.
 
 ## Output
 
@@ -272,13 +304,13 @@ Every founder GPU run that a page in `docs/` cites is committed 1:1 as `docs/ben
 
 Two CPU blocks that are not founder GPU runs are kept the same way: [bench_asr-cpu-best_20261206.md](bench_asr-cpu-best_20261206.md) and, with the unsorted and the sorted run of `best` in one file, [bench_asr-cpu-best-sorted_20261206.md](bench_asr-cpu-best-sorted_20261206.md) (see [Length-sorted decode](episode-asr-analysis.md#length-sorted-decode-cpu-effect)).
 
-The founder's whole-episode run of the [voice separation](../research/voice-separation-trial.md#whole-episode-run) (2026-12-06) is kept as [bench_separation-episode_20261206.md](bench_separation-episode_20261206.md). It is not a bench report block: `pewpew-syncro-bench` has no separation mode, so the file holds the whole output of the trial script, which ends with its JSON report. The home path prefix was replaced by `<repo>`; nothing else was changed except trailing spaces at line ends.
+The founder's whole-episode run of the [voice separation](../research/voice-separation-trial.md#whole-episode-run) (2026-12-06) is kept as [bench_separation-episode_20261206.md](bench_separation-episode_20261206.md). It is not a bench report block: it was made with the trial script, before the bench had a [`--separation` mode](#separation-quality), so the file holds the whole output of that script, which ends with its JSON report. The home path prefix was replaced by `<repo>`; nothing else was changed except trailing spaces at line ends.
 
 If a block is not available, the summary page says that it is not kept in the repository. Neither the block nor a missing number is reconstructed.
 
 ### Subtitle files
 
-Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the segment times of the transcribe step (see [Timing deviation](#timing-deviation-seconds-lower-is-better)): no minimum duration, no merging of cues and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file. A clip that fails leaves the files of the steps that finished. Writing the files does not affect the metrics or the JSON; the [CER](#cer) leaves out the vocalizations that the `ja` file shows.
+Next to each result file the bench writes the timed hypothesis of every clip, so the lines can be read and compared with the references. For the result file `out.json` and the preset `best` the folder is `out-best/` (`<result stem>-<preset>/`), named in the block as `Subtitles: <folder>/`. It holds `<clip>.ja.srt` (the ASR segments as the pipeline got them, vocalizations included) and `<clip>.de.srt` (the translated segments with their times, plus the vocalizations as they are). They are rendered with the pipeline's SRT writer but keep the segment times of the transcribe step (see [Timing deviation](#timing-deviation-seconds-lower-is-better)): no minimum duration, no merging of cues and no dropped vocalizations. With `--translate-only` only the `de` file is written, with `--asr-only` only the `ja` file; `--separation` writes none (it has [listening excerpts](#separation-quality) instead). A clip that fails leaves the files of the steps that finished. Writing the files does not affect the metrics or the JSON; the [CER](#cer) leaves out the vocalizations that the `ja` file shows.
 
 ### CER
 
