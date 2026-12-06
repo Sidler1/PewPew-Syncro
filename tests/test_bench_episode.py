@@ -234,3 +234,79 @@ def test_a_missing_episode_file_is_a_usage_error(tmp_path, capsys):
         bench.main(["--episode", str(tmp_path / "none.mkv")])
     assert stopped.value.code == 2
     assert "file not found" in capsys.readouterr().err
+
+
+# --- voice separation stats ---------------------------------------------------------------------------------------
+
+SEPARATION_STATS = {
+    "wall_seconds": 394.62, "extract_seconds": 2.5, "model_seconds": 385.0, "mix_seconds": 7.1,
+    "peak_vram_reserved_gib": 0.97, "peak_vram_allocated_gib": 0.71, "peak_rss_gib": 10.26,
+}
+
+
+@pytest.fixture
+def separating(episode, tmp_path, monkeypatch):
+    """The episode fixture with the separation worker faked by a script that writes the stems and prints `stdout`."""
+    from test_separation import WRITES_STEMS, write_fake_python
+
+    from pewpew_syncro import separation
+
+    def install(stdout: str):
+        write_fake_python(tmp_path / "env", WRITES_STEMS + f"printf '%s\\n' '{stdout}'\n")
+
+    monkeypatch.setattr(pipeline_module, "check_separation", lambda config: None)
+    monkeypatch.setattr(separation, "ENV_DIR", tmp_path / "env")
+    monkeypatch.setattr(separation, "ensure_models", lambda: tmp_path / "models")
+    monkeypatch.setattr(separation, "check_ffmpeg", lambda: "ffmpeg")
+    return episode, install
+
+
+def test_the_report_and_json_have_the_separation_stats_with_separate_voice(separating, capsys):
+    episode, install = separating
+    install(json.dumps(SEPARATION_STATS))
+
+    code, out = run_episode(episode, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0
+    (report,) = reports_in(out)
+    assert report["settings"]["separate_voice"] is True
+    assert report["total"]["separation"] == SEPARATION_STATS
+    assert report["clips"]["ep01"]["separation"] == SEPARATION_STATS
+    assert list(report["total"]["steps"]) == [*STEPS, "separate_voice"]
+    saved = json.loads((episode.parent / "out.json").read_text(encoding="utf-8"))
+    assert saved["total"]["separation"] == SEPARATION_STATS
+    rows = [line.split() for line in out.splitlines()]
+    header = next(i for i, row in enumerate(rows) if row[:4] == ["clip", "total", "s", "extract"])
+    assert rows[header + 1] == ["ep01", "394.6", "2.5", "385.0", "7.1", "0.97", "0.71", "10.26"]
+
+
+def test_the_report_has_no_separation_without_separate_voice(episode, capsys):
+    code, out = run_episode(episode, capsys, "--preset", "fast")
+
+    assert code == 0
+    (report,) = reports_in(out)
+    assert "separation" not in keys_of(report) and "voice separation" not in out
+
+
+@pytest.mark.parametrize("stdout", ["", "no json here"], ids=["missing", "garbled"])
+def test_missing_or_garbled_separation_stats_show_n_a_and_do_not_fail_the_episode(separating, capsys, stdout):
+    episode, install = separating
+    install(stdout)
+
+    code, out = run_episode(episode, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0
+    (report,) = reports_in(out)
+    assert "separation" in report["total"] and report["total"]["separation"] is None
+    assert "status: ok" in out
+    rows = [line.split() for line in out.splitlines()]
+    header = next(i for i, row in enumerate(rows) if row[:4] == ["clip", "total", "s", "extract"])
+    assert rows[header + 1] == ["ep01", *["n/a"] * 7]
+
+
+@pytest.mark.parametrize("flag", [["--separate-voice"], ["--separation-extra", "cpu"]])
+def test_the_separation_options_need_an_episode(capsys, flag):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(flag)
+    assert stopped.value.code == 2
+    assert "need --episode" in capsys.readouterr().err

@@ -2,22 +2,26 @@
 
 import hashlib
 import io
+import json
+import logging
 import shutil
 import stat
 import struct
 import subprocess
+import sys
+import types
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from pewpew_syncro import cli, pipeline, separation, separation_worker
+from pewpew_syncro import cli, pipeline, runtime_stats, separation, separation_worker
 from pewpew_syncro.cli import build_parser, config_from_args
 from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.separation import CHECKPOINT, CONFIG, SeparateVoice, SeparationError
-from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.steps.base import PipelineContext, SeparationStats
 from pewpew_syncro.tools import ToolError
 
 DEFAULT_STEPS = [
@@ -390,13 +394,14 @@ def write_wav(path: Path, seconds: float, label: bytes = b"", rate: int = 8000, 
 WORKER_TRACK_SECONDS = 10.0
 
 
-def run_worker(monkeypatch, tmp_path, stem_seconds: dict[str, float]):
+def run_worker(monkeypatch, tmp_path, stem_seconds: dict[str, float], cpu: bool = True):
     """The worker with msst and ffmpeg faked: extraction writes a 10 s track, msst its three stems of the given
     lengths (speech, music and effects), ffmpeg's mix of music and effects writes `stem_seconds["mix"]`."""
     extracted = []
+    wants_cpu = cpu
 
     def fake_run_msst(model_dir, in_dir, out_dir, cpu):
-        assert (in_dir / "clip.wav").is_file() and cpu
+        assert (in_dir / "clip.wav").is_file() and cpu is wants_cpu
         stems = out_dir / "clip"
         stems.mkdir(parents=True)
         for name in ("speech", "music", "effects"):
@@ -416,7 +421,8 @@ def run_worker(monkeypatch, tmp_path, stem_seconds: dict[str, float]):
     out = tmp_path / "out"
     status = separation_worker.main([
         str(tmp_path / "clip.mp4"), "--language", "ja", "--ffmpeg", "ffmpeg", "--model-dir", str(tmp_path),
-        "--voice-out", str(out / "clip.ja.voice.wav"), "--background-out", str(out / "clip.ja.background.wav"), "--cpu",
+        "--voice-out", str(out / "clip.ja.voice.wav"), "--background-out", str(out / "clip.ja.background.wav"),
+        *(["--cpu"] if cpu else []),
     ])
     return status, extracted, out
 
@@ -569,3 +575,166 @@ def test_first_timestamps_are_read_from_the_container(tmp_path):
     assert separation_worker.first_timestamp(FFMPEG, video, "v") == pytest.approx(0.0)
     assert separation_worker.first_timestamp(FFMPEG, video, "a", 1) == pytest.approx(0.5)
     assert separation_worker.first_timestamp(FFMPEG, tmp_path / "missing.mkv", "a") is None
+
+
+# --- runtime and memory stats ------------------------------------------------------------------------------------
+
+GIB = 1024**3
+STATS = {
+    "wall_seconds": 394.62, "extract_seconds": 2.5, "model_seconds": 385.0, "mix_seconds": 7.1,
+    "peak_vram_reserved_gib": 0.97, "peak_vram_allocated_gib": 0.71, "peak_rss_gib": 10.26,
+}
+
+
+def fake_clock(*times):
+    """Stand-in for the `time` module of the worker: monotonic() returns the given times in turn."""
+    ticks = iter(times)
+    return types.SimpleNamespace(monotonic=lambda: next(ticks))
+
+
+def last_line(text: str) -> str:
+    return text.strip().splitlines()[-1]
+
+
+def test_worker_prints_the_runtime_with_its_phases_as_the_last_stdout_line(monkeypatch, tmp_path, capsys):
+    # started, extraction begins, model begins, mix begins, mix done, finished
+    monkeypatch.setattr(separation_worker, "time", fake_clock(100.0, 101.0, 103.0, 110.0, 112.0, 115.0))
+
+    status, _, _ = run_worker(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS})
+
+    stats = json.loads(last_line(capsys.readouterr().out))
+    assert status == 0
+    assert (stats["wall_seconds"], stats["extract_seconds"], stats["model_seconds"], stats["mix_seconds"]) == (
+        15.0, 2.0, 7.0, 2.0,
+    )
+
+
+def test_worker_reports_no_vram_on_the_cpu_and_the_peak_rss_of_its_process(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(runtime_stats.resource, "getrusage", lambda who: types.SimpleNamespace(ru_maxrss=3 * 1024**2))
+
+    run_worker(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS})
+
+    stats = json.loads(last_line(capsys.readouterr().out))
+    assert stats["peak_vram_reserved_gib"] is None and stats["peak_vram_allocated_gib"] is None
+    assert stats["peak_rss_gib"] == 3.0  # ru_maxrss is in KiB: 3 GiB
+
+
+def test_worker_reports_the_cuda_peaks_in_gib_on_the_gpu(monkeypatch, tmp_path, capsys):
+    cuda = types.SimpleNamespace(
+        is_available=lambda: True, max_memory_reserved=lambda: int(0.97 * GIB), max_memory_allocated=lambda: int(0.71 * GIB)
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+
+    status, _, _ = run_worker(monkeypatch, tmp_path, {"mix": WORKER_TRACK_SECONDS}, cpu=False)
+
+    stats = json.loads(last_line(capsys.readouterr().out))
+    assert status == 0
+    assert (stats["peak_vram_reserved_gib"], stats["peak_vram_allocated_gib"]) == (0.97, 0.71)
+
+
+def test_worker_prints_no_stats_when_it_fails(monkeypatch, tmp_path, capsys):
+    status, _, _ = run_worker(monkeypatch, tmp_path, {"mix": 9.0})
+
+    assert status == 1 and capsys.readouterr().out == ""
+
+
+def test_shared_helpers_give_none_without_a_usable_gpu():
+    no_gpu = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False))
+
+    assert runtime_stats.cuda_peaks_gib(no_gpu) == (None, None)
+    assert runtime_stats.cuda_peaks_gib(types.SimpleNamespace()) == (None, None)
+    assert runtime_stats.cuda_peaks_gib(None) == (None, None)
+    assert runtime_stats.peak_rss_gib() > 0
+
+
+def stats_python(tmp_path, stdout: str):
+    """A separation environment whose worker writes the stems and then prints `stdout`."""
+    return write_fake_python(tmp_path / "env", WRITES_STEMS + f"printf '%s\\n' '{stdout}'\n")
+
+
+@pytest.fixture
+def separation_env(monkeypatch, tmp_path, downloads):
+    monkeypatch.setattr(separation, "ENV_DIR", tmp_path / "env")
+    monkeypatch.setattr(separation, "check_ffmpeg", lambda: "/usr/bin/ffmpeg")
+
+
+def test_step_reads_the_stats_logs_them_on_one_line_and_stores_them_in_the_context(separation_env, tmp_path, caplog):
+    stats_python(tmp_path, "msst: 100%|chunks\n" + json.dumps(STATS))  # noise before the last line is ignored
+    caplog.set_level(logging.INFO, logger="pewpew_syncro.separation")
+
+    result = SeparateVoice().run(PipelineContext(make_config(tmp_path)))
+
+    assert result.separation_stats == SeparationStats(**STATS)
+    (line,) = [record.getMessage() for record in caplog.records if "Voice separation:" in record.getMessage()]
+    assert line == (
+        "Voice separation: 394.6 s (extract 2.5 s, model 385.0 s, mix 7.1 s), "
+        "peak VRAM 0.97 GiB reserved / 0.71 GiB allocated, peak RAM 10.26 GiB"
+    )
+    assert "voice" in result.artifacts  # the stems are untouched
+
+
+def test_stats_of_a_cpu_run_show_no_vram(separation_env, tmp_path, caplog):
+    cpu = {**STATS, "peak_vram_reserved_gib": None, "peak_vram_allocated_gib": None}
+    stats_python(tmp_path, json.dumps(cpu))
+    caplog.set_level(logging.INFO, logger="pewpew_syncro.separation")
+
+    result = SeparateVoice().run(PipelineContext(make_config(tmp_path, separation_extra="cpu")))
+
+    assert result.separation_stats == SeparationStats(**cpu)
+    assert "peak VRAM n/a (CPU), peak RAM 10.26 GiB" in caplog.text
+
+
+def test_step_without_stats_only_warns_and_still_writes_the_stems(separation_env, tmp_path, caplog):
+    write_fake_python(tmp_path / "env", WRITES_STEMS)  # prints nothing
+    config = make_config(tmp_path)
+
+    result = SeparateVoice().run(PipelineContext(config))
+
+    assert result.separation_stats is None
+    assert result.artifacts["voice"] == config.voice_path and config.voice_path.read_text() == "voice"
+    assert [r.levelno for r in caplog.records if "no runtime or memory figures" in r.getMessage()] == [logging.WARNING]
+
+
+@pytest.mark.parametrize(
+    "garbled", ["Traceback in the middle", "[1, 2]", '{"wall_seconds": "fast"}', '{"extract_seconds": 1.5}', '{"wall_seconds": null}'],
+)
+def test_step_with_garbled_stats_only_warns_and_still_writes_the_stems(separation_env, tmp_path, caplog, garbled):
+    stats_python(tmp_path, garbled)
+    config = make_config(tmp_path)
+
+    result = SeparateVoice().run(PipelineContext(config))
+
+    assert result.separation_stats is None
+    assert result.artifacts["background"] == config.background_path and config.background_path.read_text() == "background"
+    assert [r.levelno for r in caplog.records if "unreadable runtime or memory figures" in r.getMessage()] == [logging.WARNING]
+
+
+def test_stats_with_unknown_keys_and_missing_phases_are_still_read():
+    stats = separation.read_stats(json.dumps({"wall_seconds": 12, "new_field": 1}) + "\n")
+
+    assert stats == SeparationStats(wall_seconds=12)
+
+
+def test_cli_shows_the_stats_after_the_stems(monkeypatch, tmp_path, capsys):
+    class Finish:
+        name = "finish"
+
+        def run(self, context):
+            return replace(
+                context, srt_path=Path("a.srt"), output_video=Path("a.mkv"),
+                artifacts={"voice": Path("a.ja.voice.wav"), "background": Path("a.ja.background.wav")},
+                separation_stats=SeparationStats(**STATS),
+            )
+
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    monkeypatch.setattr(cli, "default_pipeline", lambda config: Pipeline([Finish()]))
+
+    assert cli.main([str(video), "--separate-voice"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == (
+        "Voice separation: 394.6 s (extract 2.5 s, model 385.0 s, mix 7.1 s), "
+        "peak VRAM 0.97 GiB reserved / 0.71 GiB allocated, peak RAM 10.26 GiB"
+    )
+    assert lines[-2] == "Background stem: a.ja.background.wav"

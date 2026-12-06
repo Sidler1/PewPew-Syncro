@@ -1,22 +1,28 @@
 """Worker of the voice separation; runs in the separation environment (see separation.py), never in the app's one.
 
 `python -m pewpew_syncro.separation_worker VIDEO --language ja --ffmpeg EXE --model-dir DIR --voice-out FILE
---background-out FILE [--cpu]` writes the speech stem and the music plus effects stem as WAV files.
+--background-out FILE [--cpu]` writes the speech stem and the music plus effects stem as WAV files, then prints one
+JSON line with its runtime and peak memory (`SeparationStats`) as the last line of stdout.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
+from dataclasses import asdict
 from importlib.metadata import entry_points
 from pathlib import Path
 
+from pewpew_syncro.runtime_stats import cuda_peaks_gib, peak_rss_gib
 from pewpew_syncro.separation import CHECKPOINT, CONFIG, SeparationError
+from pewpew_syncro.steps.base import SeparationStats
 from pewpew_syncro.steps.ffmpeg import (
     audio_streams,
     probe_listing,
@@ -150,8 +156,13 @@ def run_msst(model_dir: Path, in_dir: Path, out_dir: Path, cpu: bool) -> None:
         sys.argv = argv
 
 
-def separate(args: argparse.Namespace) -> None:
-    """Write the voice and the background stem; the stems appear only when both are complete."""
+def separate(args: argparse.Namespace) -> SeparationStats:
+    """Write the voice and the background stem; the stems appear only when both are complete.
+
+    Returns what the whole call took and the memory peaks of the process (VRAM: None on the CPU).
+    """
+    began = time.monotonic()
+    torch = None
     if not args.cpu:
         import torch
 
@@ -162,17 +173,31 @@ def separate(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(dir=args.voice_out.parent) as work:
         in_dir, out_dir = Path(work, "in"), Path(work, "out")
         in_dir.mkdir()
+        extracting = time.monotonic()
         frame = extract_track(args.ffmpeg, args.input, in_dir / "clip.wav", args.language)
+        modelling = time.monotonic()
         run_msst(args.model_dir, in_dir, out_dir, args.cpu)
         stems = out_dir / "clip"
         background = Path(work, "background.wav")
+        mixing = time.monotonic()
         run_ffmpeg([
             args.ffmpeg, "-y", "-i", str(stems / "music.wav"), "-i", str(stems / "effects.wav"),
             "-filter_complex", "amix=inputs=2:normalize=0", "-c:a", "pcm_f32le", str(background),
         ])
+        mixed = time.monotonic()
         check_stem_lengths(in_dir / "clip.wav", {"voice": stems / "speech.wav", "background": background}, frame)
         shutil.move(background, args.background_out)
         shutil.move(stems / "speech.wav", args.voice_out)
+    reserved, allocated = cuda_peaks_gib(torch)
+    return SeparationStats(
+        wall_seconds=round(time.monotonic() - began, 2),
+        extract_seconds=round(modelling - extracting, 2),
+        model_seconds=round(mixing - modelling, 2),
+        mix_seconds=round(mixed - mixing, 2),
+        peak_vram_reserved_gib=None if reserved is None else round(reserved, 2),
+        peak_vram_allocated_gib=None if allocated is None else round(allocated, 2),
+        peak_rss_gib=round(peak_rss_gib(), 2),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -185,10 +210,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--background-out", type=Path, required=True)
     parser.add_argument("--cpu", action="store_true", help="run on the CPU instead of the first GPU")
     try:
-        separate(parser.parse_args(argv))
+        stats = separate(parser.parse_args(argv))
     except SeparationError as err:  # the step shows the end of this output; a traceback would only bury the message
         print(err, file=sys.stderr)
         return 1
+    print(json.dumps(asdict(stats)))  # the last line of stdout; the step reads it (separation.read_stats)
     return 0
 
 

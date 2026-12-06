@@ -17,6 +17,7 @@ from pewpew_syncro.config import (
 )
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import default_pipeline
+from pewpew_syncro.separation import format_stats
 from pewpew_syncro.steps.base import PipelineContext
 from pewpew_syncro.steps.ffmpeg import FfmpegError
 from pewpew_syncro.steps.translate import TranslationError
@@ -208,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
     for kind in ("voice", "background"):
         if kind in context.artifacts:
             print(f"{kind.capitalize()} stem: {context.artifacts[kind]}")
+    if context.separation_stats is not None:
+        print(f"Voice separation: {format_stats(context.separation_stats)}")
     for found in context.skip_ranges:
         print(f"Skipped {found.kind}: {found.start:g}-{found.end:g} s ({found.source})")
     return 0
