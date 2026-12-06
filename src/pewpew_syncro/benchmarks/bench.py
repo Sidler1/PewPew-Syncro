@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -87,6 +87,8 @@ REFERENCE_KEYS = ("cer", "chrf", "timing", "unmatched_cues", "vocalization")  # 
 NOT_COMPARABLE_NOTE = "* CER not comparable (unreliable reference, see docs/benchmarks/clips.md): left out of the TOTAL CER"
 
 PipelineFactory = Callable[[Config], Pipeline]
+# Heading of the skip range lines of the VAD sweep and the episode run.
+SKIP_NOTE = "skip ranges in effect (opening and ending, cut out before transcription; removed = merged seconds)"
 MeterFactory = Callable[[str, Config], AbstractContextManager["Reading"]]
 
 
@@ -155,6 +157,7 @@ class ClipResult:
     asr_decode_seconds: float | None = None
     cer_comparable: bool = True
     separation_stats: SeparationStats | None = None
+    skip_ranges: list[skip.SkipRange] = field(default_factory=list)
 
 
 def exceeds(vram_bytes: int | None, limit_bytes: int) -> bool:
@@ -469,6 +472,7 @@ def _run_stats(context: PipelineContext, transcribed: bool = True) -> dict[str, 
         "asr_load_seconds": stats.load_seconds,
         "asr_decode_seconds": stats.decode_seconds,
         "separation_stats": context.separation_stats,
+        "skip_ranges": list(context.skip_ranges),
     }
 
 
@@ -510,6 +514,7 @@ class VadResult:
     span_seconds: float
     annotation: VocalScore | None = None
     audio_seconds: float | None = None
+    skip_ranges: tuple[skip.SkipRange, ...] = ()  # the ranges cut out of the spans; the same for every setting of a clip
 
     def as_dict(self) -> dict[str, Any]:
         score = self.annotation
@@ -558,15 +563,52 @@ def sum_vad(parts: list[VadResult]) -> VadResult:
     )
 
 
-def sweep_clip(clip: ClipInput, configs: list[Config]) -> list[VadResult]:
-    """One result per config: the audio is extracted once, then only the VAD runs, on the CPU."""
+def sweep_clip(clip: ClipInput, configs: list[Config], build_pipeline: PipelineFactory | None = None) -> list[VadResult]:
+    """One result per config: the audio is extracted once, then only the VAD runs, on the CPU.
+
+    The skip ranges are those Transcribe gets: the manual ranges of the config plus the detectors of the pipeline
+    (`default_pipeline`, as in an episode run; one that needs a series finds nothing without it), cut out of the
+    spans, so the counts cover the audio that is transcribed. They are kept in each result.
+    """
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
         extract = dataclasses.replace(configs[0], input_video=clip.video, output_dir=Path(scratch))
-        context = Pipeline([ExtractAudio()]).run(PipelineContext(extract))
+        detectors = (build_pipeline or default_pipeline)(extract).detectors
+        context = Pipeline([ExtractAudio()], detectors=detectors).run(PipelineContext(extract))
         audio = asr._read_audio(context.audio_path)
         spans = (asr.merge_spans(asr._speech_spans(audio, config), max_gap=config.vad_merge_gap_s) for config in configs)
         seconds = _audio_seconds(context.audio_path)
-        return [score_spans(clip, skip.clip_spans(found, context.skip_ranges), seconds) for found in spans]
+        ranges = tuple(context.skip_ranges)
+        return [
+            dataclasses.replace(score_spans(clip, skip.clip_spans(found, ranges), seconds), skip_ranges=ranges)
+            for found in spans
+        ]
+
+
+def skip_section(ranges: Iterable[skip.SkipRange]) -> dict[str, Any]:
+    """The skip ranges of a clip or episode for the report and the JSON, and the seconds they remove together.
+
+    Times are seconds, rounded to 3 decimals. Overlapping ranges count once in `removed_seconds`.
+    """
+    ordered = sorted(ranges, key=lambda r: (r.start, r.end))
+    removed, reached = 0.0, 0.0
+    for r in ordered:
+        removed += max(0.0, r.end - max(r.start, reached))
+        reached = max(reached, r.end)
+    return {
+        "ranges": [
+            {"kind": r.kind, "source": r.source, "start": round(r.start, 3), "end": round(r.end, 3)} for r in ordered
+        ],
+        "removed_seconds": round(removed, 3),
+    }
+
+
+def _skip_lines(sections: dict[str, dict[str, Any]]) -> list[str]:
+    """One line per clip with its skip ranges (kind, source, start-end) and the seconds they removed."""
+    lines = []
+    for name, section in sections.items():
+        ranges = ", ".join(f"{r['kind']} {r['source']} {r['start']:.1f}-{r['end']:.1f} s" for r in section["ranges"])
+        lines.append(f"skip ranges {name}: {ranges or 'none'}; removed {section['removed_seconds']:.1f} s")
+    return lines
 
 
 def combine_timing(parts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -733,7 +775,8 @@ def episode_section(result: ClipResult) -> dict[str, Any]:
         result.asr_filter, result.asr_guards, result.asr_counts, result.asr_batch_size_used,
         result.asr_load_seconds, result.asr_decode_seconds,
     )
-    return {key: value for key, value in section.items() if key not in REFERENCE_KEYS}
+    section = {key: value for key, value in section.items() if key not in REFERENCE_KEYS}
+    return {**section, "skip": skip_section(result.skip_ranges)}
 
 
 def _sum_scores(scores: list[VocalScore]) -> VocalScore | None:
@@ -1043,7 +1086,10 @@ def _format_episode(report: dict[str, Any]) -> str:
     )
     preset = "\n".join(filter(None, [f"preset: {report['settings']['preset']}", _fallback_line(report)]))
     text = f"{preset}\n\n{_steps_table(rows)}\n\ntranslation counts\n{counts}\n\n{_stats_tables(sections)}\n\n{_runtime_tables(sections, False)}"
-    return f"{text}\n\n{_separation_table(sections)}" if any("separation" in s for s in sections.values()) else text
+    if any("separation" in s for s in sections.values()):
+        text += f"\n\n{_separation_table(sections)}"
+    skipped = {name: s["skip"] for name, s in sections.items() if "skip" in s}
+    return f"{text}\n\n{SKIP_NOTE}\n" + "\n".join(_skip_lines(skipped)) if skipped else text
 
 
 def format_report(report: dict[str, Any]) -> str:
@@ -1333,6 +1379,7 @@ def build_vad_report(
         "system": system,
         "clips": {name: rows(parts) for name, parts in results.items()},
         "total": rows([sum_vad(list(parts)) for parts in zip(*results.values())]) if results else [],
+        "skip": {name: skip_section(parts[0].skip_ranges) for name, parts in results.items()},
         "skipped": skipped,
         "failed": failed,
     }
@@ -1388,6 +1435,8 @@ def render_vad_report(
             "speech", "no span", "false-drop", "vocalizations", "no span", "drop ratio",
         ]
         lines += ["", "annotated lines without a span", format_table(header, annotated)]
+    if report.get("skip"):
+        lines += ["", SKIP_NOTE, *_skip_lines(report["skip"])]
     problems = [f"skipped {clip}: {why}" for clip, why in report["skipped"].items()]
     problems += [f"failed {clip}: {why}" for clip, why in report["failed"].items()]
     if problems:
