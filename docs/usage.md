@@ -298,6 +298,8 @@ The recognised segments (`Segment.kind`, `PipelineContext.segments`) keep their 
 
 **ASR and VAD are not changed.** They still run on the original mix (`video.wav`); the stems are made separately, from the same audio track as chosen by [Audio track](#audio-track). The stems do not change the subtitles. The web interface does not offer the step.
 
+**Alignment with the video.** Both stems start at t=0 of the video, like the video itself, so they can be laid over it as they are. Some files hold an audio track that starts after the video (for example 0.5 s in); the step reads the start of the audio and of the video from their first frames and pads the start of the track with silence by that difference before the separation. Audio that starts with the video or earlier is not changed. After the separation each stem is compared with the extracted track: a stem that is longer or shorter by more than one video frame (from the video's frame rate, 1/24 s if it is not known) fails the run with an error that names the stem and both lengths, and no stem is written. The subtitles are not affected: the ASR still reads the audio as before.
+
 **Install the separation extra first.** The model package `msst` needs torch below 2.12, while the app's extras use torch 2.15.0, so the two cannot share an environment. The step runs the model in a worker process of its own environment, `.venv-separation` in the repository root, which you create once with the extra for your GPU. Run it in the repository root; it does not touch `.venv`:
 
 ```bash

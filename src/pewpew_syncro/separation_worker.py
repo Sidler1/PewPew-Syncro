@@ -7,28 +7,126 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
+import struct
+import subprocess
 import sys
 import tempfile
 from importlib.metadata import entry_points
 from pathlib import Path
 
-from pewpew_syncro.separation import CHECKPOINT, CONFIG
-from pewpew_syncro.steps.ffmpeg import audio_streams, probe_listing, run_ffmpeg, select_audio_stream
+from pewpew_syncro.separation import CHECKPOINT, CONFIG, SeparationError
+from pewpew_syncro.steps.ffmpeg import (
+    audio_streams,
+    probe_listing,
+    run_ffmpeg,
+    select_audio_stream,
+)
+from pewpew_syncro.tools import fail_message
+
+# One video frame, the tolerance of the stem lengths, when the video's frame rate is unknown.
+DEFAULT_FRAME_SECONDS = 1 / 24
+_PTS_TIME = re.compile(r"pts_time:(-?\d+(?:\.\d+)?)")
+_VIDEO_FPS = re.compile(r"^ *Stream #0:\d+.*?: Video: .*?, (\d+(?:\.\d+)?) fps", re.MULTILINE)
+
+
+def first_timestamp(ffmpeg: str, source: Path, kind: str, index: int | None = None) -> float | None:
+    """Seconds at which the first audio ("a") or video ("v") frame starts, as the container stores it.
+
+    Read from the first frame (`-copyts` keeps the stored time instead of shifting it to 0). None when there is
+    no such stream or ffmpeg cannot tell, which callers treat as 0.
+    """
+    mapping = f"0:{index}" if index is not None else f"0:{kind}:0"
+    filtering = ["-af", "ashowinfo"] if kind == "a" else ["-vf", "showinfo"]
+    command = [
+        ffmpeg, "-hide_banner", "-copyts", "-i", str(source), "-map", mapping, f"-frames:{kind}", "1",
+        *filtering, "-f", "null", "-",
+    ]
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True, errors="replace")
+    except OSError:
+        return None
+    found = _PTS_TIME.search(result.stderr)
+    return float(found[1]) if found else None
+
+
+def frame_seconds(listing: str) -> float:
+    """Duration of one frame of the first video stream in `ffmpeg -i` output; 1/24 s when it is not given."""
+    found = _VIDEO_FPS.search(listing)
+    fps = float(found[1]) if found else 0.0
+    return 1 / fps if fps > 0 else DEFAULT_FRAME_SECONDS
+
+
+def late_start(audio: float | None, video: float | None) -> float:
+    """Seconds the audio starts after the video; 0 when it starts with it or earlier, or a start is unknown."""
+    if audio is None or video is None:
+        return 0.0
+    return max(0.0, audio - video)
 
 
 def extract_track(
     ffmpeg: str, source: Path, wav: Path, language: str, start: float | None = None, length: float | None = None
-) -> None:
-    """Write the audio track of `language`, or an excerpt of it, as the 44.1 kHz stereo the model expects."""
-    chosen = select_audio_stream(audio_streams(probe_listing(ffmpeg, source)), language)
+) -> float:
+    """Write the audio track of `language`, or an excerpt of it, as the 44.1 kHz stereo the model expects.
+
+    The track is aligned with the video at t=0: when the audio starts later than the video, the start of the WAV is
+    padded with silence by that offset. An excerpt (`start`) is not padded. Returns the duration of one video frame.
+    """
+    listing = probe_listing(ffmpeg, source)
+    chosen = select_audio_stream(audio_streams(listing), language)
     seek = [] if start is None else ["-ss", str(start)]
     limit = [] if length is None else ["-t", str(length)]
     mapping = [] if chosen is None else ["-map", f"0:{chosen.index}"]
+    padding: list[str] = []
+    if start is None:
+        offset = late_start(
+            first_timestamp(ffmpeg, source, "a", None if chosen is None else chosen.index),
+            first_timestamp(ffmpeg, source, "v"),
+        )
+        if round(offset * 1000) > 0:
+            padding = ["-af", f"adelay={round(offset * 1000)}:all=1"]
     run_ffmpeg([
         ffmpeg, "-y", *seek, "-i", str(source), *limit, *mapping,
-        "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(wav),
+        "-vn", *padding, "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(wav),
     ])
+    return frame_seconds(listing)
+
+
+def wav_seconds(path: Path) -> float:
+    """Length of a WAV file in seconds, read from its header; PCM and float files alike."""
+    try:
+        data = path.read_bytes()
+        if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+            raise ValueError("not a RIFF/WAVE file")
+        byte_rate = None
+        position = 12
+        while position + 8 <= len(data):
+            name, size = data[position:position + 4], struct.unpack("<I", data[position + 4:position + 8])[0]
+            body = position + 8
+            if name == b"fmt ":
+                byte_rate = struct.unpack("<I", data[body + 8:body + 12])[0]
+            elif name == b"data":
+                if not byte_rate:
+                    raise ValueError("no fmt chunk before the data")
+                return min(size, len(data) - body) / byte_rate  # a size beyond the file means it was cut short
+            position = body + size + (size & 1)
+        raise ValueError("no data chunk")
+    except (OSError, ValueError, struct.error) as err:
+        raise SeparationError(f"Could not read the length of {path.name}: {err}.") from err
+
+
+def check_stem_lengths(track: Path, stems: dict[str, Path], tolerance: float) -> None:
+    """Fail when a stem is longer or shorter than the extracted track by more than `tolerance` seconds."""
+    expected = wav_seconds(track)
+    for name, stem in stems.items():
+        actual = wav_seconds(stem)
+        if abs(actual - expected) > tolerance:
+            raise SeparationError(fail_message(
+                f"The {name} stem is {actual:.3f} s long, but the extracted audio track is {expected:.3f} s "
+                f"(allowed difference: one video frame, {tolerance:.3f} s); the stems would not line up with the video.",
+                "run again; if it repeats, report it with the video's audio track.",
+            ))
 
 
 def run_msst(model_dir: Path, in_dir: Path, out_dir: Path, cpu: bool) -> None:
@@ -64,7 +162,7 @@ def separate(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(dir=args.voice_out.parent) as work:
         in_dir, out_dir = Path(work, "in"), Path(work, "out")
         in_dir.mkdir()
-        extract_track(args.ffmpeg, args.input, in_dir / "clip.wav", args.language)
+        frame = extract_track(args.ffmpeg, args.input, in_dir / "clip.wav", args.language)
         run_msst(args.model_dir, in_dir, out_dir, args.cpu)
         stems = out_dir / "clip"
         background = Path(work, "background.wav")
@@ -72,6 +170,7 @@ def separate(args: argparse.Namespace) -> None:
             args.ffmpeg, "-y", "-i", str(stems / "music.wav"), "-i", str(stems / "effects.wav"),
             "-filter_complex", "amix=inputs=2:normalize=0", "-c:a", "pcm_f32le", str(background),
         ])
+        check_stem_lengths(in_dir / "clip.wav", {"voice": stems / "speech.wav", "background": background}, frame)
         shutil.move(background, args.background_out)
         shutil.move(stems / "speech.wav", args.voice_out)
 
@@ -85,7 +184,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--voice-out", type=Path, required=True)
     parser.add_argument("--background-out", type=Path, required=True)
     parser.add_argument("--cpu", action="store_true", help="run on the CPU instead of the first GPU")
-    separate(parser.parse_args(argv))
+    try:
+        separate(parser.parse_args(argv))
+    except SeparationError as err:  # the step shows the end of this output; a traceback would only bury the message
+        print(err, file=sys.stderr)
+        return 1
     return 0
 
 
