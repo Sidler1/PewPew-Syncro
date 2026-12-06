@@ -39,6 +39,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--glossary` / `--no-glossary` | Use each clip's `glossary.txt` in the translation prompt (default: off, so runs stay comparable), see [Glossary comparison](#glossary-comparison) |
 | `--translate-only` | Skip audio and ASR: the `translate` step runs on the `ja.srt` cues of each clip, so no fetched media is needed. CER and timing then compare the reference with itself (0), and only chrF and the translate runtime mean something. Stored as `settings.translate_only`. Used for [translation-models.md](translation-models.md) and [translation-context.md](translation-context.md) |
 | `--asr-only` | Run only `extract_audio` and `transcribe`, without Ollama, see [ASR-only runs](#asr-only-runs). Stored as `settings.asr_only`. Not together with `--translate-only` or `--vad-only` |
+| `--separation` | Run only the voice separation step on the clips with a `ja.srt` and score the stems against the cues, see [Separation quality](#separation-quality). Not together with `--translate-only`, `--asr-only`, `--vad-only`, `--episode`, `--glossary`, `--separate-voice` or `--preset`. `--separation-extra` selects the environment, `--clips` the clips |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit or Ollama ran the translation model partly on the CPU ([offload](#ollama-cpu-offload)) |
 
@@ -220,6 +221,30 @@ The report block and the JSON are those of the [VAD-only sweep](#vad-only-sweep)
 `--clips`, `--translate-only`, `--asr-only` and `--glossary` are still usage errors with `--episode`, and so is `--no-vad` with `--vad-only` (exit code 2). The exit code is 1 when the extraction fails or the sweep crashes.
 
 A measured grid and the [decision to keep `vad_threshold` at 0.5](vad-sweep.md#decision-the-default-stays-vad_threshold--05) are in [vad-sweep.md](vad-sweep.md).
+
+## Separation quality
+
+`--separation` runs the [voice separation](../usage.md#voice-separation) of the pipeline on each clip that has a `ja.srt` and a fetched video: the step's own worker process, with its parts and its runtime and memory figures, not a second implementation. No ASR, VAD run for ASR, translation or Ollama is involved; the speech metrics use Silero on the CPU. It needs the separation environment (`--separation-extra`, default from the installed torch); a missing one fails every clip with the install command. Clips without a `ja.srt` or not fetched are skipped with a reason, as in the other modes.
+
+```bash
+uv run pewpew-syncro-bench --separation --separation-extra rocm --output benchmarks/results/separation.json
+```
+
+Each clip is scored with the [separation metrics](metrics.md#separation-quality), the cues being those of its `ja.srt` and the mix the same extracted track the worker separates:
+
+| JSON field | Table column | Meaning |
+| --- | --- | --- |
+| `voice_leakage` | `leakage` | Share of the cue time in which Silero finds speech in the background stem, 0 to 1 |
+| `rms_ratio_db` | `RMS in cues dB` | RMS of the background relative to the mix inside the cues |
+| `music_effects_loss_db` | `loss out of cues dB` | Energy of mix minus background relative to the mix outside the cues; -120 is the floor (nothing lost) |
+| `wall_seconds`, `extract_seconds`, `model_seconds`, `mix_seconds` | `wall s` | Runtime and its phases, from the worker |
+| `peak_vram_reserved_gib`, `peak_vram_allocated_gib` | `peak VRAM GiB` | `null` (`n/a`) on the CPU |
+| `peak_rss_gib` | `peak RSS GiB` | Peak RAM of the worker process |
+| `audio_seconds`, `cues`, `cue_seconds` | `audio s`, `cues` | Length of the track, merged cues and their summed length |
+
+A metric is `null` (`n/a`) when it is undefined, for example no cues. The `TOTAL` row has the means of the three metrics over the clips, the sums of audio and wall seconds and the maxima of the peaks. The block has the standard frame, `mode: separation quality`, the `separation:` line (extra, part and overlap length) and the JSON line; the JSON has `mode` `separation`, `settings`, `system`, `clips`, `total`, `skipped` and `failed`. The exit code is 1 when a clip fails, no clip ran or the run crashed.
+
+**Listening excerpts.** For each clip a 20 s excerpt of the mix and of the background is written next to the result file as `excerpts/<clip>.mix.wav` and `excerpts/<clip>.background.wav` (float WAV at the track's 44.1 kHz). The offset is the start of the first cue, moved back so that the excerpt fits in the clip; a clip shorter than 20 s is written whole. Mix and background always use the same offset (`excerpt_start_s` in the JSON). The JSON names the files relative to its own folder (`excerpts/<clip>.mix.wav`), and the block shows the `Results:` path like the other modes, so no absolute path ends up in a [kept block](#kept-report-blocks).
 
 ## Output
 
