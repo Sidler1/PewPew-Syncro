@@ -13,6 +13,8 @@ ASR_BACKENDS = ("transformers", "ctranslate2")
 DEFAULT_ASR_BACKEND = ASR_BACKENDS[0]
 # What the translation context holds: the earlier lines with their translations, or the source lines only.
 TRANSLATION_CONTEXT_MODES = ("translated", "source")
+# The extras of the voice separation (separation-rocm, separation-cuda, separation-cpu), see separation.py.
+SEPARATION_EXTRAS = ("rocm", "cuda", "cpu")
 # Greedy decoding keeps VRAM use low; beams multiply the decoder cache.
 # Batch sizes keep recognition below about 7 GiB, see docs/benchmarks/presets.md.
 # Both translation models fit 8 GB with their KV cache; translategemma:12b does not and is opt-in.
@@ -75,6 +77,10 @@ class Config:
     # Manual skip ranges (start, end) in seconds; they replace detected ranges of the same kind, see skip.py.
     skip_opening: tuple[float, float] | None = None
     skip_ending: tuple[float, float] | None = None
+    # Opt-in: also write the voice and the background of the source-language audio as two stems, see separation.py.
+    separate_voice: bool = False
+    # Which separation extra the stems are made with; None takes the one that fits the installed torch.
+    separation_extra: str | None = None
 
     def __post_init__(self) -> None:
         if self.preset not in PRESETS:
@@ -104,6 +110,10 @@ class Config:
             raise ValueError("vad_min_speech_ms must not be negative.")
         if not self.vad_merge_gap_s >= 0:  # also rejects NaN
             raise ValueError("vad_merge_gap_s must not be negative.")
+        if self.separation_extra is not None and self.separation_extra not in SEPARATION_EXTRAS:
+            raise ValueError(
+                f"Unknown separation_extra '{self.separation_extra}'; choose one of: {', '.join(SEPARATION_EXTRAS)}."
+            )
 
     @property
     def audio_path(self) -> Path:
@@ -116,6 +126,14 @@ class Config:
     @property
     def source_srt_path(self) -> Path:
         return self.output_dir / f"{self.input_video.stem}.{self.source_lang}.srt"
+
+    @property
+    def voice_path(self) -> Path:
+        return self.output_dir / f"{self.input_video.stem}.{self.source_lang}.voice.wav"
+
+    @property
+    def background_path(self) -> Path:
+        return self.output_dir / f"{self.input_video.stem}.{self.source_lang}.background.wav"
 
     @property
     def output_video(self) -> Path:

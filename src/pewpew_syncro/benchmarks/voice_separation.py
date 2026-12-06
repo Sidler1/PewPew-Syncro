@@ -14,16 +14,15 @@ import tempfile
 import time
 import traceback
 import wave
-from importlib.metadata import entry_points
 from pathlib import Path
 
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR
-from pewpew_syncro.steps.ffmpeg import audio_streams, probe_listing, run_ffmpeg, select_audio_stream
+from pewpew_syncro.separation import CHECKPOINT, CONFIG
+from pewpew_syncro.separation_worker import extract_track, run_msst
+from pewpew_syncro.steps.ffmpeg import run_ffmpeg
 from pewpew_syncro.tools import check_ffmpeg
 
 MODEL_DIR = BENCHMARKS_DIR / "media" / "bandit-plus"
-CHECKPOINT = "model_bandit_plus_dnr_sdr_11.47.chpt"
-CONFIG = "config_dnr_bandit_bsrnn_multi_mus64.yaml"
 EPISODE_SECONDS = 24 * 60
 VRAM_LIMIT_GIB = 8
 GIB = 1024**3
@@ -40,42 +39,9 @@ def timing(audio_seconds: float, wall_seconds: float) -> dict[str, float]:
     }
 
 
-def extract_excerpt(ffmpeg: str, source: Path, wav: Path, start: float | None, length: float | None) -> None:
-    """Write the Japanese audio track, or an excerpt of it, as the 44.1 kHz stereo the model expects."""
-    chosen = select_audio_stream(audio_streams(probe_listing(ffmpeg, source)), "ja")
-    seek = [] if start is None else ["-ss", str(start)]
-    limit = [] if length is None else ["-t", str(length)]
-    mapping = [] if chosen is None else ["-map", f"0:{chosen.index}"]
-    run_ffmpeg([
-        ffmpeg, "-y", *seek, "-i", str(source), *limit, *mapping,
-        "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(wav),
-    ])
-
-
 def wav_seconds(path: Path) -> float:
     with wave.open(str(path), "rb") as audio:
         return audio.getnframes() / audio.getframerate()
-
-
-def run_msst(model_dir: Path, in_dir: Path, out_dir: Path, cpu: bool) -> None:
-    """Run `msst inference` in this process, so that torch's memory peaks and the RSS cover it."""
-    (script,) = entry_points(group="console_scripts", name="msst")
-    main_function = script.load()
-    argv = sys.argv
-    sys.argv = [
-        "msst", "inference", "--model_type", "bandit",
-        "--config_path", str(model_dir / CONFIG),
-        "--start_check_point", str(model_dir / CHECKPOINT),
-        "--input_folder", str(in_dir), "--store_dir", str(out_dir),
-        *(["--force_cpu"] if cpu else ["--device_ids", "0"]),
-    ]
-    try:
-        main_function()
-    except SystemExit as err:
-        if err.code not in (None, 0):
-            raise RuntimeError(f"msst inference exited with {err.code}") from err
-    finally:
-        sys.argv = argv
 
 
 def separate(args: argparse.Namespace, report: dict) -> None:
@@ -104,7 +70,7 @@ def separate(args: argparse.Namespace, report: dict) -> None:
         in_dir, out_dir = Path(work, "in"), Path(work, "out")
         in_dir.mkdir()
         mixture = in_dir / "clip.wav"
-        extract_excerpt(ffmpeg, args.input, mixture, args.start, args.length)
+        extract_track(ffmpeg, args.input, mixture, "ja", args.start, args.length)
         audio_seconds = wav_seconds(mixture)
         if not audio_seconds:
             raise ValueError("the excerpt holds no audio; check --start and --length")

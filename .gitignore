@@ -1,6 +1,8 @@
 __pycache__/
 *.pyc
 .venv/
+# Environment of the voice separation (src/pewpew_syncro/separation.py)
+.venv-separation/
 .pytest_cache/
 *.egg-info/
 dist/
