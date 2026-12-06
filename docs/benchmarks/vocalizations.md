@@ -30,6 +30,49 @@ The bench reads `start_s`, `end_s`, `kind` and `text`; the other columns are for
 
 `benchmarks/clips/priest-of-darkness-fight-1936` (150 s, 12 cues: 6 vocalizations, 6 speech, 11 ambiguous). Pre-annotated on 2026-12-02 with the same models (Whisper large-v3 on 4 s windows, SenseVoice on 3 s windows and VAD segments; method and `not_transcribed` spans in its `metadata.json`). The 1936 sound is noisy and narrow-band, so the models read little: most of the clip is not annotated, speech cues contain an ellipsis where words are audible but unreadable, and no laughter was found. Nobody has listened to it; both annotations are unchecked drafts and the freely licensed clip is the one to be checked first.
 
+## Listening check
+
+Both annotations (and the `ja.srt` files they match) are unchecked machine drafts. `scripts/check-lines.sh` prepares the check by ear: one short excerpt for every annotated line and a checklist to fill in. It changes no ASR, VAD, separation or translation code, runs no bench and no GPU, and writes nothing that is committed.
+
+```bash
+scripts/check-lines.sh
+```
+
+Run it in the repository root. It syncs the app environment (`uv sync`), fetches the public clip (`pewpew-syncro-fetch-clips`, skipped with `SKIP_FETCH=1`), checks the local-only clip and writes the files, then prints one last line with the location.
+
+- **Local-only clip:** `dbz-goku-vs-vegeta` is never fetched. If `benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4` (the name in its `metadata.json`) is missing, the script says where to copy it, with the expected SHA-256 for `sha256sum`, and goes on with the other clip. A file whose SHA-256 differs from `metadata.json` is refused.
+- **Voice stem:** the voice excerpts need the separation environment (`.venv-separation` with `msst`, see [bench.md](bench.md#separation-quality)). If it exists, the existing separation worker runs once per clip (on the CPU unless `SEPARATION_EXTRA=rocm` or `cuda` is set) and the same excerpts are cut from the voice stem. If not, `excerpt_voice` stays empty and one note names the install command: `UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-cpu` (or `-rocm`, `-cuda`).
+
+### Files
+
+Everything lands in `benchmarks/results/check-lines/` (git-ignored, with the rest of `benchmarks/results/`):
+
+| Path | Content |
+| --- | --- |
+| `checklist.tsv` | One row per annotated line of the clips that ran |
+| `excerpts/<clip>/<cue>.mix.wav` | The line from the clip mix, from 1 s before its start to 1 s after its end, clamped to the clip (`[0, duration]`). The line begins 1 s into the excerpt, less at the very start of the clip |
+| `excerpts/<clip>/<cue>.voice.wav` | The same part of the voice stem; only with the separation environment |
+| `stems/<clip>.voice.wav` | The voice stem of the whole clip (written again on every run) |
+
+`checklist.tsv` is UTF-8, tab-separated, in this column order:
+
+| Column | Content |
+| --- | --- |
+| `clip`, `cue_id` | The clip and the cue (`cue` column of `vocalizations.tsv`; without it the matching cue of `ja.srt`, else the row number) |
+| `start`, `end` | The clip-relative seconds of the line in the annotation (the excerpt is 1 s wider on both sides) |
+| `label`, `text` | The draft label (`speech` or `vocalization`) and the draft text |
+| `excerpt_mix`, `excerpt_voice` | Paths of the excerpts relative to the check folder; `excerpt_voice` is empty without the voice stem |
+| `heard` | **To fill in.** `speech`, `vocalization` or `none` |
+| `text_ok` | **To fill in.** `yes` when the draft text matches what is said, else the correct text; leave it empty when `heard` is `none` |
+
+### Filling it in
+
+Listen to each row, in the voice excerpt first where there is one, then in the mix. Write into `heard` what the line is in the audio: `speech` (words), `vocalization` (a shout, scream, grunt, gasp or laugh without words) or `none` (no voice at all in the span: music or an effect). Write into `text_ok` whether the draft text is right, or the correct text. Do not edit the other columns.
+
+### What happens with the answers
+
+The answers are applied in a follow-up, not by this script: it sets `annotation_status` to `checked` in the `metadata.json` of the clip, corrects `vocalizations.tsv` (and `ja.srt`) where `heard` or `text_ok` disagree, drops the lines that are `none`, and recomputes the speech false-drop rate from the existing [VAD-only reports](vad-sweep.md). That needs no new GPU run. Until then every number on these clips is agreement with the draft.
+
 ## How it is scored
 
 Two scores are computed, both stored under `vocalization` in each clip entry and in `total` of the [report JSON](bench.md#json):
