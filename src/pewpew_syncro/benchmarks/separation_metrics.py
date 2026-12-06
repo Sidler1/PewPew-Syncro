@@ -1,0 +1,169 @@
+"""Quality metrics of the voice separation, judged against the ja.srt cues: voice left in the background stem and
+music or effects lost from it. Stdlib, numpy and the Silero VAD helper of the ASR step only; CPU.
+
+Signals are numpy arrays of shape (frames,) or (frames, channels) at one sample rate; the mix and the background
+must have the same channel count and are compared over their common length. Every result is a plain float or None
+(None: the metric is undefined, e.g. no cues), so it can go straight into JSON. Decibel values never reach -inf: they
+are clamped to `DB_FLOOR`, which is what equal signals (no loss) and a silent numerator give.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from pewpew_syncro.benchmarks.metrics import parse_srt
+
+Interval = tuple[float, float]
+# Speech spans in seconds that a VAD finds in a signal: `vad(signal, sample_rate)`.
+VadFunction = Callable[[Any, int], list[Interval]]
+
+# Stand-in for -inf dB, so that results stay JSON-safe.
+DB_FLOOR = -120.0
+_VAD_RATE = 16_000
+
+
+def merge_intervals(intervals: Iterable[Interval], duration: float) -> list[Interval]:
+    """Sorted, overlapping or touching intervals joined, clipped to [0, duration]; empty ones dropped."""
+    clipped = sorted(
+        (max(0.0, start), min(duration, end)) for start, end in intervals if min(duration, end) > max(0.0, start)
+    )
+    merged: list[Interval] = []
+    for start, end in clipped:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def complement_intervals(intervals: Sequence[Interval], duration: float) -> list[Interval]:
+    """The parts of [0, duration] outside all `intervals` (which may be unsorted or overlap)."""
+    outside: list[Interval] = []
+    position = 0.0
+    for start, end in merge_intervals(intervals, duration):
+        if start > position:
+            outside.append((position, start))
+        position = end
+    if duration > position:
+        outside.append((position, duration))
+    return outside
+
+
+def cue_intervals(srt_text: str, duration: float) -> list[Interval]:
+    """Cue time spans of an SRT text (parsed with the benchmark's parser), merged and clipped to the track length."""
+    return merge_intervals(((cue.start, cue.end) for cue in parse_srt(srt_text)), duration)
+
+
+def total_seconds(intervals: Iterable[Interval]) -> float:
+    return sum(end - start for start, end in intervals)
+
+
+def _overlap_seconds(first: Sequence[Interval], second: Sequence[Interval]) -> float:
+    """Seconds covered by both lists, each sorted and without overlaps inside itself."""
+    total, i, j = 0.0, 0, 0
+    while i < len(first) and j < len(second):
+        total += max(0.0, min(first[i][1], second[j][1]) - max(first[i][0], second[j][0]))
+        if first[i][1] <= second[j][1]:
+            i += 1
+        else:
+            j += 1
+    return total
+
+
+def _signal(values: Any) -> Any:
+    signal = np.asarray(values, dtype=np.float64)
+    if signal.ndim == 1:
+        signal = signal[:, None]
+    if signal.ndim != 2:
+        raise ValueError("a signal must have shape (frames,) or (frames, channels)")
+    return signal
+
+
+def _aligned(first: Any, second: Any) -> tuple[Any, Any]:
+    first, second = _signal(first), _signal(second)
+    if first.shape[1] != second.shape[1]:
+        raise ValueError(f"the signals have {first.shape[1]} and {second.shape[1]} channels")
+    frames = min(len(first), len(second))
+    return first[:frames], second[:frames]
+
+
+def _inside(signal: Any, sample_rate: int, intervals: Sequence[Interval]) -> Any:
+    """The samples of `signal` within `intervals`, joined; (0, channels) when there are none."""
+    parts = [signal[round(start * sample_rate):round(end * sample_rate)] for start, end in intervals]
+    return np.concatenate(parts) if parts else signal[:0]
+
+
+def _db(numerator: float, denominator: float) -> float | None:
+    """10 log10 of an energy ratio, clamped to `DB_FLOOR`; None when the denominator is zero."""
+    if denominator <= 0.0:
+        return None
+    if numerator <= 0.0:
+        return DB_FLOOR
+    return max(DB_FLOOR, float(10.0 * np.log10(numerator / denominator)))
+
+
+def silero_speech_spans(signal: Any, sample_rate: int) -> list[Interval]:
+    """Speech spans of `signal` from the ASR step's Silero VAD with the default settings.
+
+    The signal is mixed down to mono and resampled to 16 kHz (box filter, then linear interpolation) first.
+    """
+    from pewpew_syncro.config import Config
+    from pewpew_syncro.steps import asr
+
+    mono = _signal(signal).mean(axis=1)
+    if sample_rate != _VAD_RATE:
+        width = max(1, sample_rate // _VAD_RATE)
+        smooth = np.convolve(mono, np.ones(width) / width, mode="same") if width > 1 else mono
+        positions = np.arange(int(len(mono) * _VAD_RATE / sample_rate)) * (sample_rate / _VAD_RATE)
+        mono = np.interp(positions, np.arange(len(mono)), smooth)
+    return asr._speech_spans(mono.astype(np.float32), Config(input_video=Path()))
+
+
+def voice_leakage(
+    background: Any, sample_rate: int, cues: Sequence[Interval], vad: VadFunction = silero_speech_spans
+) -> float | None:
+    """Share of the cue time in which the VAD finds speech in the background stem: 0 = none left, 1 = all cue time.
+
+    `cues` are cue intervals (see `cue_intervals`). None when the cues cover no time.
+    """
+    duration = len(_signal(background)) / sample_rate
+    inside = merge_intervals(cues, duration)
+    cue_time = total_seconds(inside)
+    if cue_time <= 0.0:
+        return None
+    speech = merge_intervals(vad(background, sample_rate), duration)
+    return min(1.0, _overlap_seconds(speech, inside) / cue_time)
+
+
+def rms_ratio_db(background: Any, mix: Any, sample_rate: int, intervals: Sequence[Interval]) -> float | None:
+    """RMS of the background relative to the RMS of the mix inside `intervals`, in dB.
+
+    0 dB: the background is as loud as the mix; very negative: the voice was removed (the speech is gone from
+    the background). None when the intervals hold no samples or the mix is silent there; `DB_FLOOR` for a silent
+    background.
+    """
+    background, mix = _aligned(background, mix)
+    inside = merge_intervals(intervals, len(mix) / sample_rate)
+    wanted, reference = _inside(background, sample_rate, inside), _inside(mix, sample_rate, inside)
+    if not wanted.size:
+        return None
+    return _db(float(np.mean(wanted**2)), float(np.mean(reference**2)))
+
+
+def music_effects_loss_db(mix: Any, background: Any, sample_rate: int, intervals: Sequence[Interval]) -> float | None:
+    """Energy of (mix - background) relative to the energy of the mix inside `intervals`, in dB.
+
+    Meant for the time outside all cues, where the mix holds no speech and the background should equal it:
+    `DB_FLOOR` means nothing was lost (equal signals), 0 dB means the whole mix was lost. None when the intervals
+    hold no samples or the mix is silent there.
+    """
+    mix, background = _aligned(mix, background)
+    inside = merge_intervals(intervals, len(mix) / sample_rate)
+    wanted, reference = _inside(mix, sample_rate, inside), _inside(background, sample_rate, inside)
+    if not wanted.size:
+        return None
+    return _db(float(np.sum((wanted - reference) ** 2)), float(np.sum(wanted**2)))
