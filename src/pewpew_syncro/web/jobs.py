@@ -22,7 +22,8 @@ from pewpew_syncro.cli import EXPECTED_ERRORS
 from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
-from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.separation import check_separation, format_stats
+from pewpew_syncro.steps.base import PipelineContext, SeparationStats
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ _STATE_TEMP = f"{STATE_NAME}.tmp"
 _STAGING_DIR = "glossaries"
 # A uuid4 hex: job ids (also the job directory names) and glossary upload tokens.
 _HEX_ID = re.compile(r"[0-9a-f]{32}")
-_PATH_FIELDS = ("srt_path", "source_srt_path", "mkv_path")
+_PATH_FIELDS = ("srt_path", "source_srt_path", "mkv_path", "voice_path", "background_path")
 
 
 class JobStatus(StrEnum):
@@ -71,6 +72,13 @@ class Job:
     skip_ending: tuple[float, float] | None = None
     # Skipped opening and ending ranges with their source, filled when the job is done.
     skip_ranges: list[dict] = field(default_factory=list)
+    # Opt-in voice separation: a "separate_voice" step runs last and writes the two stems.
+    separate_voice: bool = False
+    voice_path: Path | None = None
+    background_path: Path | None = None
+    # The separation step's figures, filled when the job is done and the step reported them: the
+    # SeparationStats fields (seconds and GiB, None where not measured) plus "summary" (format_stats).
+    separation: dict | None = None
 
     def to_dict(self) -> dict:
         """JSON-safe copy: the status is a plain string, paths are strings."""
@@ -97,6 +105,11 @@ class Job:
             if (span := getattr(job, key)) is not None:
                 setattr(job, key, tuple(span))
         return job
+
+
+def _separation_figures(stats: SeparationStats | None) -> dict | None:
+    """The stats of the separation step as job data: its fields plus the one-line summary; None without stats."""
+    return None if stats is None else {**asdict(stats), "summary": format_stats(stats)}
 
 
 def _interrupted_job(job_dir: Path) -> Job | None:
@@ -171,6 +184,7 @@ class JobQueue:
         series_id: int | None = None,
         skip_opening: tuple[float, float] | None = None,
         skip_ending: tuple[float, float] | None = None,
+        separate_voice: bool = False,
     ) -> Job:
         """Queue a job. ``data`` is copied to the job's input file before the job is queued.
 
@@ -178,6 +192,8 @@ class JobQueue:
         ``preset`` selects the model settings of the job. ``series_id`` is a series of the library
         (``base_dir/library.sqlite3``) whose glossary and character register the translation uses.
         ``skip_opening`` and ``skip_ending`` are manual ranges that replace detected ones.
+        ``separate_voice`` adds the voice separation step; its environment is checked here, so a missing
+        one raises SeparationError (with the install command) before the job exists.
         """
         if preset not in PRESETS:
             raise ValueError(f"Unknown preset '{preset}'; choose one of: {', '.join(PRESETS)}.")
@@ -195,6 +211,8 @@ class JobQueue:
             staged = self._staged_glossary(glossary_token)
             if not _HEX_ID.fullmatch(glossary_token) or not staged.is_file():
                 raise ValueError("Unknown glossary upload; upload the glossary again.")
+        if separate_voice:
+            check_separation(replace(self._base_config, separate_voice=True))
         job = Job(
             id=uuid.uuid4().hex,
             filename=name,
@@ -204,6 +222,7 @@ class JobQueue:
             series_id=series_id,
             skip_opening=skip_opening,
             skip_ending=skip_ending,
+            separate_voice=separate_voice,
             created_at=time.time(),
         )
         job_dir = self._job_dir(job.id)
@@ -347,6 +366,7 @@ class JobQueue:
             output_dir=job_dir,
             # The model settings of the base config were resolved for its own preset; take the job's.
             preset=job.preset,
+            separate_voice=job.separate_voice,
             asr_model=None,
             asr_num_beams=None,
             asr_batch_size=None,
@@ -383,5 +403,8 @@ class JobQueue:
                 source_srt_path=config.source_srt_path if config.source_srt_path.is_file() else None,
                 mkv_path=context.output_video,
                 skip_ranges=[found.to_dict() for found in context.skip_ranges],
+                voice_path=context.artifacts.get("voice"),
+                background_path=context.artifacts.get("background"),
+                separation=_separation_figures(context.separation_stats),
                 finished_at=time.time(),
             )

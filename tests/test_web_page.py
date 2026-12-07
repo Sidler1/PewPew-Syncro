@@ -28,3 +28,16 @@ def test_every_id_the_page_script_looks_up_exists_once_in_the_markup():
     assert len(looked_up) > 30  # the extraction still finds the lookups
     assert sorted(looked_up - set(present)) == []
     assert sorted(i for i, n in present.items() if n > 1) == []
+
+
+def test_the_separate_voice_checkbox_is_off_by_default_and_sent_with_the_upload():
+    page = _page()
+    box = re.search(r'<input[^>]*id="separate-voice"[^>]*>', page).group(0)
+    assert 'type="checkbox"' in box and "checked" not in box
+    assert 'separate_voice: String($("separate-voice").checked)' in page
+
+
+def test_the_page_shows_the_stems_and_the_figures_of_the_separation_of_a_done_job():
+    script = re.search(r"<script>(.*)</script>", _page(), re.S).group(1)
+    for field in ("job.voice_path", "job.background_path", "job.separation.summary", "job.separate_voice"):
+        assert field in script
