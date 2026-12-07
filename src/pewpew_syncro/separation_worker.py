@@ -1,15 +1,17 @@
 """Worker of the voice separation; runs in the separation environment (see separation.py), never in the app's one.
 
 `python -m pewpew_syncro.separation_worker VIDEO --language ja --ffmpeg EXE --model-dir DIR --voice-out FILE
---background-out FILE [--cpu] [--part-seconds S] [--overlap-seconds S]` writes the speech stem and the music plus effects stem as WAV files (the track is
-separated in overlapping parts, see `separate`), then prints one
-JSON line with its runtime and peak memory (`SeparationStats`) as the last line of stdout.
+--background-out FILE [--cpu] [--separation-model M] [--part-seconds S] [--overlap-seconds S]` writes the speech stem and
+the music plus effects stem as WAV files (the track is separated in overlapping parts, see `separate`), then prints one
+JSON line with its runtime and peak memory (`SeparationStats`) as the last line of stdout. The model is BandIt Plus
+unless `--separation-model bandit-v2-multi` asks for Bandit v2 `multi`.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import struct
@@ -18,13 +20,22 @@ import tempfile
 import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import soundfile as sf
 
+from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_MODELS
 from pewpew_syncro.runtime_stats import cuda_peaks_gib, peak_rss_gib
-from pewpew_syncro.separation import CHECKPOINT, CONFIG, SeparationError
+from pewpew_syncro.separation import (
+    CHECKPOINT,
+    CONFIG,
+    V2_CHECKPOINT,
+    V2_CONFIG,
+    V2_MODEL,
+    V2_MODEL_ONLY,
+    SeparationError,
+)
 from pewpew_syncro.separation_seams import check_part_sizes
 from pewpew_syncro.steps.base import SeparationStats
 from pewpew_syncro.steps.ffmpeg import (
@@ -41,6 +52,10 @@ PART_SECONDS = 300.0
 OVERLAP_SECONDS = 5.0
 # One video frame, the tolerance of the stem lengths, when the video's frame rate is unknown.
 DEFAULT_FRAME_SECONDS = 1 / 24
+# Bandit v2 works at 48 kHz and returns its stems at that rate (msst resamples only the input).
+V2_RATE = 48000
+# The names of the stems each model returns: speech is the voice, music plus effects the background.
+STEM_NAMES = {DEFAULT_SEPARATION_MODEL: ("speech", "music", "effects"), V2_MODEL: ("speech", "music", "sfx")}
 _VIDEO_FPS = re.compile(r"^ *Stream #0:\d+.*?: Video: .*?, (\d+(?:\.\d+)?) fps", re.MULTILINE)
 
 
@@ -104,15 +119,96 @@ def check_stem_lengths(track: Path, stems: dict[str, Path], tolerance: float) ->
             ))
 
 
-def load_separator(model_dir: Path, cpu: bool) -> Any:
+def convert_checkpoint(checkpoint: dict[str, Any]) -> dict[str, Any]:
+    """The weights of the model alone from a Lightning training checkpoint of Bandit v2.
+
+    The `model.` prefix is stripped and the `loss_handler.*` entries of the training are dropped, because msst loads
+    strictly. A checkpoint that is already a bare state dict (no `state_dict` key) is read as it is.
+    """
+    weights = checkpoint.get("state_dict", checkpoint)
+    kept = {key.removeprefix("model."): value for key, value in weights.items() if key.startswith("model.")}
+    if not kept:
+        raise SeparationError(fail_message(
+            "The Bandit v2 checkpoint has no `model.*` weights.",
+            "delete the model folder and fetch the weights again (`pewpew-syncro-fetch-models --separation-model "
+            f"{V2_MODEL} --only-separation`).",
+        ))
+    return kept
+
+
+def model_only_checkpoint(model_dir: Path) -> Path:
+    """The checkpoint of Bandit v2 that msst can load, made once from the downloaded one and kept next to it.
+
+    The download is read with `weights_only=True`, so no pickled code runs. The file appears atomically.
+    """
+    target = model_dir / V2_MODEL_ONLY
+    if target.is_file():
+        return target
+    import torch
+
+    weights = convert_checkpoint(torch.load(model_dir / V2_CHECKPOINT, map_location="cpu", weights_only=True))
+    part = target.with_name(target.name + ".part")
+    try:
+        torch.save(weights, part)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
+
+
+class ResampledSeparator:
+    """A separator whose stems come back at the sample rate of the input: msst returns them at the model's rate."""
+
+    def __init__(self, inner: Any, model_rate: int) -> None:
+        self._inner, self._rate, self._entered = inner, model_rate, None
+
+    def __enter__(self) -> Self:
+        self._entered = self._inner.__enter__()
+        return self
+
+    def __exit__(self, *exc_info: object) -> Any:
+        return self._inner.__exit__(*exc_info)
+
+    def separate(self, audio: Any, sample_rate: int | None = None) -> dict[str, Any]:
+        stems = self._entered.separate(audio, sample_rate=sample_rate)
+        if sample_rate is None or sample_rate == self._rate:
+            return stems
+        import librosa
+
+        return {
+            name: librosa.resample(np.asarray(stem, dtype=np.float32), orig_sr=self._rate, target_sr=sample_rate, axis=-1)
+            for name, stem in stems.items()
+        }
+
+
+def load_separator(model_dir: Path, cpu: bool, model: str = DEFAULT_SEPARATION_MODEL) -> Any:
     """The model, loaded once for all parts; a context manager whose `separate(audio, sample_rate=)` returns the
-    stems `speech`, `music` and `effects` as (channels, samples) arrays. The only place that touches msst's API."""
+    stems named in `STEM_NAMES[model]` as (channels, samples) arrays at the rate of `audio`. The only place that touches
+    msst's API."""
     from msst import Separator
 
-    return Separator(
-        config_path=model_dir / CONFIG, checkpoint_path=model_dir / CHECKPOINT, model_type="bandit",
-        **({"force_cpu": True} if cpu else {"device_ids": 0}),
-    )
+    device = {"force_cpu": True} if cpu else {"device_ids": 0}
+    if model == V2_MODEL:
+        separator = Separator(
+            config_path=model_dir / V2_CONFIG, checkpoint_path=model_only_checkpoint(model_dir), model_type="bandit_v2", **device
+        )
+        return ResampledSeparator(separator, V2_RATE)
+    return Separator(config_path=model_dir / CONFIG, checkpoint_path=model_dir / CHECKPOINT, model_type="bandit", **device)
+
+
+def join_stems(stems: dict[str, Any], model: str) -> dict[str, Any]:
+    """The `voice` and `background` stems, as (frames, channels) float32 arrays, of what the model returned.
+
+    Voice is the speech stem; the background is the music stem plus the effects stem (`effects` of BandIt Plus, `sfx` of
+    Bandit v2). A missing stem is an error naming those the model returned.
+    """
+    speech, music, effects = STEM_NAMES[model]
+    if missing := {speech, music, effects} - stems.keys():
+        raise RuntimeError(f"msst returned no stem {sorted(missing)}; it returned {sorted(stems)}")
+    return {
+        "voice": np.asarray(stems[speech], dtype=np.float32).T,
+        "background": np.asarray(stems[music], dtype=np.float32).T + np.asarray(stems[effects], dtype=np.float32).T,
+    }
 
 
 class CrossfadeWriter:
@@ -181,7 +277,12 @@ def separate(args: argparse.Namespace) -> SeparationStats:
         frame = extract_track(args.ffmpeg, args.input, track, args.language)
         modelling = time.monotonic()
         mixing = 0.0  # seconds spent on summing the background and writing the stems
-        with sf.SoundFile(track) as source, load_separator(args.model_dir, args.cpu) as separator:
+        # The default model is loaded exactly as before; only the opt-in one is named.
+        load = (
+            load_separator(args.model_dir, args.cpu) if args.separation_model == DEFAULT_SEPARATION_MODEL
+            else load_separator(args.model_dir, args.cpu, args.separation_model)
+        )
+        with sf.SoundFile(track) as source, load as separator:
             rate, channels, total = source.samplerate, source.channels, source.frames
             part, overlap = round(args.part_seconds * rate), round(args.overlap_seconds * rate)
             tolerance = round(frame * rate)
@@ -200,13 +301,7 @@ def separate(args: argparse.Namespace) -> SeparationStats:
                     audio = source.read(end - start, dtype="float32", always_2d=True)
                     stems = separator.separate(audio.T, sample_rate=rate)
                     reading = time.monotonic()
-                    if missing := {"speech", "music", "effects"} - stems.keys():
-                        raise RuntimeError(f"msst returned no stem {sorted(missing)}; it returned {sorted(stems)}")
-                    joined = {
-                        "voice": np.asarray(stems["speech"], dtype=np.float32).T,
-                        "background": np.asarray(stems["music"], dtype=np.float32).T
-                        + np.asarray(stems["effects"], dtype=np.float32).T,
-                    }
+                    joined = join_stems(stems, args.separation_model)
                     for name, writer in writers.items():
                         writer.add(fit_stem(joined[name], end - start, tolerance, name, rate), last=end >= total)
                     mixing += time.monotonic() - reading
@@ -233,7 +328,7 @@ def separate(args: argparse.Namespace) -> SeparationStats:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Separate the voice from music and effects (BandIt Plus).")
+    parser = argparse.ArgumentParser(description="Separate the voice from music and effects (BandIt Plus or Bandit v2).")
     parser.add_argument("input", type=Path, help="video or audio file")
     parser.add_argument("--language", required=True, help="language of the audio track to separate")
     parser.add_argument("--ffmpeg", required=True, help="ffmpeg executable")
@@ -241,6 +336,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--voice-out", type=Path, required=True)
     parser.add_argument("--background-out", type=Path, required=True)
     parser.add_argument("--cpu", action="store_true", help="run on the CPU instead of the first GPU")
+    parser.add_argument(
+        "--separation-model", choices=SEPARATION_MODELS, default=DEFAULT_SEPARATION_MODEL,
+        help="model to separate with; the step names it only when it is not the default (default: %(default)s)",
+    )
     parser.add_argument(
         "--part-seconds", type=float, default=PART_SECONDS,
         help=f"length of the parts the track is separated in (default {PART_SECONDS:g}); the step never sets it",

@@ -36,6 +36,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--import-characters` | none | Character list file (TSV, CSV or JSON) to add to `--series` as pending suggestions instead of processing a video, see [Series](#series) |
 | `--separate-voice` | off | Also write the voice and the background of the audio track as two WAV stems, see [Voice separation](#voice-separation) |
 | `--separation-extra` | from torch | `rocm`, `cuda` or `cpu`: the extra of the separation environment; needs `--separate-voice` to matter, see [Voice separation](#voice-separation) |
+| `--separation-model` | `bandit-plus` | `bandit-plus` or the opt-in `bandit-v2-multi` (Bandit v2 `multi`, CC BY-SA 4.0 weights): the model of `--separate-voice`; fetch its weights first, see [Voice separation](#voice-separation) |
 | `--output-dir` | `output` | Directory for all results |
 
 The Ollama address comes from the `OLLAMA_HOST` environment variable (default `http://localhost:11434`). Without a usable GPU the speech recognition falls back to the CPU with a warning; it is very slow. Both ASR values must be at least 1.
@@ -337,6 +338,8 @@ Fix: in the repository root run `UV_PROJECT_ENVIRONMENT=.venv-separation uv sync
 ```
 
 The command names the extra that fits your torch (or `--separation-extra`). Network and checksum problems also show up at this point, before the speech recognition.
+
+**Bandit v2 `multi` (opt-in).** `--separation-model bandit-v2-multi` separates with Bandit v2 `multi` instead of BandIt Plus; the stems, file names and format are the same (voice is its `speech` stem, background is `music` plus `sfx`), the same `separation-*` extras serve both, and the default stays `bandit-plus`. Its weights are not fetched by a run: the check fails before any work with the command to run, `uv run pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation`. That command downloads the 447 MB checkpoint from `zenodo.org` and a 2 kB config from `raw.githubusercontent.com` (pinned to a commit of the MSST repository), checks both by SHA-256 and stores them in `~/.cache/pewpew-syncro/bandit-v2-multi/`, next to the `bandit-plus` folder; without `--only-separation` it also fetches the Whisper and Ollama models. On the first run the worker converts the training checkpoint into a model-only file next to it (read with `weights_only=True`, so no pickled code runs). Licence and feasibility: [voice separation trial](research/voice-separation-trial.md).
 
 **Runtime and memory, reported by the step.** After the stems are written, the step shows what the separation cost, measured inside its worker process: the total wall time of the worker, split into the ffmpeg extraction (with the alignment padding), the model run (loading included) and the joining of the parts (summing music and effects into the background, crossfading and writing the stems); the peak VRAM that torch reserved and allocated, in GiB (`n/a` on the CPU, where there is none); and the peak RAM of the worker process. The same line is written to the log and printed by the command after the stem paths, for example:
 
