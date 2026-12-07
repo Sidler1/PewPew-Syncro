@@ -10,6 +10,7 @@ import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,10 @@ HALLUCINATION_GUARDS = {
     "no_speech_threshold": 0.6,
     "temperature": (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
 }
+# The opt-in VAD rescue pass: a second-pass span may overlap a first-pass window by this much (seconds) and still
+# count as new; its segments need these tighter guards (default -1.0 and 0.6) on top of the hallucination filter.
+RESCUE_OVERLAP_MARGIN_S = 0.1
+RESCUE_GUARDS = {"logprob_threshold": -0.7, "no_speech_threshold": 0.3}
 ASR_SEED = 0  # for the sampling of the temperature fallback
 # Where the word chunks of transformers, which come without segments, are cut into segments.
 _SENTENCE_ENDS = ("。", "！", "？", ".", "!", "?")
@@ -198,20 +203,22 @@ def select_device(requested: str) -> str:
     return "cpu"
 
 
-def generate_kwargs(config: Config) -> dict[str, Any]:
-    """The only generation arguments passed to Whisper."""
+def generate_kwargs(config: Config, rescue: bool = False) -> dict[str, Any]:
+    """The only generation arguments passed to Whisper; `rescue` tightens two guards."""
     return {
         **HALLUCINATION_GUARDS,
+        **(RESCUE_GUARDS if rescue else {}),
         "task": "transcribe",
         "language": config.source_lang,
         "num_beams": config.asr_num_beams,
     }
 
 
-def ct2_kwargs(config: Config) -> dict[str, Any]:
+def ct2_kwargs(config: Config, rescue: bool = False) -> dict[str, Any]:
     """The transcribe arguments of faster-whisper: the guards and settings of generate_kwargs, by its names and ratio."""
     guards = {
-        _CT2_GUARD_NAMES.get(name, name): _CT2_GUARD_VALUES.get(name, value) for name, value in HALLUCINATION_GUARDS.items()
+        _CT2_GUARD_NAMES.get(name, name): _CT2_GUARD_VALUES.get(name, value)
+        for name, value in {**HALLUCINATION_GUARDS, **(RESCUE_GUARDS if rescue else {})}.items()
     }
     return {
         **guards,
@@ -366,6 +373,22 @@ def merge_spans(
                 continue
         merged.append((start, end))
     return merged
+
+
+def rescue_spans(
+    first: list[tuple[float, float]], second: list[tuple[float, float]], min_speech_ms: int
+) -> list[tuple[float, float]]:
+    """The second-pass spans that overlap no first-pass window by more than RESCUE_OVERLAP_MARGIN_S.
+
+    Spans shorter than `min_speech_ms` are dropped.
+    """
+    shortest = min_speech_ms / 1000 - _TIME_TOLERANCE
+    limit = RESCUE_OVERLAP_MARGIN_S + _TIME_TOLERANCE
+    return [
+        (start, end)
+        for start, end in second
+        if end - start >= shortest and all(min(end, last) - max(start, begin) <= limit for begin, last in first)
+    ]
 
 
 def snap_to_spans(segments: list[Segment], spans: list[tuple[float, float]]) -> list[Segment]:
@@ -567,7 +590,9 @@ def _longest_first(spans: list[tuple[float, float]]) -> list[int]:
     return sorted(range(len(spans)), key=lambda i: spans[i][0] - spans[i][1])
 
 
-def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+def _transcribe(
+    asr: Any, audio: Any, spans: list[tuple[float, float]], config: Config, rescue: bool = False
+) -> list[Segment]:
     import torch
 
     if hasattr(asr, "decode_counts"):
@@ -590,7 +615,7 @@ def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: 
             [inputs[i] for i in order],
             batch_size=config.asr_batch_size,
             return_timestamps="word" if config.asr_split_at_gaps else True,
-            generate_kwargs=generate_kwargs(config),
+            generate_kwargs=generate_kwargs(config, rescue),
         )
     chunks_per_span: list[list[dict]] = [[] for _ in spans]
     for i, result in zip(order, results):
@@ -625,7 +650,12 @@ def _load_ct2(config: Config, device: str) -> Any:
 
 
 def _transcribe_ct2(
-    model: Any, audio: Any, spans: list[tuple[float, float]], config: Config, stats: AsrStats | None = None
+    model: Any,
+    audio: Any,
+    spans: list[tuple[float, float]],
+    config: Config,
+    stats: AsrStats | None = None,
+    rescue: bool = False,
 ) -> list[Segment]:
     """Decode with faster-whisper, in batches above batch size 1; only the batched path counts into `stats`."""
     if config.asr_batch_size > 1:
@@ -634,8 +664,8 @@ def _transcribe_ct2(
         except ImportError:
             log.warning("This faster-whisper has no batched pipeline, transcribing span by span.")
         else:
-            return _transcribe_ct2_batched(BatchedInferencePipeline(model), audio, spans, config, stats)
-    return _transcribe_ct2_loop(model, audio, spans, config)
+            return _transcribe_ct2_batched(BatchedInferencePipeline(model), audio, spans, config, stats, rescue)
+    return _transcribe_ct2_loop(model, audio, spans, config, rescue)
 
 
 def _ct2_chunk(segment: Any, earliest: float = 0.0) -> dict:
@@ -648,13 +678,23 @@ def _ct2_chunk(segment: Any, earliest: float = 0.0) -> dict:
     }
 
 
-def _transcribe_ct2_loop(model: Any, audio: Any, spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+def _rescue_keeps(segment: Any) -> bool:
+    """A rescued segment must pass the tighter average log-probability and no-speech limits."""
+    return (
+        segment.avg_logprob >= RESCUE_GUARDS["logprob_threshold"]
+        and segment.no_speech_prob <= RESCUE_GUARDS["no_speech_threshold"]
+    )
+
+
+def _transcribe_ct2_loop(
+    model: Any, audio: Any, spans: list[tuple[float, float]], config: Config, rescue: bool = False
+) -> list[Segment]:
     """One transcribe call per span, where faster-whisper applies the guards and the temperature fallback."""
-    kwargs = ct2_kwargs(config)
+    kwargs = ct2_kwargs(config, rescue)
     chunks_per_span = []
     for start, end in spans:
         found, _info = model.transcribe(audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], **kwargs)
-        chunks_per_span.append([_ct2_chunk(s) for s in found])
+        chunks_per_span.append([_ct2_chunk(s) for s in found if not rescue or _rescue_keeps(s)])
     return collect_segments(spans, chunks_per_span)
 
 
@@ -670,7 +710,12 @@ def _needs_fallback(segment: Any, guards: dict[str, Any]) -> bool:
 
 
 def _transcribe_ct2_batched(
-    pipeline: Any, audio: Any, spans: list[tuple[float, float]], config: Config, stats: AsrStats | None = None
+    pipeline: Any,
+    audio: Any,
+    spans: list[tuple[float, float]],
+    config: Config,
+    stats: AsrStats | None = None,
+    rescue: bool = False,
 ) -> list[Segment]:
     """Decode the spans in batches, then apply the guards the batched pipeline ignores.
 
@@ -679,7 +724,7 @@ def _transcribe_ct2_batched(
     """
     if not spans:
         return []  # without clips the pipeline would run VAD itself
-    guards = ct2_kwargs(config)
+    guards = ct2_kwargs(config, rescue)
     found, _info = pipeline.transcribe(
         audio,
         **guards,
@@ -699,9 +744,11 @@ def _transcribe_ct2_batched(
     silent = redecoded = 0
     for span, found_in_span in zip(spans, found_per_span):
         speech = [s for s in found_in_span if not _is_silence(s, guards)]
+        if rescue:
+            speech = [s for s in speech if _rescue_keeps(s)]
         if config.asr_redecode and any(_needs_fallback(s, guards) for s in speech):
             redecoded += 1
-            segments.extend(_transcribe_ct2_loop(pipeline.model, audio, [span], config))
+            segments.extend(_transcribe_ct2_loop(pipeline.model, audio, [span], config, rescue))
             continue
         silent += bool(found_in_span and not speech)
         chunks = [_ct2_chunk(s, span[0]) for s in speech]
@@ -766,6 +813,14 @@ def _decode_with_fallback(
     return segments, attempt.asr_batch_size
 
 
+def _finish_rescued(segments: list[Segment], spans: list[tuple[float, float]], config: Config) -> list[Segment]:
+    """The rescued segments after the hallucination filter, split at gaps and snapped to the rescue spans."""
+    segments, _dropped, _shortened = filter_hallucinations(segments)
+    if config.asr_split_at_gaps:
+        segments = split_at_gaps(segments, spans)
+    return snap_to_spans(segments, spans)
+
+
 class Transcribe:
     """Transcribe the extracted audio into timed segments."""
 
@@ -784,6 +839,11 @@ class Transcribe:
         # Clipped spans keep their absolute times, so the segments need no shift.
         spans = skip.clip_spans(spans, context.skip_ranges)
         speech = skip.clip_spans(speech, context.skip_ranges)
+        rescue: list[tuple[float, float]] = []
+        if config.vad_rescue_threshold is not None:  # the only second Silero pass
+            lower = replace(config, vad_threshold=config.vad_rescue_threshold, vad_rescue_threshold=None)
+            second = skip.clip_spans(_speech_spans(audio, lower), context.skip_ranges)
+            rescue = rescue_spans(spans, second, config.vad_min_speech_ms)
         ctranslate2 = resolve_backend(config) == "ctranslate2"
         asr = None
         try:
@@ -795,8 +855,14 @@ class Transcribe:
             guard_stats = AsrStats()
             decode = (lambda *args: _transcribe_ct2(*args, guard_stats)) if ctranslate2 else _transcribe
             segments, batch_size = _decode_with_fallback(decode, asr, audio, spans, config)
+            decode_counts = getattr(asr, "decode_counts", None)  # of the first pass only
+            rescued: list[Segment] = []
+            if rescue:  # in the same model load, from the batch size that worked
+                decode_rescue = partial(_transcribe_ct2 if ctranslate2 else _transcribe, rescue=True)
+                rescued, batch_size = _decode_with_fallback(
+                    decode_rescue, asr, audio, rescue, replace(config, asr_batch_size=batch_size)
+                )
             decode_end = time.perf_counter()
-            decode_counts = getattr(asr, "decode_counts", None)
         except Exception as err:
             if _is_out_of_memory(err):
                 raise _memory_error(config, decoding=asr is not None) from err
@@ -817,4 +883,8 @@ class Transcribe:
             load_seconds=decode_start - load_start, decode_seconds=decode_end - decode_start,
             decode_counts=decode_counts,
         )
+        if rescue:
+            rescued = _finish_rescued(rescued, rescue, config)
+            segments = sorted([*segments, *rescued], key=lambda segment: segment.start)
+            stats = replace(stats, rescued_spans=len(rescue), rescued_segments=len(rescued))
         return replace(context, segments=segments, asr_stats=stats)

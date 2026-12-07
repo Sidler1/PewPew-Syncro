@@ -97,6 +97,8 @@ PART_TABLE=(
   "asr-split-gaps-gpu|asr|open|-|block|split-on-run1|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
   "asr-split-gaps-gpu|asr|open|-|block|split-off-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
   "asr-split-gaps-gpu|asr|open|-|block|split-on-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
+  "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-off|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-on|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-rescue-threshold 0.3 --output {OUT}"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
