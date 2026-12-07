@@ -303,6 +303,63 @@ def test_episode_without_a_file_is_refused(tmp_path):
     assert done.returncode == 2 and "--episode needs a video file" in done.stderr
 
 
+def test_episode_only_runs_the_setup_and_the_episode_step_and_cuts_the_excerpts_without_a_clip_bench(tmp_path):
+    done = run_script(tmp_path, "--episode-only", "--episode", "episode.mkv", duration=700.0, SKIP_FETCH="")
+
+    assert done.returncode == 0, done.stderr
+    (episode_call,) = calls_of(tmp_path, "bench")  # the only bench call; no clip bench
+    assert "--episode episode.mkv" in episode_call and "--separate-voice" in episode_call
+    assert "--preset best" in episode_call and "--separation-extra cpu" in episode_call
+    assert "--separation " not in episode_call and "--seam-part-seconds" not in episode_call
+    assert [line for line in calls_of(tmp_path, "uv") if "sync" in line]  # the environments were set up
+    assert not [line for line in calls_of(tmp_path, "uv") if "fetch-clips" in line]  # SKIP_FETCH is unset: still no fetch
+    assert len(excerpt_files(tmp_path)) == 2
+    assert "== 3/3 pewpew-syncro-bench --episode episode.mkv" in done.stderr and "/5" not in done.stderr
+
+
+def test_the_episode_only_block_has_the_episode_part_and_a_header_saying_the_clip_bench_was_skipped(tmp_path):
+    done = run_script(tmp_path, "--episode-only", "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    assert "Clip bench skipped (--episode-only)" in done.stdout
+    assert "EPISODE BLOCK" in done.stdout and "CLIP BLOCK" not in done.stdout
+    assert done.stdout.index("Clip bench skipped") < done.stdout.index("EPISODE BLOCK")
+    assert "Listening excerpts" not in done.stdout and "result.json" not in done.stdout
+    assert "Seam excerpts of the episode" in done.stdout and "episode.json" in done.stdout
+    saved = next(Path(tmp_path / "repo" / "benchmarks" / "results" / "separation").glob("*/report-block.txt"))
+    assert saved.read_text(encoding="utf-8").startswith("Clip bench skipped")
+    assert str(tmp_path) not in done.stdout
+
+
+def test_episode_only_without_episode_fails_clearly_before_any_work(tmp_path):
+    done = run_script(tmp_path, "--episode-only")
+
+    assert done.returncode == 2
+    assert "Error: --episode-only needs the episode file: --episode-only --episode FILE" in done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == ""
+
+
+def test_episode_only_with_a_missing_episode_file_is_refused_before_any_work(tmp_path):
+    done = run_script(tmp_path, "--episode-only", "--episode", "no-such-episode.mkv")
+
+    assert done.returncode == 2 and "Error: --episode: file not found: no-such-episode.mkv" in done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == ""
+
+
+def test_episode_only_refuses_clip_bench_arguments(tmp_path):
+    done = run_script(tmp_path, "--episode-only", "--episode", "episode.mkv", "--clips", "humanity-balloons-1937")
+
+    assert done.returncode == 2 and "--episode-only runs no clip bench" in done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == ""
+
+
+def test_a_failing_episode_only_run_keeps_its_exit_status_and_does_not_claim_clip_results(tmp_path):
+    done = run_script(tmp_path, "--episode-only", "--episode", "episode.mkv", FAKE_EPISODE_EXIT="1")
+
+    assert done.returncode == 1
+    assert "Error: the episode run exited with 1" in done.stderr and "clip results" not in done.stderr
+
+
 def test_the_script_is_valid_bash_and_passes_shellcheck_when_it_is_installed():
     assert subprocess.run([BASH, "-n", str(SCRIPT)], check=False).returncode == 0
     shellcheck = shutil.which("shellcheck")

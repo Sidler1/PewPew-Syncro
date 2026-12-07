@@ -2,12 +2,16 @@
 # One command for the separation quality bench: setup, public clips, weights, run, report block.
 #
 #   scripts/bench-separation.sh [--clips NAME ...] [--episode FILE]     (run it in the repository root)
+#   scripts/bench-separation.sh --episode-only --episode FILE
 #
 # Any argument but --episode is passed on to `pewpew-syncro-bench --separation` (for example --clips NAME ...); the
 # clip fetch is then limited to those clips.
 # With --episode FILE the script also runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best` after the clip
 # bench (same separation extra; one run, preset best only: the separation does not depend on the preset), appends its report block to the one block to paste and cuts two 20 s excerpts of the
 # episode's background stem, centred on the first two part seams (from the worker's part and overlap defaults).
+# With --episode-only (it needs --episode FILE and no other argument) the script runs the environment setup and only the
+# episode step (the episode run and its seam excerpts): no clip fetch, no clip bench, no seam comparison. The block to paste
+# is the episode part, headed by a line that says the clip bench was skipped.
 # Variables, all optional:
 #   SEPARATION_EXTRA  rocm (default), cuda or cpu: the extra of the separation environment (separation-<extra>)
 #   APP_EXTRA         extra of the app environment the bench itself runs in. Default: rocm for rocm, cuda for cuda,
@@ -25,8 +29,9 @@ fail() {
 
 [[ -f pyproject.toml && -f scripts/bench-separation.sh ]] || fail "run this script in the repository root: scripts/bench-separation.sh"
 
-# --episode FILE is the script's own option; everything else goes to the clip bench.
+# --episode FILE and --episode-only are the script's own options; everything else goes to the clip bench.
 episode=""
+episode_only=0
 clip_args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -40,12 +45,20 @@ while [[ $# -gt 0 ]]; do
       [[ -n "$episode" ]] || fail "--episode needs a video file: --episode FILE"
       shift
       ;;
+    --episode-only)
+      episode_only=1
+      shift
+      ;;
     *)
       clip_args+=("$1")
       shift
       ;;
   esac
 done
+if [[ "$episode_only" == 1 ]]; then
+  [[ -n "$episode" ]] || fail "--episode-only needs the episode file: --episode-only --episode FILE"
+  [[ "${#clip_args[@]}" -eq 0 ]] || fail "--episode-only runs no clip bench, so it takes no other argument (got: ${clip_args[*]})"
+fi
 if [[ -n "$episode" && ! -f "$episode" ]]; then
   fail "--episode: file not found: $episode"
 fi
@@ -53,6 +66,7 @@ steps=4
 episode_shown="$episode" # as the block shows it: relative to the repository root, never an absolute path
 if [[ -n "$episode" ]]; then
   steps=5
+  [[ "$episode_only" == 1 ]] && steps=3
   episode_shown="${episode#"$PWD"/}"
   if [[ "$episode_shown" == /* ]]; then
     episode_shown=".../${episode##*/}"
@@ -92,34 +106,41 @@ UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra "separation-$separation_
 echo "== 2/$steps App environment (.venv${app_extra:+, extra $app_extra})" >&2
 uv sync "${app_flags[@]}"
 
-# With --clips NAME ... only those clips are fetched, else all (about 3.4 GB of sources on the first run).
-only=()
-collecting=0
-for arg in ${clip_args[@]+"${clip_args[@]}"}; do
-  if [[ "$arg" == "--clips" ]]; then
-    collecting=1
-  elif [[ "$arg" == --* ]]; then
-    collecting=0
-  elif [[ "$collecting" == 1 ]]; then
-    only+=("$arg")
-  fi
-done
-fetch_flags=()
-if [[ "${#only[@]}" -gt 0 ]]; then
-  fetch_flags=(--only "${only[@]}")
-fi
-
-if [[ "${SKIP_FETCH:-}" == "1" ]]; then
-  echo "== 3/$steps Public clips: skipped (SKIP_FETCH=1)" >&2
-else
-  echo "== 3/$steps Public clips (benchmarks/media)" >&2
-  uv run "${app_flags[@]}" pewpew-syncro-fetch-clips "${fetch_flags[@]}" >&2
-fi
-
-echo "== 4/$steps pewpew-syncro-bench --separation (the step fetches and verifies its weights first)" >&2
 status=0
-uv run "${app_flags[@]}" pewpew-syncro-bench --separation --separation-extra "$separation_extra" \
-  "${seam_flags[@]}" --output "$run_dir/result.json" ${clip_args[@]+"${clip_args[@]}"} >"$block" || status=$?
+if [[ "$episode_only" == 1 ]]; then
+  # No clip fetch and no clip bench: the block starts with the line that says so.
+  echo "Clip bench skipped (--episode-only): this block holds the episode run only; the clip bench and its seam comparison did not run." >"$block"
+  seam_flags=()
+else
+  # With --clips NAME ... only those clips are fetched, else all (about 3.4 GB of sources on the first run).
+  only=()
+  collecting=0
+  for arg in ${clip_args[@]+"${clip_args[@]}"}; do
+    if [[ "$arg" == "--clips" ]]; then
+      collecting=1
+    elif [[ "$arg" == --* ]]; then
+      collecting=0
+    elif [[ "$collecting" == 1 ]]; then
+      only+=("$arg")
+    fi
+  done
+  fetch_flags=()
+  if [[ "${#only[@]}" -gt 0 ]]; then
+    fetch_flags=(--only "${only[@]}")
+  fi
+
+  if [[ "${SKIP_FETCH:-}" == "1" ]]; then
+    echo "== 3/$steps Public clips: skipped (SKIP_FETCH=1)" >&2
+  else
+    echo "== 3/$steps Public clips (benchmarks/media)" >&2
+    uv run "${app_flags[@]}" pewpew-syncro-fetch-clips "${fetch_flags[@]}" >&2
+  fi
+
+  echo "== 4/$steps pewpew-syncro-bench --separation (the step fetches and verifies its weights first)" >&2
+  status=0
+  uv run "${app_flags[@]}" pewpew-syncro-bench --separation --separation-extra "$separation_extra" \
+    "${seam_flags[@]}" --output "$run_dir/result.json" ${clip_args[@]+"${clip_args[@]}"} >"$block" || status=$?
+fi
 
 # The optional episode run: the whole pipeline with the voice separation on one video, its block appended to $block.
 episode_status=0
@@ -128,7 +149,9 @@ excerpts=()
 excerpt_notes=()
 excerpt_failed=0
 if [[ -n "$episode" ]]; then
-  echo "== 5/$steps pewpew-syncro-bench --episode $episode --separate-voice --preset best (this takes a while)" >&2
+  episode_step=5
+  [[ "$episode_only" == 1 ]] && episode_step=3
+  echo "== $episode_step/$steps pewpew-syncro-bench --episode $episode --separate-voice --preset best (this takes a while)" >&2
   episode_block="$run_dir/episode-report-block.txt"
   uv run "${app_flags[@]}" pewpew-syncro-bench --episode "$episode" --separate-voice --preset best \
     --separation-extra "$separation_extra" --output "$run_dir/episode.json" >"$episode_block" || episode_status=$?
@@ -141,7 +164,8 @@ if [[ -n "$episode" ]]; then
     fi
   } >>"$block"
   if [[ "$episode_status" -ne 0 ]]; then
-    episode_error="the episode run exited with $episode_status (a step failed or the run crashed); the clip results are complete"
+    episode_error="the episode run exited with $episode_status (a step failed or the run crashed)"
+    [[ "$episode_only" == 1 ]] || episode_error="$episode_error; the clip results are complete"
   fi
 
   # The first two part seams of the episode's background stem, from the worker's own part and overlap defaults.
@@ -191,7 +215,10 @@ The block is also saved as $block
 ================================================================================
 EOF
 cat "$block"
-cat <<EOF
+if [[ "$episode_only" == 1 ]]; then
+  echo "================================================================================"
+else
+  cat <<EOF
 ================================================================================
 Listening excerpts (20 s per clip, mix and background, same offset):
   $run_dir/excerpts/<clip>.mix.wav
@@ -202,8 +229,13 @@ Seam_max excerpt (the same, centred on the seam with the largest background diff
   $run_dir/excerpts/<clip>.background_seam_max.wav
 }Result JSON: $run_dir/result.json
 EOF
+fi
 if [[ -n "$episode" ]]; then
-  echo "Episode run (preset best only; its report block is the last part of the block above):"
+  if [[ "$episode_only" == 1 ]]; then
+    echo "Episode run (preset best only; the clip bench was skipped, --episode-only):"
+  else
+    echo "Episode run (preset best only; its report block is the last part of the block above):"
+  fi
   echo "  Result JSON: $run_dir/episode.json"
   if [[ "${#excerpts[@]}" -gt 0 ]]; then
     echo "Seam excerpts of the episode (20 s of its background stem, centred on a part seam):"
