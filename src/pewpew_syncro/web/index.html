@@ -7,16 +7,20 @@
 <style>
   :root {
     color-scheme: dark;
-    --bg: #0b0e12; --text: #e6edf3; --card: #141a21; --line: #232c37;
-    --mute: #93a1b2; --red: #ff7a85; --green: #3fcf8e; --blue: #5aa9ff;
+    --bg: #0b0e12; --text: #e6edf3; --card: #141a21; --line: #232c37; --rail: #10151b;
+    --mute: #93a1b2; --red: #ff7a85; --green: #3fcf8e; --blue: #5aa9ff; --teal: #2fd4c4;
   }
-  body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; margin: 0; }
   a { color: var(--blue); }
   input, select, button { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: .3rem; font: inherit; }
-  button:disabled { color: var(--mute); }
+  select { font-size: .9rem; }
+  button { cursor: pointer; padding: .3rem .75rem; }
+  button:disabled { color: var(--mute); cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .drop:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
   label { display: flex; flex-direction: column; font-size: .9rem; gap: .3rem; }
-  progress { width: 100%; accent-color: var(--blue); }
+  progress { width: 100%; accent-color: var(--teal); }
   table { border-collapse: collapse; width: 100%; margin-top: 1.5rem; }
   th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
   .queued { color: var(--mute); }
@@ -24,82 +28,148 @@
   .done { color: var(--green); }
   .failed { color: var(--red); }
   label.check { flex-direction: row; align-items: center; gap: .5rem; }
-  #message { color: var(--red); min-height: 1.2rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #message { color: var(--red); min-height: 1.2rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
   code { font-family: ui-monospace, monospace; user-select: all; overflow-wrap: anywhere; }
   .stems { color: var(--mute); font-size: .85rem; margin-top: .3rem; }
   .msg { min-height: 1.2rem; }
   .empty { color: var(--mute); }
   section { margin-top: 2rem; }
-  td input { width: 100%; box-sizing: border-box; }
-  input.time { width: 5rem; }
+  td input { width: 100%; }
+  input.time { width: 100%; }
+
+  .app { display: grid; grid-template-columns: 21rem 1fr; min-height: 100vh; }
+  aside { background: var(--rail); border-right: 1px solid var(--line); padding: 1.25rem; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  aside h1 { font-size: 1.15rem; margin: 0 0 1rem; }
+  #upload { flex-direction: column; flex-wrap: nowrap; align-items: stretch; margin-bottom: .5rem; }
+  .drop { border: 2px dashed var(--line); border-radius: .75rem; padding: 1.5rem 1rem; text-align: center; color: var(--mute); cursor: pointer; overflow-wrap: anywhere; }
+  .drop:hover, .drop.over { border-color: var(--teal); color: var(--text); }
+  .drop.filled { border-style: solid; border-color: var(--teal); color: var(--text); }
+  .lang { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+  .lang label, .lang select { min-width: 0; }
+  .lang label:last-child { grid-column: 1 / -1; }
+  details { border: 1px solid var(--line); border-radius: .4rem; padding: .5rem .75rem; }
+  details[open] { display: flex; flex-direction: column; gap: .75rem; }
+  summary { cursor: pointer; font-size: .9rem; color: var(--mute); }
+  .times { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem .75rem; }
+  #submit { background: var(--teal); color: var(--bg); border-color: var(--teal); font-weight: 700; padding: .5rem 1rem; border-radius: .4rem; }
+  #submit:disabled { background: var(--card); color: var(--mute); border-color: var(--line); }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: 1.5rem; }
+  .stats div { background: var(--card); border: 1px solid var(--line); border-radius: .4rem; padding: .5rem .75rem; font-size: .75rem; color: var(--mute); }
+  .stats strong { display: block; font-size: 1.4rem; color: var(--text); }
+  .sys { margin-top: 1rem; font-size: .8rem; line-height: 1.9; color: var(--mute); }
+
+  main { padding: 1.5rem; min-width: 0; max-width: 64rem; }
+  .bar { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 1rem; }
+  .bar h2 { font-size: 1.1rem; margin: 0; }
+  .bar span { font-size: .85rem; color: var(--mute); }
+  .job { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; padding: 1rem; margin-bottom: 1rem; }
+  .job .row { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+  .job h3 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; }
+  .job .meta { color: var(--mute); font-size: .85rem; margin-top: .3rem; display: flex; justify-content: space-between; gap: .75rem; align-items: center; }
+  .tag { font-size: .7rem; text-transform: uppercase; border: 1px solid currentColor; border-radius: .2rem; padding: .1rem .4rem; white-space: nowrap; }
+  .lane { display: flex; gap: .3rem; margin-top: .75rem; }
+  .node { flex: 1; font-size: .7rem; color: var(--mute); border-top: 3px solid var(--line); padding-top: .3rem; }
+  .node.done { border-top-color: var(--green); color: var(--green); }
+  .node.active { border-top-color: var(--teal); color: var(--teal); }
+  .node.failed { border-top-color: var(--red); color: var(--red); }
+  .log { font-size: .78rem; line-height: 1.6; color: var(--mute); margin-top: .5rem; overflow-wrap: anywhere; }
+  .dl { margin-top: .5rem; display: flex; gap: .75rem; flex-wrap: wrap; }
+  .errbox { margin-top: .5rem; border: 1px solid var(--red); background: color-mix(in srgb, var(--red) 12%, var(--card)); color: var(--red); border-radius: .3rem; padding: .5rem .75rem; font-size: .85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  @media (max-width: 50rem) {
+    .app { grid-template-columns: 1fr; }
+    aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  }
 </style>
 </head>
 <body>
-<h1>PewPew-Syncro</h1>
-<form id="upload">
-  <label>Video <input type="file" id="file" accept="video/*,.mkv" required></label>
-  <label>Source language <select id="source"></select></label>
-  <label>Target language <select id="target"></select></label>
-  <label>Quality <select id="preset"></select></label>
-  <label>Series (optional) <select id="job-series"><option value="">No series</option></select></label>
-  <label>Glossary (optional, .txt with lines “japanese = german”)
-    <input type="file" id="job-glossary" accept=".txt,text/plain">
-  </label>
-  <label>Opening start (optional) <input id="opening-start" class="time" placeholder="0:05" title="seconds or mm:ss"></label>
-  <label>Opening end <input id="opening-end" class="time" placeholder="1:35" title="seconds or mm:ss"></label>
-  <label>Ending start (optional) <input id="ending-start" class="time" placeholder="22:10" title="seconds or mm:ss"></label>
-  <label>Ending end <input id="ending-end" class="time" placeholder="23:40" title="seconds or mm:ss"></label>
-  <label class="check" title="Writes the voice and the background of the audio track as two WAV files. Needs the separation environment; if it is missing, the upload is refused with the install command.">
-    <input type="checkbox" id="separate-voice"> Separate voice (optional)
-  </label>
-  <button type="submit" id="submit">Upload</button>
-</form>
-<progress id="bar" value="0" max="1" hidden></progress>
-<div id="message"></div>
-<table>
-  <thead><tr><th>File</th><th>Languages</th><th>Preset</th><th>Status</th><th>Step</th><th>Skipped</th><th>Result</th><th></th></tr></thead>
-  <tbody id="jobs"></tbody>
-</table>
-<p id="jobs-loading" class="empty">Loading jobs…</p>
-<p id="jobs-empty" class="empty" hidden>No jobs yet. Choose a video above and click Upload.</p>
-<div id="jobs-load-msg" class="msg"></div>
-<div id="jobs-msg" class="msg"></div>
-<section>
-  <h2>Series</h2>
-  <form id="series-form">
-    <label>Series <select id="series"></select></label>
-    <label>New series <input id="series-name" placeholder="Series name"></label>
-    <button type="submit">Create series</button>
+<div class="app">
+<aside>
+  <h1>PewPew-Syncro</h1>
+  <form id="upload">
+    <div class="drop" id="drop" role="button" tabindex="0" aria-label="Choose a video: press Enter or Space to open the file picker, or drop a video file here">
+      <span id="drop-text">Drop a video here or click to choose one</span>
+    </div>
+    <input type="file" id="file" class="visually-hidden" tabindex="-1" accept="video/*,.mkv" aria-label="Video" required>
+    <div class="lang">
+      <label>Source language <select id="source"></select></label>
+      <label>Target language <select id="target"></select></label>
+      <label>Quality <select id="preset"></select></label>
+    </div>
+    <details id="optional">
+      <summary>Optional settings</summary>
+      <label>Series (optional) <select id="job-series"><option value="">No series</option></select></label>
+      <label>Glossary (optional, .txt with lines “japanese = german”)
+        <input type="file" id="job-glossary" accept=".txt,text/plain">
+      </label>
+      <div class="times">
+        <label>Opening start (optional) <input id="opening-start" class="time" placeholder="0:05" title="seconds or mm:ss"></label>
+        <label>Opening end <input id="opening-end" class="time" placeholder="1:35" title="seconds or mm:ss"></label>
+        <label>Ending start (optional) <input id="ending-start" class="time" placeholder="22:10" title="seconds or mm:ss"></label>
+        <label>Ending end <input id="ending-end" class="time" placeholder="23:40" title="seconds or mm:ss"></label>
+      </div>
+      <label class="check" title="Writes the voice and the background of the audio track as two WAV files. Needs the separation environment; if it is missing, the upload is refused with the install command.">
+        <input type="checkbox" id="separate-voice"> Separate voice (optional)
+      </label>
+    </details>
+    <button type="submit" id="submit">Upload</button>
   </form>
-  <div id="series-msg" class="msg"></div>
-  <p id="series-loading" class="empty" hidden>Loading series…</p>
-  <p id="series-empty" class="empty" hidden>No series yet. Enter a name above and create one.</p>
-  <div id="series-detail" hidden>
-    <h3>Glossary</h3>
-    <table id="glossary"><thead></thead><tbody></tbody></table>
-    <div id="glossary-msg" class="msg"></div>
-    <form id="import-form">
-      <label>Import a glossary file (.txt, lines “japanese = german”) <input type="file" id="import-file" accept=".txt,text/plain"></label>
-      <button type="submit">Import</button>
-    </form>
-    <div id="import-msg" class="msg"></div>
-    <form id="characters-form">
-      <label>Import a character list (.tsv, .csv or .json with name_ja, name_de, variants, voice_actor) <input type="file" id="characters-file" accept=".tsv,.csv,.json,text/plain,text/csv,application/json"></label>
-      <button type="submit">Import characters</button>
-    </form>
-    <div id="characters-msg" class="msg"></div>
-    <h3>Character register</h3>
-    <table id="register"><thead></thead><tbody></tbody></table>
-    <div id="register-msg" class="msg"></div>
-    <h3>Suggestions</h3>
-    <p id="suggestions-empty" class="empty" hidden>No pending suggestions. They appear after a job with this series finishes or a character list is imported.</p>
-    <table id="suggestions-table">
-      <thead><tr><th>Type</th><th>Japanese</th><th>German</th><th>Spelling variants</th><th>Notes</th><th>Context</th><th></th></tr></thead>
-      <tbody id="suggestions"></tbody>
-    </table>
-    <div id="suggestions-msg" class="msg"></div>
+  <progress id="bar" value="0" max="1" hidden></progress>
+  <div id="message" role="alert"></div>
+  <div class="stats" aria-label="Queue summary">
+    <div><strong id="stat-queued">0</strong>queued</div>
+    <div><strong id="stat-running">0</strong>running</div>
+    <div><strong id="stat-done">0</strong>done</div>
+    <div><strong id="stat-failed">0</strong>failed</div>
   </div>
-</section>
+  <div class="sys" id="sys">Waiting for the first update…</div>
+</aside>
+<main>
+  <div class="bar"><h2>Jobs</h2><span id="jobs-count"></span></div>
+  <div id="jobs"></div>
+  <p id="jobs-loading" class="empty">Loading jobs…</p>
+  <p id="jobs-empty" class="empty" hidden>No jobs yet. Drop a video on the left or click the drop zone, then click Upload.</p>
+  <div id="jobs-load-msg" class="msg"></div>
+  <div id="jobs-msg" class="msg"></div>
+  <section>
+    <h2>Series</h2>
+    <form id="series-form">
+      <label>Series <select id="series"></select></label>
+      <label>New series <input id="series-name" placeholder="Series name"></label>
+      <button type="submit">Create series</button>
+    </form>
+    <div id="series-msg" class="msg"></div>
+    <p id="series-loading" class="empty" hidden>Loading series…</p>
+    <p id="series-empty" class="empty" hidden>No series yet. Enter a name above and create one.</p>
+    <div id="series-detail" hidden>
+      <h3>Glossary</h3>
+      <table id="glossary"><thead></thead><tbody></tbody></table>
+      <div id="glossary-msg" class="msg"></div>
+      <form id="import-form">
+        <label>Import a glossary file (.txt, lines “japanese = german”) <input type="file" id="import-file" accept=".txt,text/plain"></label>
+        <button type="submit">Import</button>
+      </form>
+      <div id="import-msg" class="msg"></div>
+      <form id="characters-form">
+        <label>Import a character list (.tsv, .csv or .json with name_ja, name_de, variants, voice_actor) <input type="file" id="characters-file" accept=".tsv,.csv,.json,text/plain,text/csv,application/json"></label>
+        <button type="submit">Import characters</button>
+      </form>
+      <div id="characters-msg" class="msg"></div>
+      <h3>Character register</h3>
+      <table id="register"><thead></thead><tbody></tbody></table>
+      <div id="register-msg" class="msg"></div>
+      <h3>Suggestions</h3>
+      <p id="suggestions-empty" class="empty" hidden>No pending suggestions. They appear after a job with this series finishes or a character list is imported.</p>
+      <table id="suggestions-table">
+        <thead><tr><th>Type</th><th>Japanese</th><th>German</th><th>Spelling variants</th><th>Notes</th><th>Context</th><th></th></tr></thead>
+        <tbody id="suggestions"></tbody>
+      </table>
+      <div id="suggestions-msg" class="msg"></div>
+    </div>
+  </section>
+</main>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 
@@ -177,30 +247,69 @@ function separationInfo(job) {
   return block;
 }
 
-function render(jobs) {
-  const body = $("jobs");
-  body.replaceChildren();
-  for (const job of [...jobs].reverse()) {
-    const row = body.insertRow();
-    cell(row, job.filename);
-    cell(row, `${job.source_lang} → ${job.target_lang}`);
-    cell(row, presetLabel(job.preset) + (job.separate_voice ? " + voice separation" : ""));
-    cell(row, job.status).className = job.status;
-    let step = "";
-    if (job.status === "running" && job.step) step = `${job.step_number}/${job.step_total} ${job.step}`;
-    if (job.status === "failed") step = job.error || "Failed";
-    cell(row, step);
-    cell(row, skipped(job));
-    const result = cell(row, null);
-    if (job.status === "done") {
-      result.append(link(job, "srt"), " ");
-      if (job.source_srt_path) result.append(link(job, "source-srt", `.${job.source_lang}.srt`), " ");
-      result.append(link(job, "mkv"));
-      if (job.separate_voice) result.append(separationInfo(job));
-    }
-    const actions = cell(row, null);
-    if (job.status === "done" || job.status === "failed") actions.append(button("Delete", () => deleteJob(job)));
+// The lane has five nodes; the pipeline's steps (their number varies) are spread evenly over them.
+const LANE = ["Audio", "Speech", "Translate", "Subtitles", "Video"];
+
+// The state of each lane node (done, active, pending or failed) from the job's status and step.
+function laneStates(job) {
+  if (job.status === "done") return LANE.map(() => "done");
+  if (job.status === "queued" || (job.status === "failed" && !job.step_total)) return LANE.map(() => "pending");
+  const current = job.step_total
+    ? Math.min(LANE.length - 1, Math.floor(((job.step_number - 0.5) * LANE.length) / job.step_total))
+    : 0;
+  const here = job.status === "failed" ? "failed" : "active";
+  return LANE.map((_, i) => (i < current ? "done" : i === current ? here : "pending"));
+}
+
+// The line under the lane: what the job is doing now.
+function logText(job) {
+  const where = job.step_total ? `step ${job.step_number}/${job.step_total}${job.step ? ` ${job.step}` : ""}` : "";
+  if (job.status === "queued") return "Waiting in the queue.";
+  if (job.status === "running") return where ? `Running ${where}` : "Starting…";
+  if (job.status === "failed") return where ? `Stopped at ${where}` : "Stopped before the first step.";
+  return "Finished.";
+}
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function jobCard(job) {
+  const card = element("article", "job");
+  const row = element("div", "row");
+  row.append(element("h3", "", job.filename), element("span", `tag ${job.status}`, job.status));
+  const meta = element("div", "meta");
+  const ranges = skipped(job);
+  meta.append(element("span", "",
+    `${job.source_lang} → ${job.target_lang} · ${presetLabel(job.preset)}${job.separate_voice ? " + voice separation" : ""}` +
+    (ranges ? ` · skipped ${ranges}` : "")));
+  if (job.status === "done" || job.status === "failed") meta.append(button("Delete", () => deleteJob(job)));
+  const lane = element("div", "lane");
+  lane.setAttribute("role", "img");
+  lane.setAttribute("aria-label", `Pipeline of ${job.filename}: ${logText(job)}`);
+  laneStates(job).forEach((state, i) => lane.append(element("div", `node ${state}`, LANE[i])));
+  card.append(row, meta, lane, element("div", "log", logText(job)));
+  if (job.status === "done") {
+    const downloads = element("div", "dl");
+    downloads.append(link(job, "srt"));
+    if (job.source_srt_path) downloads.append(link(job, "source-srt", `.${job.source_lang}.srt`));
+    downloads.append(link(job, "mkv"));
+    card.append(downloads);
+    if (job.separate_voice) card.append(separationInfo(job));
   }
+  if (job.status === "failed") card.append(element("div", "errbox", job.error || "Failed"));
+  return card;
+}
+
+function render(jobs) {
+  $("jobs").replaceChildren(...[...jobs].reverse().map(jobCard));
+  for (const status of ["queued", "running", "done", "failed"]) {
+    $(`stat-${status}`).textContent = jobs.filter((job) => job.status === status).length;
+  }
+  $("jobs-count").textContent = jobs.length ? `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}` : "";
   $("jobs-empty").hidden = jobs.length > 0;
 }
 
@@ -208,8 +317,10 @@ async function poll() {
   try {
     render(await api("GET", "/api/jobs"));
     say("jobs-load-msg", "");
+    $("sys").textContent = `Live: updated ${new Date().toLocaleTimeString()}`;
   } catch (err) {
     say("jobs-load-msg", `Could not load the jobs: ${err.message}`);
+    $("sys").textContent = "Offline: the list is not up to date. Retrying every 2 seconds.";
   }
   $("jobs-loading").hidden = true;
 }
@@ -263,6 +374,7 @@ function uploadVideo(file, glossaryToken, ranges) {
     if (xhr.status === 201) {
       finish("");
       $("upload").reset();
+      showChosenVideo();
       $("source").value = $("source").dataset.default;
       $("target").value = $("target").dataset.default;
       $("preset").value = $("preset").dataset.default;
@@ -277,14 +389,54 @@ function uploadVideo(file, glossaryToken, ranges) {
   xhr.send(file);
 }
 
+// The drop zone shows the chosen video; the real file input stays the source of truth.
+function showChosenVideo() {
+  const file = $("file").files[0];
+  $("drop-text").textContent = file ? file.name : "Drop a video here or click to choose one";
+  $("drop").classList.toggle("filled", Boolean(file));
+}
+
+function chooseVideo(files) {
+  const file = files[0];
+  if (!file) return;
+  if (!file.type.startsWith("video/") && !file.name.toLowerCase().endsWith(".mkv")) {
+    show(`“${file.name}” is not a video. Drop a video file, for example .mkv or .mp4.`);
+    return;
+  }
+  show("");
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+  $("file").files = transfer.files;
+  showChosenVideo();
+}
+
+$("drop").addEventListener("click", () => $("file").click());
+$("drop").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  $("file").click();
+});
+$("drop").addEventListener("dragover", (event) => { event.preventDefault(); $("drop").classList.add("over"); });
+$("drop").addEventListener("dragleave", () => $("drop").classList.remove("over"));
+$("drop").addEventListener("drop", (event) => {
+  event.preventDefault();
+  $("drop").classList.remove("over");
+  chooseVideo(event.dataTransfer.files);
+});
+$("file").addEventListener("change", showChosenVideo);
+
 $("upload").addEventListener("submit", async (event) => {
   event.preventDefault();
   const file = $("file").files[0];
-  if (!file) return;
+  if (!file) { show("Choose a video first: drop it on the drop zone or click it."); return; }
   show("");
   const ranges = { opening: manualRange("opening"), ending: manualRange("ending") };
   for (const [kind, range] of Object.entries(ranges)) {
-    if (range === null) { show(`Fill in both the start and the end of the ${kind}, or leave both empty.`); return; }
+    if (range === null) {
+      $("optional").open = true;
+      show(`Fill in both the start and the end of the ${kind}, or leave both empty.`);
+      return;
+    }
   }
   $("bar").hidden = false;
   $("submit").disabled = true;
