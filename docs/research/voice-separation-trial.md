@@ -104,15 +104,26 @@ Not needed for these steps: `repo.amd.com` (the trial extras take packages only 
 
 ## Licences
 
-| Item | Licence |
-| --- | --- |
-| `msst` 0.1.0 / MSST | MIT ([PyPI](https://pypi.org/project/msst/0.1.0/), [LICENSE](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/LICENSE)) |
-| Original BandIt code ([kwatcharasupat/bandit](https://github.com/kwatcharasupat/bandit)) | Apache-2.0 ([LICENSE](https://github.com/kwatcharasupat/bandit/blob/main/LICENSE)) |
-| BandIt Plus weights and config (release `v.1.0.3`) | **Not stated.** The release has no description and no licence file among its assets, and the [model list](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/pretrained_models.md) names no licence |
-| Authors' own checkpoints ([Zenodo record 10160698](https://zenodo.org/records/10160698), linked from the BandIt README) | **Not checked** (host not reachable). Nothing read says that the MSST checkpoint is one of them |
-| Other dependencies | Not audited |
+Sources read on 2026-12-07.
 
-The code licences do not cover the weights. Use them for this local trial only, do not redistribute them, and clarify their licence before any integration.
+| Item | Licence | Source |
+| --- | --- | --- |
+| `msst` 0.1.0 / MSST code | MIT | [PyPI](https://pypi.org/project/msst/0.1.0/), [LICENSE](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/LICENSE) |
+| Original BandIt code | Apache-2.0 | [kwatcharasupat/bandit LICENSE](https://github.com/kwatcharasupat/bandit/blob/main/LICENSE) |
+| **BandIt Plus weights and config, as the app downloads them** (release `v.1.0.3`) | **Non-commercial (CC BY-NC 4.0), inherited from the authors' checkpoint. The release itself states no licence.** The release has no description and no licence file among its assets, and the [model list](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/main/docs/pretrained_models.md) names no licence | [release](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v.1.0.3), [API](https://api.github.com/repos/ZFTurbo/Music-Source-Separation-Training/releases/tags/v.1.0.3) |
+| Authors' checkpoints ([Zenodo record 10160698](https://zenodo.org/records/10160698), "Model Weights for A Generalized Bandsplit Neural Network for Cinematic Audio Source Separation", Watcharasupat et al., 2023-11-20) | **CC BY-NC 4.0** (non-commercial, attribution), open access | [record API](https://zenodo.org/api/records/10160698), field `metadata.license.id` = `cc-by-nc-4.0` |
+| Divide and Remaster training data v1 and v2 | **CC BY 4.0** on the two Zenodo records. The audio in it is mixed from LibriSpeech, FMA and FSD50K, whose tracks carry their own licences | [record 5574713](https://zenodo.org/api/records/5574713), [record 6949108](https://zenodo.org/api/records/6949108) (`metadata.license.id` = `cc-by-4.0` for both); [DnR v3 paper](https://arxiv.org/html/2407.07275) (only 10.5 % of FMA tracks allow commercial use) |
+| Other dependencies | Not audited | |
+
+**How the MSST file is linked to the authors' checkpoint.** The MSST file is not byte-identical to any file of the Zenodo record, but it is a slimmed copy of one. Both are PyTorch zip archives. All 1,540 distinct tensor blobs (size and CRC-32) of `model_bandit_plus_dnr_sdr_11.47.chpt` (148,891,175 bytes, MD5 `53437898aa69f8845a7f8569ec89088f`) are inside `dnr-3s-mus64-l1snr-plus.ckpt` (446,403,715 bytes, MD5 `aac7e202a91de2c354a18606236a8038`, the Zenodo file whose name matches the config's `mus64`). The Zenodo file holds 296 MB more, about twice the model size, which fits the optimizer state of a training checkpoint. So the MSST release is a repackaged copy of the authors' weights: the weights are the authors' work, and their licence applies. This was found by comparing the archive tables of both files; no model was loaded and no output was compared. The MSST repository never says who trained the weights: the [commit adding the model](https://github.com/ZFTurbo/Music-Source-Separation-Training/commit/9fbe4b6b6908ee521df9bd9a3632bc562093a4f1) and the release notes are silent. The maintainer [says](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/254#issuecomment-5914058767) that he released his own checkpoints under MIT, and [that](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/90#issuecomment-2455294869) not all models were posted by him and he cannot decide for each; he does not name BandIt Plus (comments read 2026-12-07).
+
+**Consequences.**
+
+- **Weights: non-commercial.** CC BY-NC 4.0 permits private and research use with attribution to the authors and bars commercial use. A non-commercial licence is not a free-software licence, so these weights cannot be combined with GPL-3.0 code in one distributed work. The repository does not ship them: the user downloads them, so the GPL is not breached, but the restriction binds every user.
+- **MSST's copy has no licence text of its own.** Where the release says nothing, the authors' CC BY-NC 4.0 is the only licence that can apply. If that were disputed, the fallback would be "no licence stated, so all rights reserved", which is stricter. Either way the weights are not clearly usable commercially or redistributable beyond CC BY-NC 4.0 terms.
+- **Training data is mixed.** The two DnR records say CC BY 4.0, but the audio in them comes from sources with their own terms. The DnR v3 paper had to filter FMA and FSD50K to get commercially usable data, which implies that v1 and v2 were not filtered. Whether a model trained on such data carries those terms is not settled by any source read; the authors chose CC BY-NC 4.0 for the weights.
+- **Not checked:** the paper's own licence, Bandit v2 weights, and which DnR version the checkpoint was trained on.
+- **Substitute.** The authors' own checkpoint has the same licence, so it is no substitute. Demucs `htdemucs_ft` is the licensed alternative: the Demucs [README](https://raw.githubusercontent.com/facebookresearch/demucs/main/README.md) and [LICENSE](https://raw.githubusercontent.com/facebookresearch/demucs/main/LICENSE) say MIT (read 2026-12-07). The README does not name the weights separately, the repository is archived (last push 2024-04-24, per the [GitHub API](https://api.github.com/repos/facebookresearch/demucs), read 2026-12-07), and the licence of its training data (MUSDB HQ and 800 more songs) was not checked. It separates vocals from the rest, not speech from music and effects, so its quality for dialogue is untested here (see [local-ai-stack.md](local-ai-stack.md#5-voice-separation-remove-speech-keep-music-and-effects)).
 
 ## CPU sandbox check
 
@@ -364,5 +375,5 @@ Runtime, VRAM and stability give no reason to switch. Quality is the purpose of 
 Next:
 
 1. Listen to `voice.wav` and `rest.wav` in `benchmarks/results/voice-separation/dbz-gpu/` on the founder's machine and fill in the [rating](#founder-listening-rating). No new run is needed while the files are there.
-2. If the overall answer is yes, continue. Before an integration: clarify the [weights licence](#licences); the torch version conflict is solved by the separate `.venv-separation` of the [step](../usage.md#voice-separation), and the whole episode has [run](#whole-episode-run).
+2. If the overall answer is yes, continue. Before an integration: mind the non-commercial [weights licence](#licences); the torch version conflict is solved by the separate `.venv-separation` of the [step](../usage.md#voice-separation), and the whole episode has [run](#whole-episode-run).
 3. If it is no, test Demucs `htdemucs_ft`, the [fallback in the research](local-ai-stack.md#5-voice-separation-remove-speech-keep-music-and-effects), on the same clip. It is trained on music, so listen for what lands in the wrong stem.
