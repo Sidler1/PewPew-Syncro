@@ -200,7 +200,10 @@ if [[ -n "$episode" ]]; then
     name="$(basename "$episode")"
     name="${name%.*}"
     plan_status=0
-    plan="$(uv run "${app_flags[@]}" python -m pewpew_syncro.benchmarks.seam_excerpts "$stem" "$run_dir/excerpts" "$name")" || plan_status=$?
+    # --report: the second excerpt is cut at the seam with the largest background disagreement of the episode run, when
+    # its result JSON has the per-seam figures; without them it is the second seam.
+    plan="$(uv run "${app_flags[@]}" python -m pewpew_syncro.benchmarks.seam_excerpts "$stem" "$run_dir/excerpts" "$name" \
+      --report "$run_dir/episode.json")" || plan_status=$?
     while IFS=$'\t' read -r kind first second third fourth; do
       if [[ "$kind" == "info" ]]; then
         if [[ "$second" -eq 0 ]]; then
@@ -210,6 +213,8 @@ if [[ -n "$episode" ]]; then
         fi
       elif [[ "$kind" == "cut" ]]; then
         excerpts+=("$fourth (seam $first at $second s, excerpt from $third s)")
+      elif [[ "$kind" == "worst" ]]; then
+        excerpt_notes+=("The second seam excerpt is at seam $first, the seam with the largest background disagreement of the parts ($second dB; -120 = identical).")
       elif [[ "$kind" == "error" ]]; then
         excerpt_failed=1; excerpt_notes+=("The seam excerpts could not be cut from $stem: $first")
       fi

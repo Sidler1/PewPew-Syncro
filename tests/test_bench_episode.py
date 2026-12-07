@@ -354,6 +354,21 @@ def test_the_report_and_json_have_the_separation_stats_with_separate_voice(separ
     assert rows[header + 1] == ["ep01", "394.6", "2.5", "385.0", "7.1", "0.97", "0.71", "10.26"]
 
 
+def test_the_seams_of_the_worker_are_in_the_json_and_in_a_background_row_of_the_report(separating, capsys):
+    episode, install = separating
+    seams = {"voice": [], "background": [{"seam_s": 297.5, "disagreement_db": -31.2, "max_abs_diff": 0.0412}]}
+    install(json.dumps({**SEPARATION_STATS, "seams": seams}))
+
+    code, out = run_episode(episode, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0
+    (report,) = reports_in(out)
+    assert report["clips"]["ep01"]["separation"] == {**SEPARATION_STATS, "seams": seams}
+    saved = json.loads((episode.parent / "out.json").read_text(encoding="utf-8"))
+    assert saved["total"]["separation"]["seams"] == seams
+    assert any(line.startswith("seams ep01 (background): -31.2@297.5s dB; max -31.2 dB at 297.5 s") for line in out.splitlines())
+
+
 def test_the_report_has_no_separation_without_separate_voice(episode, capsys):
     code, out = run_episode(episode, capsys, "--preset", "fast")
 

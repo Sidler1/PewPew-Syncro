@@ -98,6 +98,10 @@ class SeparationStats:
 
     The phases are the ffmpeg extraction, the model run (loading included) and the ffmpeg mix of the background.
     The VRAM peaks are None on the CPU. `peak_rss_gib` is that of the worker process.
+    `seams` is, per stem (`voice`, `background`), one entry per join of two parts in order, each
+    `{"seam_s": middle of the crossfade in seconds, "disagreement_db": 10 * log10(energy(tail - head) / energy(crossfaded
+    overlap)) with a floor of -120, "max_abs_diff": largest |tail - head|}` of the two versions of the overlap before they
+    are mixed; an empty list for a track that fits in one part, None when the worker did not report them.
     """
 
     wall_seconds: float
@@ -107,6 +111,7 @@ class SeparationStats:
     peak_vram_reserved_gib: float | None = None
     peak_vram_allocated_gib: float | None = None
     peak_rss_gib: float | None = None
+    seams: dict[str, list[dict[str, float]]] | None = None
 
 
 @dataclass

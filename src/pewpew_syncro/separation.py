@@ -200,6 +200,22 @@ def check_separation(config: Config) -> None:
         require_models(config.separation_model)
 
 
+SEAM_KEYS = ("seam_s", "disagreement_db", "max_abs_diff")
+
+
+def _valid_seams(seams: object) -> bool:
+    """True for the `SeparationStats.seams` shape: stem name -> list of dicts with a number under each of `SEAM_KEYS`."""
+    return isinstance(seams, dict) and all(
+        isinstance(name, str) and isinstance(entries, list) and all(
+            isinstance(seam, dict) and all(
+                isinstance(seam.get(key), (int, float)) and not isinstance(seam.get(key), bool) for key in SEAM_KEYS
+            )
+            for seam in entries
+        )
+        for name, entries in seams.items()
+    )
+
+
 def read_stats(stdout: str) -> SeparationStats | None:
     """The stats the worker printed as the last line of its stdout; None, with a warning, when they are unusable."""
     lines = [line for line in (stdout or "").splitlines() if line.strip()]
@@ -209,11 +225,16 @@ def read_stats(stdout: str) -> SeparationStats | None:
             raise TypeError("not a JSON object")
         known = {field.name for field in dataclasses.fields(SeparationStats)}
         stats = SeparationStats(**{key: values[key] for key in known if key in values})
+        seams, stats.seams = stats.seams, None
         if any(
             isinstance(value, bool) or not isinstance(value, (int, float, type(None)))
             for value in dataclasses.astuple(stats)
         ) or stats.wall_seconds is None:
             raise ValueError("a value is not a number")
+        if _valid_seams(seams):
+            stats.seams = seams
+        elif seams is not None:
+            log.warning("Voice separation reported unreadable seam figures; the other figures are kept.")
     except IndexError:
         log.warning("Voice separation reported no runtime or memory figures; the stems are written.")
         return None
