@@ -1,0 +1,521 @@
+"""scripts/founder-measure.sh with fake `uv`, `pewpew-syncro-bench`, fetch commands, `ollama` and a fake
+scripts/bench-separation.sh on a PATH that has only the fakes and the basic tools: no GPU, no network, no ffmpeg or ffprobe,
+no git. The fakes stand at the process boundary: they log their arguments and write what the real tools would print and
+write. The expected file names and statuses come from docs/benchmarks/open-measurements.md and docs/benchmarks/bench.md,
+not from the script.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parent.parent
+SCRIPT = ROOT / "scripts" / "founder-measure.sh"
+DOC = ROOT / "docs" / "benchmarks" / "open-measurements.md"
+BASH = shutil.which("bash")
+
+pytestmark = pytest.mark.skipif(BASH is None, reason="bash is not available")
+
+DATE = "20261231"
+DBZ_BYTES = b"fake dbz video"
+DBZ_SHA = hashlib.sha256(DBZ_BYTES).hexdigest()
+
+FAKE_UV = """#!/usr/bin/env bash
+echo "uv $* [UV_PROJECT_ENVIRONMENT=${UV_PROJECT_ENVIRONMENT-}]" >>"$CALLS"
+case "$1" in
+  sync) exit 0 ;;
+  run)
+    shift
+    while [[ "$1" == --extra ]]; do shift 2; done
+    exec "$@"
+    ;;
+esac
+"""
+
+FAKE_BENCH = """#!/usr/bin/env bash
+echo "bench $*" >>"$CALLS"
+output=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  [[ "${args[i]}" == --output ]] && output="${args[i + 1]}"
+done
+if [[ -n "$output" ]]; then
+  mkdir -p "${output%/*}"
+  echo "{\\"result\\": true, \\"cache\\": \\"$HOME/.cache/pewpew/x\\"}" >"$output"
+fi
+if [[ -n "$FAKE_FAIL" && " $* " == *"$FAKE_FAIL"* ]]; then
+  echo "===== PEWPEW BENCH REPORT ====="
+  echo "status: CRASHED"
+  echo "===== END REPORT ====="
+  echo "Traceback (most recent call last):" >&2
+  echo '  File "bench.py", line 1, in run' >&2
+  echo "RuntimeError: GPU went away" >&2
+  exit 1
+fi
+if [[ -n "$FAKE_NO_BLOCK" && " $* " == *"$FAKE_NO_BLOCK"* ]]; then
+  echo "nothing to report"
+  exit 0
+fi
+echo "progress line before the block"
+echo "===== PEWPEW BENCH REPORT ====="
+echo "status: ok"
+echo "args: $*"
+echo "cache: $HOME/.cache/pewpew/model.bin"
+echo "repo: $PWD/benchmarks/media/clip.mkv"
+echo "other: /home/someoneelse/work/file"
+echo "===== END REPORT ====="
+"""
+
+FAKE_FETCH = """#!/usr/bin/env bash
+echo "fetch $(basename "$0") $*" >>"$CALLS"
+"""
+
+FAKE_OLLAMA = """#!/usr/bin/env bash
+echo "ollama $*" >>"$CALLS"
+if [[ -n "$FAKE_PULL_FAIL" && "$*" == *"$FAKE_PULL_FAIL"* ]]; then
+  echo "Error: pull model manifest: file does not exist" >&2
+  exit 1
+fi
+"""
+
+FAKE_SEPARATION = """#!/usr/bin/env bash
+echo "separation $*" >>"$CALLS"
+run_dir="benchmarks/results/separation/20261231T000000Z"
+mkdir -p "$run_dir"
+{
+  echo "===== PEWPEW BENCH REPORT ====="
+  echo "status: ok"
+  echo "separation block, home $HOME/.cache/w"
+  echo "===== END REPORT ====="
+} >"$run_dir/report-block.txt"
+echo "{\\"episode\\": true}" >"$run_dir/episode.json"
+echo "The block is also saved as $run_dir/report-block.txt"
+cat "$run_dir/report-block.txt"
+echo "Result JSON: $run_dir/result.json"
+if [[ " $* " == *" --episode "* ]]; then
+  echo "  Result JSON: $run_dir/episode.json"
+fi
+if [[ -n "$FAKE_SEPARATION_EXIT" ]]; then
+  echo "Error: the episode run exited with 1 (a step failed or the run crashed)" >&2
+  exit "$FAKE_SEPARATION_EXIT"
+fi
+"""
+
+BASIC_TOOLS = (
+    "bash", "env", "date", "mkdir", "basename", "cat", "sed", "grep", "tee", "tail", "head", "cut", "diff", "sha256sum",
+    "cp", "rm", "wc", "sort",
+)
+
+
+def sanitized_path(directory: Path) -> str:
+    """The fakes first, then links to the basic tools only: no ffmpeg, ffprobe, git or other media tool."""
+    tools = directory / "tools"
+    tools.mkdir()
+    for name in BASIC_TOOLS:
+        found = shutil.which(name)
+        assert found, f"{name} is needed by the script"
+        (tools / name).symlink_to(found)
+    path = f"{directory / 'bin'}{os.pathsep}{tools}"
+    for missing in ("ffmpeg", "ffprobe", "git"):
+        assert shutil.which(missing, path=path) is None
+    return path
+
+
+def make_repo(tmp_path: Path, *, dbz: bool = True, dbz_bytes: bytes = DBZ_BYTES) -> Path:
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    (root / "docs" / "benchmarks").mkdir(parents=True)
+    (root / "pyproject.toml").write_text("", encoding="utf-8")
+    shutil.copy(SCRIPT, root / "scripts" / "founder-measure.sh")
+    (root / "scripts" / "bench-separation.sh").write_text(FAKE_SEPARATION, encoding="utf-8")
+    (root / "scripts" / "bench-separation.sh").chmod(0o755)
+    clip = root / "benchmarks" / "clips" / "dbz-goku-vs-vegeta"
+    clip.mkdir(parents=True)
+    (clip / "metadata.json").write_text(f'{{"source": {{"sha256": "{DBZ_SHA}"}}}}', encoding="utf-8")
+    if dbz:
+        (clip / "Vegeta-Vs-Goku.mp4").write_bytes(dbz_bytes)
+    (root / "episode.mkv").write_bytes(b"video")
+    return root
+
+
+def run_script(tmp_path: Path, *args: str, dbz: bool = True, dbz_bytes: bytes = DBZ_BYTES, **env: str):
+    """Run a copy of the script in a fake repository root; returns the finished process."""
+    root = make_repo(tmp_path, dbz=dbz, dbz_bytes=dbz_bytes)
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    for name, text in {
+        "uv": FAKE_UV,
+        "pewpew-syncro-bench": FAKE_BENCH,
+        "pewpew-syncro-fetch-clips": FAKE_FETCH,
+        "pewpew-syncro-fetch-models": FAKE_FETCH,
+        "ollama": FAKE_OLLAMA,
+    }.items():
+        (fakes / name).write_text(text, encoding="utf-8")
+        (fakes / name).chmod(0o755)
+    calls = tmp_path / "calls.log"
+    calls.write_text("", encoding="utf-8")
+    home = tmp_path / "home" / "alice"
+    home.mkdir(parents=True)
+    environment = {
+        "PATH": sanitized_path(tmp_path),
+        "HOME": str(home),
+        "CALLS": str(calls),
+        "SEPARATION_EXTRA": "rocm",
+        "FOUNDER_MEASURE_DATE": DATE,
+        **env,
+    }
+    return subprocess.run(
+        [BASH, "scripts/founder-measure.sh", *args], cwd=root, env=environment, capture_output=True, text=True,
+        check=False,
+    )
+
+
+def calls_of(tmp_path: Path, prefix: str) -> list[str]:
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if line.startswith(prefix + " ")]
+
+
+def kept(tmp_path: Path) -> list[str]:
+    return sorted(path.name for path in (tmp_path / "repo" / "docs" / "benchmarks").iterdir())
+
+
+def summary_line(done: subprocess.CompletedProcess[str], part: str) -> str:
+    (line,) = [line for line in done.stdout.splitlines() if re.match(rf"^  \S+(\s+\S+)?\s+{re.escape(part)}\s", line)]
+    return line
+
+
+def doc_part_ids() -> list[str]:
+    text = DOC.read_text(encoding="utf-8")
+    return re.findall(r"^\| \[`([a-z0-9-]+)`\]\(#", text, re.MULTILINE)
+
+
+# Every mode the script names a file after, by part, as docs/benchmarks/open-measurements.md describes the runs.
+DEFAULT_FILES = {
+    "separation-clips": ["bench_separation_"],
+    "regression-baseline": ["bench_fast_best_"],
+    "vad-on-off-gpu": ["bench_vad-on_", "bench_vad-off_"],
+    "vad-merge-gap-gpu": ["bench_vad-merge-gap-0_", "bench_vad-merge-gap-1_", "bench_vad-merge-gap-30_"],
+    "vad-pad-gpu": ["bench_vad-pad-30-run1_", "bench_vad-pad-200-run1_", "bench_vad-pad-30-run2_", "bench_vad-pad-200-run2_"],
+    "translation-vram-gpu": ["bench_translate-translategemma-12b_", "bench_translate-qwen3-8b_"],
+    "translation-12b-quants": ["bench_translate-12b-i1-IQ4_XS_", "bench_translate-12b-i1-Q3_K_M_"],
+    "translation-context-gpu": ["bench_context-3-best_", "bench_context-0-best_", "bench_context-3-fast_", "bench_context-0-fast_"],
+    "translation-swap": ["bench_swap-best-4b_", "bench_swap-fast-9b_"],
+    "asr-beams-batch1": ["bench_beams5-batch1_"],
+    "batch-spread": ["bench_fast_best-batch2_"],
+    "asr-split-gaps-gpu": ["bench_split-off-run1_", "bench_split-on-run1_", "bench_split-off-run2_", "bench_split-on-run2_"],
+}
+
+
+def test_the_part_ids_of_the_script_are_those_of_the_open_measurements_page(tmp_path):
+    done = run_script(tmp_path, "--list")
+
+    assert done.returncode == 0, done.stderr
+    listed = [line.split("\t")[0] for line in done.stdout.splitlines()]
+    assert sorted(listed) == sorted(doc_part_ids())
+    assert len(listed) == len(set(listed))
+    assert calls_of(tmp_path, "uv") == []  # --list changes and runs nothing
+
+
+def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    names = kept(tmp_path)
+    for part, prefixes in DEFAULT_FILES.items():
+        assert re.search(rf"^  ok\s+{re.escape(part)}\s", done.stdout, re.MULTILINE), (part, done.stdout)
+        for prefix in prefixes:
+            assert f"{prefix}{DATE}.md" in names, (prefix, names)
+    assert not any(name.endswith(".json") and "separation" not in name for name in names)  # JSON only for episode runs
+    # separation-episode shares the one invocation of scripts/bench-separation.sh with --episode
+    assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
+    assert len(calls_of(tmp_path, "separation")) == 1
+    assert "--episode episode.mkv" in calls_of(tmp_path, "separation")[0]
+    assert f"bench_separation_{DATE}.json" in names
+    # the part on hold is not run by default
+    assert not any("episode-merge-gap-3" in call for call in calls_of(tmp_path, "bench"))
+    assert "episode-merge-gap-3" in done.stdout and "not run" in summary_line(done, "episode-merge-gap-3")
+
+
+def test_the_commands_are_those_of_the_open_measurements_page(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    bench = calls_of(tmp_path, "bench")
+    assert any("--preset fast best --output" in call and "--asr-batch-size" not in call for call in bench)
+    assert any("--preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --no-vad --output" in call for call in bench)
+    assert sum("--asr-only --preset best --vad-merge-gap-s" in call for call in bench) == 3
+    assert any("--translate-only --translation-model qwen3:8b" in call for call in bench)
+    assert any("--preset best --asr-beams 5 --asr-batch-size 1" in call for call in bench)
+    assert any("--preset fast best --asr-batch-size 2" in call for call in bench)
+    assert sum("--asr-split-at-gaps" in call for call in bench) == 2
+    ollama = calls_of(tmp_path, "ollama")
+    for model in ("translategemma:12b", "qwen3:8b", "qwen3.5:9b", "translategemma:4b"):
+        assert f"ollama pull {model}" in ollama
+    assert any("fetch pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936" in call for call in calls_of(tmp_path, "fetch"))
+    # the split-at-gaps risk is run last
+    assert "--asr-split-at-gaps" in bench[-1] or "--asr-backend transformers" in bench[-1]
+
+
+def test_setup_syncs_with_the_extras_of_bench_separation_and_fetches_before_the_parts(tmp_path):
+    done = run_script(tmp_path, "--only", "batch-spread")
+
+    assert done.returncode == 0, done.stderr
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "uv sync --extra separation-rocm [UV_PROJECT_ENVIRONMENT=.venv-separation]"
+    assert lines[1] == "uv sync --extra rocm [UV_PROJECT_ENVIRONMENT=]"
+    assert "fetch pewpew-syncro-fetch-clips " in " ".join(lines[2:4]) + " "
+    assert any(line.startswith("fetch pewpew-syncro-fetch-models") for line in lines)
+    assert lines[-1].startswith("bench ") and "--extra" not in lines[-1].split("--output")[0]
+    assert "uv run --extra rocm pewpew-syncro-bench --preset fast best --asr-batch-size 2" in "\n".join(lines)
+
+
+def test_the_cpu_extra_has_no_app_extra(tmp_path):
+    done = run_script(tmp_path, "--only", "batch-spread", SEPARATION_EXTRA="cpu")
+
+    assert done.returncode == 0, done.stderr
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("uv sync --extra separation-cpu")
+    assert lines[1].startswith("uv sync [")  # no --extra for the app environment
+
+
+def test_skip_setup_runs_only_the_parts(tmp_path):
+    done = run_script(tmp_path, "--only", "batch-spread", SKIP_SETUP="1")
+
+    assert done.returncode == 0, done.stderr
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert not [line for line in lines if line.startswith(("uv sync", "fetch", "ollama"))]
+    assert len(calls_of(tmp_path, "bench")) == 1
+
+
+def test_one_failing_part_does_not_stop_the_others_and_the_summary_names_its_error(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_FAIL="--no-vad")
+
+    assert done.returncode == 1
+    assert re.search(r"^  failed\s+vad-on-off-gpu\s.*vad-off: RuntimeError: GPU went away", done.stdout, re.MULTILINE)
+    assert "1 of 2 runs ok" in summary_line(done, "vad-on-off-gpu")
+    for part in DEFAULT_FILES:
+        if part != "vad-on-off-gpu":
+            assert re.search(rf"^  ok\s+{re.escape(part)}\s", done.stdout, re.MULTILINE), part
+    names = kept(tmp_path)
+    assert f"bench_vad-on_{DATE}.md" in names
+    assert f"bench_asr-split-on-run2_{DATE}.md" in names or f"bench_split-on-run2_{DATE}.md" in names  # the last part still ran
+    # the failed run's block is kept too: it says CRASHED
+    assert "status: CRASHED" in (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_vad-off_{DATE}.md").read_text(encoding="utf-8")
+
+
+def test_every_part_can_fail_without_stopping_the_next(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_FAIL="--preset")
+
+    assert done.returncode == 1
+    assert len(calls_of(tmp_path, "bench")) == 26  # every run was started, none was skipped after a failure
+    assert len(re.findall(r"^  failed\s", done.stdout, re.MULTILINE)) >= 8
+
+
+def test_a_run_that_exits_zero_without_a_report_block_is_failed(tmp_path):
+    done = run_script(tmp_path, "--only", "translation-swap", FAKE_NO_BLOCK="--preset fast")
+
+    assert done.returncode == 1
+    assert re.search(r"^  failed\s+translation-swap\s.*swap-fast-9b: no report block in the output", done.stdout, re.MULTILINE)
+
+
+def test_a_failed_pull_fails_the_part_and_skips_only_its_own_runs(tmp_path):
+    done = run_script(tmp_path, "--only", "translation-12b-quants,batch-spread", FAKE_PULL_FAIL="i1-Q3_K_M")
+
+    assert done.returncode == 1
+    assert re.search(r"^  failed\s+translation-12b-quants\s.*Error: pull model manifest", done.stdout, re.MULTILINE)
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+    assert not any("translategemma-12b-it-i1-GGUF" in call for call in calls_of(tmp_path, "bench"))  # no run without its model
+
+
+def test_missing_inputs_skip_the_parts_with_the_reason(tmp_path):
+    done = run_script(tmp_path, dbz=False)
+
+    assert done.returncode == 0, done.stderr
+    for part in ("regression-baseline", "vad-on-off-gpu", "vad-merge-gap-gpu", "vad-pad-gpu"):
+        line = summary_line(done, part)
+        assert "skipped" in line and "Vegeta-Vs-Goku.mp4" in line and "--dbz FILE" in line
+    assert "needs the episode file" in summary_line(done, "separation-episode")
+    assert "skipped" in summary_line(done, "separation-episode")
+    assert re.search(r"^  ok\s+translation-swap\s", done.stdout, re.MULTILINE)  # parts that need nothing still run
+    assert not any("--no-vad" in call for call in calls_of(tmp_path, "bench"))
+    assert "--episode" not in calls_of(tmp_path, "separation")[0]
+    assert not [name for name in kept(tmp_path) if "vad-on" in name or "fast_best_" in name]
+
+
+def test_a_dbz_file_with_the_wrong_checksum_is_not_used(tmp_path):
+    done = run_script(tmp_path, dbz_bytes=b"some other video")
+
+    assert "skipped" in summary_line(done, "regression-baseline")
+    assert "sha256" in summary_line(done, "regression-baseline")
+
+
+def test_dbz_file_argument_is_copied_into_place_and_checked(tmp_path):
+    source = tmp_path / "Vegeta-Vs-Goku.mp4"
+    source.write_bytes(DBZ_BYTES)
+    done = run_script(tmp_path, "--dbz", str(source), "--only", "regression-baseline", dbz=False)
+
+    assert done.returncode == 0, done.stderr
+    copied = tmp_path / "repo" / "benchmarks" / "clips" / "dbz-goku-vs-vegeta" / "Vegeta-Vs-Goku.mp4"
+    assert copied.read_bytes() == DBZ_BYTES
+    assert re.search(r"^  ok\s+regression-baseline\s", done.stdout, re.MULTILINE)
+
+
+def test_the_episode_part_on_hold_runs_with_include_hold_and_keeps_its_json(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "episode-merge-gap-3")
+
+    assert done.returncode == 0, done.stderr
+    assert f"bench_episode-merge-gap-3_{DATE}.md" in kept(tmp_path)
+    saved = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_episode-merge-gap-3_{DATE}.json").read_text(encoding="utf-8")
+    assert '"result": true' in saved
+    (call,) = calls_of(tmp_path, "bench")
+    assert "--episode episode.mkv --preset best --vad-merge-gap-s 3" in call
+    again = run_script(tmp_path / "other", "--episode", "episode.mkv", "--include-hold", "--skip", "separation-clips,separation-episode")
+    assert re.search(r"^  ok\s+episode-merge-gap-3\s", again.stdout, re.MULTILINE)
+
+
+def test_separation_episode_alone_runs_the_one_separation_script_with_the_episode(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-episode")
+
+    assert done.returncode == 0, done.stderr
+    (call,) = calls_of(tmp_path, "separation")
+    assert call == "separation --episode episode.mkv"
+    assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
+    assert f"bench_separation_{DATE}.md" in kept(tmp_path) and f"bench_separation_{DATE}.json" in kept(tmp_path)
+
+
+def test_a_failing_separation_run_fails_both_parts_with_its_error_line(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-clips,separation-episode", FAKE_SEPARATION_EXIT="1")
+
+    assert done.returncode == 1
+    for part in ("separation-clips", "separation-episode"):
+        assert re.search(rf"^  failed\s+{part}\s.*Error: the episode run exited with 1", done.stdout, re.MULTILINE)
+
+
+def test_home_cache_and_repository_prefixes_are_replaced_in_the_saved_files(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "batch-spread,separation-episode")
+
+    assert done.returncode == 0, done.stderr
+    home = str(tmp_path / "home" / "alice")
+    for path in (tmp_path / "repo" / "docs" / "benchmarks").iterdir():
+        text = path.read_text(encoding="utf-8")
+        assert home not in text and "alice" not in text and str(tmp_path) not in text, path.name
+        assert "/home/someoneelse" not in text
+    block = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_fast_best-batch2_{DATE}.md").read_text(encoding="utf-8")
+    assert "cache: <cache>/pewpew/model.bin" in block
+    assert "repo: <repo>/benchmarks/media/clip.mkv" in block
+    assert "other: <home>/work/file" in block
+    assert block.startswith("===== PEWPEW BENCH REPORT =====\n") and block.endswith("===== END REPORT =====\n")
+    assert "progress line before the block" not in block  # only the report block is kept
+    separation = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_separation_{DATE}.md").read_text(encoding="utf-8")
+    assert "separation block, home <cache>/w" in separation
+    # the note on the redaction is outside the files, in the output the founder sees
+    assert "<home>" in done.stdout and "replaced by" in done.stdout and "path prefix redacted" in done.stdout
+    assert home not in done.stdout and "alice" not in done.stdout
+
+
+def test_the_combined_block_and_the_file_list_are_printed_after_the_runs_and_before_the_summary(tmp_path):
+    done = run_script(tmp_path, "--only", "translation-swap")
+
+    assert done.returncode == 0, done.stderr
+    out = done.stdout
+    assert out.index(f"----- bench_swap-best-4b_{DATE}.md -----") < out.index(f"----- bench_swap-fast-9b_{DATE}.md -----")
+    assert out.count("===== PEWPEW BENCH REPORT =====") == 2
+    assert out.index("===== END REPORT =====") < out.index("== Summary") < out.index("Files written")
+    assert f"docs/benchmarks/bench_swap-best-4b_{DATE}.md" in out and f"docs/benchmarks/bench_swap-fast-9b_{DATE}.md" in out
+    assert "Nothing was committed or pushed" in out
+
+
+def test_an_existing_file_is_not_overwritten_and_gets_a_suffix(tmp_path):
+    first = run_script(tmp_path / "a", "--only", "batch-spread")
+    assert first.returncode == 0
+
+    root = tmp_path / "a" / "repo"
+    old = root / "docs" / "benchmarks" / f"bench_fast_best-batch2_{DATE}.md"
+    old.write_text("an earlier committed block\n", encoding="utf-8")
+    # a second run in the same repository (the fakes of tmp_path / "a" are reused)
+    again = subprocess.run(
+        [BASH, "scripts/founder-measure.sh", "--only", "batch-spread"], cwd=root, capture_output=True, text=True, check=False,
+        env={
+            "PATH": sanitized_path_again(tmp_path / "a"),
+            "HOME": str(tmp_path / "a" / "home" / "alice"),
+            "CALLS": str(tmp_path / "a" / "calls.log"),
+            "SEPARATION_EXTRA": "rocm",
+            "FOUNDER_MEASURE_DATE": DATE,
+            "SKIP_SETUP": "1",
+        },
+    )
+
+    assert again.returncode == 0, again.stderr
+    assert old.read_text(encoding="utf-8") == "an earlier committed block\n"
+    assert (root / "docs" / "benchmarks" / f"bench_fast_best-batch2_{DATE}_2.md").is_file()
+    assert f"bench_fast_best-batch2_{DATE}_2.md" in again.stdout
+
+
+def sanitized_path_again(directory: Path) -> str:
+    return f"{directory / 'bin'}{os.pathsep}{directory / 'tools'}"
+
+
+def test_the_script_commits_and_pushes_nothing(tmp_path):
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not installed")
+    done = run_script(tmp_path, "--only", "batch-spread")  # its PATH has no git: a git call would fail the script
+    assert done.returncode == 0, done.stderr
+    root = tmp_path / "repo"
+    env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "PATH": os.environ["PATH"]}
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run([git, "init", "-q"], cwd=root, env=env, check=True)
+    subprocess.run([git, *identity, "commit", "-q", "--allow-empty", "-m", "base"], cwd=root, env=env, check=True)
+    before = subprocess.run([git, "rev-parse", "HEAD"], cwd=root, env=env, capture_output=True, text=True, check=True).stdout
+
+    run = subprocess.run(
+        [BASH, "scripts/founder-measure.sh", "--only", "translation-swap"], cwd=root, capture_output=True, text=True, check=False,
+        env={"PATH": sanitized_path_again(tmp_path), "HOME": str(tmp_path / "home" / "alice"), "CALLS": str(tmp_path / "calls.log"),
+             "SEPARATION_EXTRA": "rocm", "FOUNDER_MEASURE_DATE": DATE, "SKIP_SETUP": "1"},
+    )
+
+    after = subprocess.run([git, "rev-parse", "HEAD"], cwd=root, env=env, capture_output=True, text=True, check=True).stdout
+    assert run.returncode == 0 and before == after
+    status = subprocess.run([git, "status", "--porcelain", "-uall"], cwd=root, env=env, capture_output=True, text=True, check=True).stdout
+    assert f"bench_swap-best-4b_{DATE}.md" in status  # written, left untracked for the founder to commit
+    assert "git commit" not in SCRIPT.read_text(encoding="utf-8") and "git push" not in SCRIPT.read_text(encoding="utf-8")
+    assert not [line for line in (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines() if line.startswith("git")]
+
+
+def test_no_system_ffmpeg_ffprobe_or_git_is_called(tmp_path):
+    text = SCRIPT.read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+    assert not re.search(r"\b(ffmpeg|ffprobe)\b", code)
+    assert not re.search(r"(^|[;&|(`]|\$\()\s*git\s", code, re.MULTILINE)
+    assert shutil.which("ffmpeg", path=sanitized_path(tmp_path)) is None
+
+
+def test_usage_errors_are_refused_before_any_work(tmp_path):
+    for args, message in (
+        (("--episode", "no-such.mkv"), "--episode: file not found: no-such.mkv"),
+        (("--episode",), "--episode needs a video file"),
+        (("--only", "nope"), "unknown part id: nope"),
+        (("--wat",), "unknown argument: --wat"),
+        (("--dbz", "missing.mp4"), "--dbz: file not found: missing.mp4"),
+    ):
+        done = run_script(tmp_path / re.sub(r"\W", "_", " ".join(args)), *args)
+        assert done.returncode == 2, args
+        assert message in done.stderr
+        assert (tmp_path / re.sub(r"\W", "_", " ".join(args)) / "calls.log").read_text(encoding="utf-8") == ""
+
+
+def test_the_script_is_valid_bash_and_passes_shellcheck_when_it_is_installed():
+    assert subprocess.run([BASH, "-n", str(SCRIPT)], check=False).returncode == 0
+    shellcheck = shutil.which("shellcheck")
+    if shellcheck is None:
+        pytest.skip("shellcheck is not installed")
+    done = subprocess.run([shellcheck, str(SCRIPT)], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stdout
