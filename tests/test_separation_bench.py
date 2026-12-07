@@ -417,6 +417,54 @@ def test_a_clip_that_fits_in_one_part_has_no_seam_no_excerpt_and_no_difference(s
     assert short["delta"] == {"voice_leakage": 0.0, "rms_ratio_db": 0.0, "music_effects_loss_db": 0.0}
 
 
+def test_the_seam_max_excerpt_is_cut_at_the_seam_with_the_largest_difference_when_it_is_not_the_first(
+    separation, capsys, tmp_path
+):
+    def edit(name, background):
+        if name == "long":
+            background[round(19.5 * RATE), :] += 0.25  # the largest difference is at the third seam, 19 s
+
+    separation["parted_edit"] = edit
+    code, out = run(separation, capsys, *SEAM_FLAGS, "--clips", "long")
+
+    folder = tmp_path / "res" / "excerpts"
+    seam = report_of(tmp_path)["clips"]["long"]["seam"]
+    excerpt, rate = soundfile.read(str(folder / "long.background_seam_max.wav"), dtype="float32", always_2d=True)
+    parted = background_of("long", CUES["long"])
+    parted[round(19.5 * RATE), :] += 0.25
+    assert code == 0
+    assert seam["max_excerpt_start_s"] == 9.0  # 19 s - 10 s, the clip has 30 s
+    assert seam["max_excerpt"] == "excerpts/long.background_seam_max.wav"
+    assert seam["max_seam_index"] == 3 and seam["max_seam_s"] == 19.0
+    assert rate == RATE and len(excerpt) == 20 * RATE
+    assert np.array_equal(excerpt, parted[9 * RATE:29 * RATE])
+    assert seam["excerpt_start_s"] == 0.0 and (folder / "long.background_seam1.wav").is_file()  # seam1 unchanged
+    assert "seam_max excerpt long: the largest difference is at seam 3 at 19 s, excerpts/long.background_seam_max.wav from 9 s" in out
+
+
+def test_no_seam_max_excerpt_is_written_when_the_largest_difference_is_at_the_first_seam(separation, capsys, tmp_path):
+    def edit(name, background):
+        if name == "long":
+            background[round(7.5 * RATE), :] += 0.25  # the first seam, 7 s
+
+    separation["parted_edit"] = edit
+    _, out = run(separation, capsys, *SEAM_FLAGS, "--clips", "long")
+
+    seam = report_of(tmp_path)["clips"]["long"]["seam"]
+    assert seam["max_excerpt_start_s"] is None and seam["max_seam_index"] == 1
+    assert "max_excerpt" not in seam
+    assert not (tmp_path / "res" / "excerpts" / "long.background_seam_max.wav").exists()
+    assert (tmp_path / "res" / "excerpts" / "long.background_seam1.wav").is_file()
+    assert "seam_max excerpt long: the largest difference is at the first seam, seam1 covers it" in out
+
+
+def test_a_run_without_the_seam_flag_has_no_seam_max_fields_or_line(separation, capsys, tmp_path):
+    _, out = run(separation, capsys)
+
+    assert "seam" not in report_of(tmp_path)["clips"]["long"]
+    assert "seam_max" not in out and not (tmp_path / "res" / "excerpts" / "long.background_seam_max.wav").exists()
+
+
 @pytest.mark.parametrize(
     ("flags", "message"),
     [
