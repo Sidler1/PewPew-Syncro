@@ -50,6 +50,8 @@ from pewpew_syncro.tools import fail_message
 # The track is separated in parts of this length that overlap by this much; the overlap is crossfaded linearly.
 PART_SECONDS = 300.0
 OVERLAP_SECONDS = 5.0
+# The seam disagreement in dB (see seam_disagreement) is never lower than this: identical parts and silence give it.
+DISAGREEMENT_FLOOR_DB = -120.0
 # One video frame, the tolerance of the stem lengths, when the video's frame rate is unknown.
 DEFAULT_FRAME_SECONDS = 1 / 24
 # Bandit v2 works at 48 kHz and returns its stems at that rate (msst resamples only the input).
@@ -211,30 +213,62 @@ def join_stems(stems: dict[str, Any], model: str) -> dict[str, Any]:
     }
 
 
+def seam_disagreement(tail: Any, head: Any, mixed: Any, seam_s: float) -> dict[str, float]:
+    """How much the two versions of an overlap differ before they are crossfaded.
+
+    `tail` and `head` are the (frames, channels) overlap as the previous and the new part gave it, `mixed` the crossfaded
+    overlap that is written, `seam_s` the middle of the crossfade in seconds. `disagreement_db` is
+    10 * log10(energy(tail - head) / energy(mixed)), summed over all frames and channels in float64, so 0 dB means the
+    parts differ as much as the signal is loud and lower is better; identical parts and an overlap without energy give
+    `DISAGREEMENT_FLOOR_DB`, which is also the lowest value. `max_abs_diff` is the largest |tail - head| of any sample.
+    """
+    difference = np.subtract(tail, head, dtype=np.float64)
+    difference_energy = float(np.sum(difference * difference))
+    mixed_energy = float(np.sum(np.square(mixed, dtype=np.float64)))
+    if difference_energy <= 0 or mixed_energy <= 0:
+        decibel = DISAGREEMENT_FLOOR_DB
+    else:
+        decibel = max(DISAGREEMENT_FLOOR_DB, 10 * float(np.log10(difference_energy / mixed_energy)))
+    return {"seam_s": seam_s, "disagreement_db": decibel, "max_abs_diff": float(np.max(np.abs(difference)))}
+
+
 class CrossfadeWriter:
     """Appends consecutive overlapping parts of a stem to a WAV file, with a linear crossfade in each overlap.
 
     Only the last `overlap` frames of the previous part are held back; the output has as many frames as the parts
     cover together. Every part but the first and last must be longer than twice the overlap.
+
+    Before each overlap is mixed, the two versions of it (the held-back tail of the previous part and the head of the new
+    one) are compared and the result is appended to `seams`; the comparison does not touch what is written.
     """
 
     def __init__(self, path: Path, rate: int, channels: int, overlap: int) -> None:
         self._file = sf.SoundFile(path, "w", samplerate=rate, channels=channels, format="WAV", subtype="FLOAT")
+        self._rate = rate
         self._overlap = overlap
+        self._written = 0  # frames written to the file so far
         self._tail: Any = None
         # Weight of the new part: rises from 0 to 1 without reaching either end, so a seam has no level jump.
         self._ramp = ((np.arange(overlap, dtype=np.float32) + 1) / (overlap + 1))[:, None]
+        self.seams: list[dict[str, float]] = []
 
     def add(self, part: Any, last: bool) -> None:
         """Append `part`, a (frames, channels) array; the next part must start `overlap` frames before its end."""
         overlap = self._overlap
         if self._tail is not None:
-            self._file.write(self._tail * (1 - self._ramp) + part[:overlap] * self._ramp)
+            head = part[:overlap]
+            mixed = self._tail * (1 - self._ramp) + head * self._ramp
+            self.seams.append(seam_disagreement(self._tail, head, mixed, (self._written + overlap / 2) / self._rate))
+            self._write(mixed)
             part = part[overlap:]
         if not last:
             self._tail = part[-overlap:]
             part = part[:-overlap]
-        self._file.write(part)
+        self._write(part)
+
+    def _write(self, frames: Any) -> None:
+        self._file.write(frames)
+        self._written += len(frames)
 
     def close(self) -> None:
         self._file.close()
@@ -317,6 +351,14 @@ def separate(args: argparse.Namespace) -> SeparationStats:
         shutil.move(voice, args.voice_out)
     reserved, allocated = cuda_peaks_gib(torch)
     return SeparationStats(
+        seams={
+            name: [
+                {"seam_s": round(seam["seam_s"], 3), "disagreement_db": round(seam["disagreement_db"], 2),
+                 "max_abs_diff": round(seam["max_abs_diff"], 6)}
+                for seam in writer.seams
+            ]
+            for name, writer in writers.items()
+        },
         wall_seconds=round(time.monotonic() - began, 2),
         extract_seconds=round(modelling - extracting, 2),
         model_seconds=round(finished - modelling - mixing, 2),

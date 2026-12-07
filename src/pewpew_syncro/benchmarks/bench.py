@@ -888,7 +888,10 @@ def build_episode_report(
     if config.separate_voice:  # n/a (None) when the worker's figures were unreadable
         for result in results:
             stats = result.separation_stats
-            sections[result.name]["separation"] = None if stats is None else dataclasses.asdict(stats)
+            # The seams of the parts are left out when the worker gave none, so older figures read the same.
+            sections[result.name]["separation"] = None if stats is None else {
+                key: value for key, value in dataclasses.asdict(stats).items() if key != "seams" or value is not None
+            }
             sections[result.name]["separation_quality"] = result.separation_quality
     total = next(iter(sections.values()), None)
     return {
@@ -1068,7 +1071,29 @@ def _separation_table(sections: dict[str, dict[str, Any]]) -> str:
         if "separation" in section
     ]
     header = ["clip", "total s", "extract s", "model s", "mix s", "VRAM reserved GiB", "VRAM allocated GiB", "peak RAM GiB"]
-    return f"voice separation (worker process; VRAM n/a on the CPU)\n{format_table(header, rows)}"
+    return "\n".join([
+        f"voice separation (worker process; VRAM n/a on the CPU)\n{format_table(header, rows)}", *_seam_lines(sections),
+    ])
+
+
+def _seam_lines(sections: dict[str, dict[str, Any]]) -> list[str]:
+    """One `seams` line per episode for the background stem: the disagreement of the two parts at each join, in dB."""
+    lines = []
+    for name, section in sections.items():
+        seams = ((section.get("separation") or {}).get("seams") or {}).get("background")
+        if seams is None:
+            continue
+        if not seams:
+            lines.append(f"seams {name} (background): none, the track fits in one part")
+            continue
+        values = ", ".join(f"{seam['disagreement_db']:.1f}@{seam['seam_s']:.1f}s" for seam in seams)
+        worst = max(seams, key=lambda seam: seam["disagreement_db"])
+        lines.append(
+            f"seams {name} (background): {values} dB; max {worst['disagreement_db']:.1f} dB at {worst['seam_s']:.1f} s, "
+            f"max abs diff {max(seam['max_abs_diff'] for seam in seams):.4f} "
+            "(seam disagreement of the parts before the crossfade, -120 = floor: identical parts)"
+        )
+    return lines
 
 
 def _separation_quality_table(sections: dict[str, dict[str, Any]]) -> str:
