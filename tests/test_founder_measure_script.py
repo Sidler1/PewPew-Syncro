@@ -56,8 +56,8 @@ if [[ -n "$FAKE_FAIL" && " $* " == *"$FAKE_FAIL"* ]]; then
   echo "===== END REPORT ====="
   echo "Traceback (most recent call last):" >&2
   echo '  File "bench.py", line 1, in run' >&2
-  echo "RuntimeError: GPU went away" >&2
-  exit 1
+  echo "${FAKE_FAIL_LINE:-RuntimeError: GPU went away}" >&2
+  exit "${FAKE_FAIL_CODE:-1}"
 fi
 if [[ -n "$FAKE_NO_BLOCK" && " $* " == *"$FAKE_NO_BLOCK"* ]]; then
   echo "nothing to report"
@@ -308,6 +308,69 @@ def test_one_failing_part_does_not_stop_the_others_and_the_summary_names_its_err
     assert f"bench_asr-split-on-run2_{DATE}.md" in names or f"bench_split-on-run2_{DATE}.md" in names  # the last part still ran
     # the failed run's block is kept too: it says CRASHED
     assert "status: CRASHED" in (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_vad-off_{DATE}.md").read_text(encoding="utf-8")
+
+
+def summary_file(tmp_path: Path, suffix: str = "") -> str:
+    path = tmp_path / "repo" / "docs" / "benchmarks" / f"bench_run-summary_{DATE}{suffix}.md"
+    return path.read_text(encoding="utf-8")
+
+
+def summary_row(text: str, part: str) -> list[str]:
+    (row,) = [line for line in text.splitlines() if line.startswith(f"| {part} |")]
+    return [cell.strip() for cell in row.strip("|").split(" | ")]
+
+
+def test_a_run_without_episode_prints_not_run_before_the_paste_block_and_the_summary_file_lists_it(tmp_path):
+    done = run_script(tmp_path)
+
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    (not_run,) = [line for line in lines if line.startswith("separation-episode NOT RUN:")]
+    assert "--episode FILE" in not_run
+    assert done.stdout.index(not_run) < done.stdout.index("Paste everything between")
+    assert done.stdout.index(not_run) < done.stdout.index("----- bench_separation_")
+    assert "FAILED" not in done.stdout
+    row = summary_row(summary_file(tmp_path), "separation-episode")
+    assert row[1] == "skipped" and row[2] == "-" and "--episode FILE" in row[3]
+    assert summary_row(summary_file(tmp_path), "batch-spread")[1] == "ok"
+    assert f"docs/benchmarks/bench_run-summary_{DATE}.md" in done.stdout[done.stdout.index("Files written"):]
+
+
+def test_a_failed_part_shows_its_exit_code_and_last_error_line_in_the_output_and_the_summary_file(tmp_path):
+    error = "CudaError: out of memory on device 0"
+    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_FAIL="--no-vad", FAKE_FAIL_CODE="3", FAKE_FAIL_LINE=error)
+
+    assert done.returncode == 1
+    line = f"vad-on-off-gpu FAILED (exit 3): {error}"
+    assert line in done.stdout.splitlines()
+    assert done.stdout.index(line) < done.stdout.index("Paste everything between")
+    assert "NOT RUN" not in done.stdout
+    text = summary_file(tmp_path)
+    row = summary_row(text, "vad-on-off-gpu")
+    assert row[1] == "failed" and row[2] == "3" and row[4] == error
+    for part in DEFAULT_FILES:  # the other parts still ran
+        if part != "vad-on-off-gpu":
+            assert summary_row(text, part)[1] == "ok", part
+    assert summary_row(text, "episode-merge-gap-3")[1] == "not run"
+
+
+def test_the_summary_file_does_not_overwrite_an_earlier_one(tmp_path):
+    first = run_script(tmp_path, "--only", "batch-spread")
+    assert first.returncode == 0
+    old = tmp_path / "repo" / "docs" / "benchmarks" / f"bench_run-summary_{DATE}.md"
+    old.write_text("an earlier committed summary\n", encoding="utf-8")
+
+    again = subprocess.run(
+        [BASH, "scripts/founder-measure.sh", "--only", "batch-spread"], cwd=tmp_path / "repo", capture_output=True, text=True,
+        check=False,
+        env={"PATH": sanitized_path_again(tmp_path), "HOME": str(tmp_path / "home" / "alice"), "CALLS": str(tmp_path / "calls.log"),
+             "SEPARATION_EXTRA": "rocm", "FOUNDER_MEASURE_DATE": DATE, "SKIP_SETUP": "1"},
+    )
+
+    assert again.returncode == 0, again.stderr
+    assert old.read_text(encoding="utf-8") == "an earlier committed summary\n"
+    assert summary_row(summary_file(tmp_path, "_2"), "batch-spread")[1] == "ok"
+    assert f"bench_run-summary_{DATE}_2.md" in again.stdout
 
 
 def test_every_part_can_fail_without_stopping_the_next(tmp_path):
