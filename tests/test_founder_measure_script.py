@@ -75,6 +75,10 @@ echo "===== END REPORT ====="
 
 FAKE_FETCH = """#!/usr/bin/env bash
 echo "fetch $(basename "$0") $*" >>"$CALLS"
+if [[ -n "$FAKE_FETCH_FAIL" && "$*" == *"$FAKE_FETCH_FAIL"* ]]; then
+  echo "Error: the download of the weights failed" >&2
+  exit 1
+fi
 """
 
 FAKE_OLLAMA = """#!/usr/bin/env bash
@@ -105,6 +109,7 @@ if [[ " $* " == *" --episode "* ]]; then
 fi
 mode=clips
 [[ " $* " == *" --episode-only "* ]] && mode=episode
+[[ " $* " == *" --separation-model bandit-v2-multi "* ]] && mode=bandit-v2
 if [[ -n "$FAKE_SEPARATION_EXIT" && ( -z "$FAKE_SEPARATION_FAIL_ON" || "$FAKE_SEPARATION_FAIL_ON" == "$mode" ) ]]; then
   echo "Error: the $mode run exited with 1 (a step failed or the run crashed)" >&2
   exit "$FAKE_SEPARATION_EXIT"
@@ -202,6 +207,7 @@ def doc_part_ids() -> list[str]:
 # Every mode the script names a file after, by part, as docs/benchmarks/open-measurements.md describes the runs.
 DEFAULT_FILES = {
     "separation-clips": ["bench_separation_"],
+    "separation-clips-bandit-v2": ["bench_separation-bandit-v2_"],
     "regression-baseline": ["bench_fast_best_"],
     "vad-on-off-gpu": ["bench_vad-on_", "bench_vad-off_"],
     "vad-merge-gap-gpu": ["bench_vad-merge-gap-0_", "bench_vad-merge-gap-1_", "bench_vad-merge-gap-30_"],
@@ -238,9 +244,13 @@ def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
     assert not any(name.endswith(".json") and "separation" not in name for name in names)  # JSON only for episode runs
     # separation-episode is its own invocation of scripts/bench-separation.sh, after the clip one, with its own files
     assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
-    assert calls_of(tmp_path, "separation") == ["separation", "separation --episode-only --episode episode.mkv"]
+    assert calls_of(tmp_path, "separation") == [
+        "separation",
+        "separation --separation-model bandit-v2-multi",
+        "separation --episode-only --episode episode.mkv",
+    ]
     assert f"bench_separation-episode_{DATE}.md" in names and f"bench_separation-episode_{DATE}.json" in names
-    assert f"bench_separation_{DATE}.json" not in names
+    assert f"bench_separation_{DATE}.json" not in names and f"bench_separation-bandit-v2_{DATE}.json" not in names
     # the part on hold is not run by default
     assert not any("episode-merge-gap-3" in call for call in calls_of(tmp_path, "bench"))
     assert "episode-merge-gap-3" in done.stdout and "not run" in summary_line(done, "episode-merge-gap-3")
@@ -398,6 +408,93 @@ def test_a_failed_pull_fails_the_part_and_skips_only_its_own_runs(tmp_path):
     assert re.search(r"^  failed\s+translation-12b-quants\s.*Error: pull model manifest", done.stdout, re.MULTILINE)
     assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
     assert not any("translategemma-12b-it-i1-GGUF" in call for call in calls_of(tmp_path, "bench"))  # no run without its model
+
+
+BANDIT_V2_CALL = "separation --separation-model bandit-v2-multi"
+
+
+def test_the_bandit_v2_part_alone_runs_the_clip_bench_with_the_model_and_saves_its_own_file(tmp_path):
+    done = run_script(tmp_path, "--only", "separation-clips-bandit-v2")
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL]  # nothing else pending: only this bench, no --episode
+    assert re.search(r"^  ok\s+separation-clips-bandit-v2\s", done.stdout, re.MULTILINE)
+    assert re.search(r"^  not run\s+separation-clips\s", done.stdout, re.MULTILINE)
+    names = kept(tmp_path)
+    assert f"bench_separation-bandit-v2_{DATE}.md" in names
+    assert f"bench_separation_{DATE}.md" not in names  # the BandIt Plus file is not written by this part
+    block = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_separation-bandit-v2_{DATE}.md").read_text(encoding="utf-8")
+    assert "separation args: --separation-model bandit-v2-multi" in block
+
+
+def test_the_bandit_v2_weights_are_fetched_in_the_setup_only_when_its_part_is_selected(tmp_path):
+    done = run_script(tmp_path, "--only", "separation-clips-bandit-v2")
+
+    assert done.returncode == 0, done.stderr
+    fetches = calls_of(tmp_path, "fetch")
+    assert "fetch pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation" in fetches
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    fetch_at = lines.index("fetch pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation")
+    assert fetch_at < lines.index(BANDIT_V2_CALL)  # before the bench that needs the weights
+
+    other = run_script(tmp_path / "other", "--only", "batch-spread")
+    assert other.returncode == 0, other.stderr
+    assert not [call for call in calls_of(tmp_path / "other", "fetch") if "bandit-v2" in call]
+
+    skipped = run_script(tmp_path / "skipped", "--only", "separation-clips-bandit-v2", SKIP_SETUP="1")
+    assert skipped.returncode == 0, skipped.stderr
+    assert calls_of(tmp_path / "skipped", "fetch") == []
+
+
+def test_a_failing_bandit_v2_part_has_its_own_status_and_does_not_stop_the_others(tmp_path):
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", "separation-clips,separation-clips-bandit-v2,separation-episode",
+        FAKE_SEPARATION_EXIT="3", FAKE_SEPARATION_FAIL_ON="bandit-v2",
+    )
+
+    assert done.returncode == 1
+    assert re.search(
+        r"^  failed\s+separation-clips-bandit-v2\s.*Error: the bandit-v2 run exited with 1", done.stdout, re.MULTILINE
+    )
+    assert any(
+        line.startswith("separation-clips-bandit-v2 FAILED (exit 3): Error: the bandit-v2 run exited with 1")
+        for line in done.stdout.splitlines()
+    )
+    assert re.search(r"^  ok\s+separation-clips\s", done.stdout, re.MULTILINE)
+    assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
+    assert "separation-clips FAILED" not in done.stdout and "separation-episode FAILED" not in done.stdout
+    text = summary_file(tmp_path)
+    assert summary_row(text, "separation-clips-bandit-v2")[1] == "failed"
+    assert summary_row(text, "separation-clips")[1] == "ok"
+    assert summary_row(text, "separation-episode")[1] == "ok"
+    assert f"bench_separation_{DATE}.md" in kept(tmp_path) and f"bench_separation-episode_{DATE}.md" in kept(tmp_path)
+
+
+def test_a_failed_bandit_v2_fetch_is_a_setup_failure_and_the_other_parts_still_run(tmp_path):
+    done = run_script(tmp_path, "--only", "separation-clips-bandit-v2,batch-spread", FAKE_FETCH_FAIL="bandit-v2-multi")
+
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL]  # the part ran all the same (the real bench says what is missing)
+    assert "Setup steps that failed" in done.stdout and "fetch-bandit-v2: Error: the download of the weights failed" in done.stdout
+
+
+def test_the_bandit_v2_part_needs_the_dbz_clip_and_is_skipped_without_it(tmp_path):
+    done = run_script(tmp_path, "--only", "separation-clips-bandit-v2", dbz=False)
+
+    assert done.returncode == 0, done.stderr
+    assert "separation-clips-bandit-v2 NOT RUN: needs the dbz clip" in done.stdout
+    assert "skipped" in summary_line(done, "separation-clips-bandit-v2")
+    assert calls_of(tmp_path, "separation") == []
+    assert not [name for name in kept(tmp_path) if "bandit-v2" in name]
+
+
+def test_a_plain_run_runs_the_bandit_v2_part_once_after_the_clip_part(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    calls = calls_of(tmp_path, "separation")
+    assert calls.count(BANDIT_V2_CALL) == 1
+    assert calls.index("separation") < calls.index(BANDIT_V2_CALL)
 
 
 def test_missing_inputs_skip_the_parts_with_the_reason(tmp_path):
@@ -661,3 +758,15 @@ def test_the_script_is_valid_bash_and_passes_shellcheck_when_it_is_installed():
         pytest.skip("shellcheck is not installed")
     done = subprocess.run([shellcheck, str(SCRIPT)], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stdout
+
+
+def test_the_open_measurements_page_lists_the_bandit_v2_part_as_open_with_its_command_file_and_expectation():
+    text = DOC.read_text(encoding="utf-8")
+    start = text.index("### `separation-clips-bandit-v2`")
+    section = text[start : text.index("\n### ", start + 1)]
+
+    assert "scripts/bench-separation.sh --separation-model bandit-v2-multi" in section
+    assert "bench_separation-bandit-v2_<date>.md" in section
+    assert "needs dbz" in section and "Vegeta-Vs-Goku.mp4" in section
+    assert "below 0.5" in section and "about 1 GiB" in section
+    assert "- **Status.** open." in section
