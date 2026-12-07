@@ -333,7 +333,7 @@ def test_the_report_and_json_have_the_separation_stats_with_separate_voice(separ
     assert report["settings"]["separate_voice"] is True
     assert report["total"]["separation"] == SEPARATION_STATS
     assert report["clips"]["ep01"]["separation"] == SEPARATION_STATS
-    assert list(report["total"]["steps"]) == [*STEPS, "separate_voice"]
+    assert list(report["total"]["steps"]) == [*STEPS, "separate_voice", "add_background_track"]
     saved = json.loads((episode.parent / "out.json").read_text(encoding="utf-8"))
     assert saved["total"]["separation"] == SEPARATION_STATS
     rows = [line.split() for line in out.splitlines()]
