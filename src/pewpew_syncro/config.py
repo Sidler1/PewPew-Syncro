@@ -68,6 +68,8 @@ class Config:
     vad_min_speech_ms: int = 250
     # Speech spans at most this many seconds apart are decoded as one window, 0 = off.
     vad_merge_gap_s: float = 1.0
+    # Opt-in: a second Silero pass at this lower threshold decodes the spans the first pass missed, None = off.
+    vad_rescue_threshold: float | None = None
     ollama_host: str = field(default_factory=_default_ollama_host)
     # "cuda" also selects the ROCm build of PyTorch.
     device: str = "cuda"
@@ -115,6 +117,11 @@ class Config:
             raise ValueError("vad_min_speech_ms must not be negative.")
         if not self.vad_merge_gap_s >= 0:  # also rejects NaN
             raise ValueError("vad_merge_gap_s must not be negative.")
+        if self.vad_rescue_threshold is not None:
+            if not 0 < self.vad_rescue_threshold < self.vad_threshold:
+                raise ValueError("vad_rescue_threshold must be above 0 and below vad_threshold.")
+            if not self.vad:
+                raise ValueError("vad_rescue_threshold needs the VAD (vad).")
         if self.separation_extra is not None and self.separation_extra not in SEPARATION_EXTRAS:
             raise ValueError(
                 f"Unknown separation_extra '{self.separation_extra}'; choose one of: {', '.join(SEPARATION_EXTRAS)}."
