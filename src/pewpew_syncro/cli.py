@@ -12,6 +12,7 @@ from pewpew_syncro.config import (
     DEFAULT_PRESET,
     PRESETS,
     SEPARATION_EXTRAS,
+    SEPARATION_MODELS,
     TRANSLATION_CONTEXT_MODES,
     Config,
 )
@@ -133,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="extra of the separation environment (default: from the installed torch)",
     )
     parser.add_argument(
+        "--separation-model", choices=SEPARATION_MODELS, default=Config(input_video=Path()).separation_model,
+        help="model of --separate-voice; bandit-v2-multi needs its weights fetched first, see "
+        "`pewpew-syncro-fetch-models --separation-model` (default: %(default)s)",
+    )
+    parser.add_argument(
         "--import-characters", type=Path, metavar="FILE",
         help="add the characters of a TSV, CSV or JSON file to --series as pending suggestions, then exit",
     )
@@ -169,6 +175,7 @@ def config_from_args(args: argparse.Namespace) -> Config:
         vad_merge_gap_s=args.vad_merge_gap_s,
         separate_voice=args.separate_voice,
         separation_extra=args.separation_extra,
+        separation_model=args.separation_model,
         **series,
         **model_options(args),
     )

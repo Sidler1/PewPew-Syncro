@@ -148,6 +148,33 @@ def test_without_episode_there_is_no_episode_run_and_the_output_is_the_clip_bloc
     assert done.stdout.rstrip().endswith("Result JSON: " + re.search(r"Result JSON: (\S+)", done.stdout).group(1))
 
 
+def test_a_separation_model_reaches_the_clip_bench_and_the_episode_run_and_is_named_in_the_block(tmp_path):
+    done = run_script(tmp_path, "--separation-model", "bandit-v2-multi", "--episode", "episode.mkv", "--clips", "humanity-balloons-1937")
+
+    assert done.returncode == 0, done.stderr
+    clip_call, episode_call = calls_of(tmp_path, "bench")
+    assert "--separation-model bandit-v2-multi" in clip_call and "--clips humanity-balloons-1937" in clip_call
+    assert "--separation-model bandit-v2-multi" in episode_call and "--separate-voice" in episode_call
+    assert "--separation-extra cpu --separation-model bandit-v2-multi" in done.stdout  # the "Episode run:" line names it
+
+
+def test_the_equals_form_of_the_separation_model_also_reaches_the_episode_run(tmp_path):
+    done = run_script(tmp_path, "--separation-model=bandit-v2-multi", "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    clip_call, episode_call = calls_of(tmp_path, "bench")
+    assert "--separation-model=bandit-v2-multi" in clip_call
+    assert "--separation-model bandit-v2-multi" in episode_call
+
+
+def test_without_a_separation_model_no_model_option_is_added_anywhere(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--clips", "humanity-balloons-1937")
+
+    assert done.returncode == 0, done.stderr
+    assert not [call for call in calls_of(tmp_path, "bench") if "--separation-model" in call]
+    assert "--separation-model" not in done.stdout
+
+
 def test_with_episode_the_episode_run_has_separate_voice_and_the_same_extra_and_is_appended_to_the_block(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv", "--clips", "humanity-balloons-1937")
 

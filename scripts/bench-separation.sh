@@ -5,7 +5,9 @@
 #   scripts/bench-separation.sh --episode-only --episode FILE
 #
 # Any argument but --episode is passed on to `pewpew-syncro-bench --separation` (for example --clips NAME ...); the
-# clip fetch is then limited to those clips.
+# clip fetch is then limited to those clips. `--separation-model bandit-v2-multi` is passed on like that (the weights have
+# to be fetched first: `pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation`) and, with
+# --episode, also to the episode run, so both runs use the same model. Without it nothing changes (BandIt Plus).
 # With --episode FILE the script also runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best` after the clip
 # bench (same separation extra; one run, preset best only: the separation does not depend on the preset), appends its report block to the one block to paste and cuts two 20 s excerpts of the
 # episode's background stem, centred on the first two part seams (from the worker's part and overlap defaults).
@@ -55,6 +57,21 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+# The model of the clip bench is the model of the episode run too (default: none given, the bench's own default).
+model_flags=()
+model_shown=""
+for ((i = 0; i < ${#clip_args[@]}; i++)); do
+  case "${clip_args[i]}" in
+    --separation-model)
+      [[ $((i + 1)) -lt ${#clip_args[@]} ]] || fail "--separation-model needs a model: --separation-model MODEL"
+      model_flags=(--separation-model "${clip_args[i + 1]}")
+      ;;
+    --separation-model=*) model_flags=(--separation-model "${clip_args[i]#--separation-model=}") ;;
+  esac
+done
+if [[ "${#model_flags[@]}" -gt 0 ]]; then
+  model_shown=" ${model_flags[*]}"
+fi
 if [[ "$episode_only" == 1 ]]; then
   [[ -n "$episode" ]] || fail "--episode-only needs the episode file: --episode-only --episode FILE"
   [[ "${#clip_args[@]}" -eq 0 ]] || fail "--episode-only runs no clip bench, so it takes no other argument (got: ${clip_args[*]})"
@@ -154,10 +171,10 @@ if [[ -n "$episode" ]]; then
   echo "== $episode_step/$steps pewpew-syncro-bench --episode $episode --separate-voice --preset best (this takes a while)" >&2
   episode_block="$run_dir/episode-report-block.txt"
   uv run "${app_flags[@]}" pewpew-syncro-bench --episode "$episode" --separate-voice --preset best \
-    --separation-extra "$separation_extra" --output "$run_dir/episode.json" >"$episode_block" || episode_status=$?
+    --separation-extra "$separation_extra" ${model_flags[@]+"${model_flags[@]}"} --output "$run_dir/episode.json" >"$episode_block" || episode_status=$?
   {
     echo
-    echo "Episode run: pewpew-syncro-bench --episode $episode_shown --separate-voice --preset best --separation-extra $separation_extra"
+    echo "Episode run: pewpew-syncro-bench --episode $episode_shown --separate-voice --preset best --separation-extra $separation_extra$model_shown"
     cat "$episode_block"
     if [[ "$episode_status" -ne 0 ]]; then
       echo "The episode run exited with $episode_status: a step failed or the run crashed; see the block above."

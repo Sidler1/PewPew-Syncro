@@ -1,4 +1,6 @@
-"""Opt-in voice separation: the source-language audio track as a voice stem and a background stem (BandIt Plus).
+"""Opt-in voice separation: the source-language audio track as a voice stem and a background stem.
+
+The model is BandIt Plus, or with `--separation-model bandit-v2-multi` Bandit v2 `multi` (speech, music, effects).
 
 msst needs torch below 2.12 while the app's extras use torch 2.15, so the two cannot share an environment. The model
 runs in a worker process (separation_worker.py) of its own uv environment, `.venv-separation` in the repository
@@ -21,7 +23,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from pewpew_syncro.config import Config
+from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, Config
 from pewpew_syncro.steps.base import PipelineContext, SeparationStats
 from pewpew_syncro.steps.ffmpeg import stderr_tail
 from pewpew_syncro.tools import ToolError, check_ffmpeg, fail_message
@@ -36,6 +38,27 @@ MODEL_SHA256 = {
     CHECKPOINT: "c48284779f7d1258a6527d3aaa18a532d45c1f506e2dcc25d5ab179a8c5e2573",
     CONFIG: "c62d316a8ac066b78120f648665b81d33b507d25e2d9096f048ccc1bd91b1a78",
 }
+# Bandit v2 `multi` (docs/research/voice-separation-trial.md): the Lightning checkpoint from Zenodo and its config at a pinned
+# commit of the MSST repo. Both SHA-256 were computed on 2026-12-07 (Zenodo publishes only an MD5).
+V2_MODEL = "bandit-v2-multi"
+V2_CHECKPOINT = "checkpoint-multi.ckpt"
+V2_CONFIG = "config_dnr_bandit_v2_mus64.yaml"
+V2_MODEL_ONLY = "checkpoint-multi.model-only.ckpt"  # made from V2_CHECKPOINT by the worker, see separation_worker.py
+V2_URLS = {
+    V2_CHECKPOINT: "https://zenodo.org/api/records/12701995/files/checkpoint-multi.ckpt/content",
+    V2_CONFIG: "https://raw.githubusercontent.com/ZFTurbo/Music-Source-Separation-Training/"
+    "4918d9810e4b4238b98c00046c3f3f9169e0d246/configs/config_dnr_bandit_v2_mus64.yaml",
+}
+V2_SHA256 = {
+    V2_CHECKPOINT: "abcfccf65446752a057f4a302c941479a54b7560ebf8d7bca039d2ea98e64cfc",
+    V2_CONFIG: "b7062645d3fcd996b2f6da6119775100faf3c5c91f7d048fe8f6d1a1f1453232",
+}
+# The hosts each model's files come from, named in the message of a failed download.
+MODEL_HOSTS = {
+    DEFAULT_SEPARATION_MODEL: "github.com and release-assets.githubusercontent.com",
+    V2_MODEL: "zenodo.org and raw.githubusercontent.com",
+}
+FETCH_COMMAND = "uv run pewpew-syncro-fetch-models --separation-model {model} --only-separation"
 ENV_NAME = ".venv-separation"
 ENV_DIR = Path(__file__).resolve().parents[2] / ENV_NAME
 WORKER_MODULE = "pewpew_syncro.separation_worker"
@@ -47,10 +70,17 @@ class SeparationError(ToolError):
     """The voice separation is not installed or failed."""
 
 
-def model_dir() -> Path:
-    """The folder of the model files, in the user's cache."""
+def model_dir(model: str = DEFAULT_SEPARATION_MODEL) -> Path:
+    """The folder of the model files, in the user's cache; each model has its own folder next to the other's."""
     cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-    return Path(cache) / "pewpew-syncro" / "bandit-plus"
+    return Path(cache) / "pewpew-syncro" / ("bandit-plus" if model == DEFAULT_SEPARATION_MODEL else model)
+
+
+def model_files(model: str = DEFAULT_SEPARATION_MODEL) -> dict[str, tuple[str, str]]:
+    """The files the model needs: name -> (URL, SHA-256)."""
+    if model == V2_MODEL:
+        return {name: (V2_URLS[name], V2_SHA256[name]) for name in V2_URLS}
+    return {name: (f"{RELEASE_URL}/{name}", sha) for name, sha in MODEL_SHA256.items()}
 
 
 def detect_extra() -> str:
@@ -92,12 +122,11 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _download(name: str, target: Path) -> None:
+def _download(name: str, target: Path, url: str, expected: str, hosts: str) -> None:
     """Download one model file and move it to `target` only when its SHA-256 matches; never leave a corrupt file."""
     part = target.with_name(target.name + ".part")
     digest = hashlib.sha256()
     try:
-        url = f"{RELEASE_URL}/{name}"
         with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response, part.open("wb") as out:
             while chunk := response.read(CHUNK_BYTES):
                 digest.update(chunk)
@@ -106,31 +135,54 @@ def _download(name: str, target: Path) -> None:
         part.unlink(missing_ok=True)
         raise SeparationError(fail_message(
             f"Could not download the voice separation file {name} ({err}).",
-            "check the network connection (github.com and release-assets.githubusercontent.com must be reachable) "
-            "and run again.",
+            f"check the network connection ({hosts} must be reachable) and run again.",
         )) from err
-    if digest.hexdigest() != MODEL_SHA256[name]:
+    if digest.hexdigest() != expected:
         part.unlink(missing_ok=True)
         raise SeparationError(fail_message(
             f"The downloaded voice separation file {name} is corrupt: SHA-256 {digest.hexdigest()}, "
-            f"expected {MODEL_SHA256[name]}. The file was not kept.",
+            f"expected {expected}. The file was not kept.",
             "run again; if it repeats, the file at the source has changed.",
         ))
     os.replace(part, target)
 
 
-def ensure_models() -> Path:
-    """Fetch the checkpoint and the config on first use, check their SHA-256, and return their folder."""
-    folder = model_dir()
+def ensure_models(model: str = DEFAULT_SEPARATION_MODEL) -> Path:
+    """Fetch the checkpoint and the config of `model` on first use, check their SHA-256, and return their folder.
+
+    Only the files of this model are fetched; the other model's folder is left alone.
+    """
+    folder = model_dir(model)
     folder.mkdir(parents=True, exist_ok=True)
-    for name, expected in MODEL_SHA256.items():
+    for name, (url, expected) in model_files(model).items():
         target = folder / name
         if target.is_file():
             if _sha256(target) == expected:
                 continue
             target.unlink()  # a corrupt file from an earlier run
-        _download(name, target)
+        _download(name, target, url, expected, MODEL_HOSTS[model])
     return folder
+
+
+def missing_models(model: str) -> list[str]:
+    """The names of the files of `model` that are absent or fail their SHA-256; nothing is fetched."""
+    folder = model_dir(model)
+    return [
+        name for name, (_, expected) in model_files(model).items()
+        if not (folder / name).is_file() or _sha256(folder / name) != expected
+    ]
+
+
+def require_models(model: str) -> Path:
+    """The folder of the weights of `model`, which must be fetched already: the opt-in model is never fetched on the fly."""
+    if missing := missing_models(model):
+        raise SeparationError(fail_message(
+            f"The weights of the separation model {model} are missing or corrupt in {model_dir(model)}: "
+            f"{', '.join(missing)}.",
+            f"fetch and verify them with `{FETCH_COMMAND.format(model=model)}` "
+            f"(downloads from {MODEL_HOSTS[model]}), then run again.",
+        ))
+    return model_dir(model)
 
 
 def check_separation(config: Config) -> None:
@@ -142,7 +194,10 @@ def check_separation(config: Config) -> None:
             f"in the repository root run `{install_command(extra)}`; msst needs torch below 2.12, "
             "so the separation has its own environment next to the app's one.",
         ))
-    ensure_models()
+    if config.separation_model == DEFAULT_SEPARATION_MODEL:
+        ensure_models()
+    else:
+        require_models(config.separation_model)
 
 
 def read_stats(stdout: str) -> SeparationStats | None:
@@ -202,7 +257,8 @@ class SeparateVoice:
     def run(self, context: PipelineContext) -> PipelineContext:
         config = context.config
         extra = config.separation_extra or detect_extra()
-        folder = ensure_models()
+        model = config.separation_model
+        folder = ensure_models() if model == DEFAULT_SEPARATION_MODEL else require_models(model)
         ffmpeg = check_ffmpeg()
         config.output_dir.mkdir(parents=True, exist_ok=True)
         for stem in (config.voice_path, config.background_path):
@@ -212,6 +268,7 @@ class SeparateVoice:
             "--language", config.source_lang, "--ffmpeg", ffmpeg, "--model-dir", str(folder),
             "--voice-out", str(config.voice_path), "--background-out", str(config.background_path),
             *(["--cpu"] if extra == "cpu" else []),
+            *([] if model == DEFAULT_SEPARATION_MODEL else ["--separation-model", model]),  # the default adds nothing
             *self.worker_args,
         ]
         try:

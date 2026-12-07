@@ -10,7 +10,8 @@
 #   --episode FILE   the whole episode for separation-episode (and episode-merge-gap-3, which is on hold). separation-episode
 #                    runs scripts/bench-separation.sh --episode-only --episode FILE: no clip bench, unless separation-clips
 #                    is selected too, which runs once on its own without --episode.
-#   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet
+#   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet (the part
+#                    separation-clips-bandit-v2 needs it: it measures the same six clips as separation-clips)
 #   --only IDS       run only these parts (also a part that is on hold)
 #   --skip IDS       leave these parts out
 #   --include-hold   also run the parts that are on hold (episode-merge-gap-3)
@@ -48,11 +49,14 @@ log() { echo "$*" >&2; }
 # mode   the <mode> of the file name; - for none
 # command  words split at spaces. A first word pewpew-* runs as `uv run [--extra X] ...`, other words run as they are.
 #        {OUT} is the --output file (benchmarks/results/founder-measure/<time>/<mode>.json), {EPISODE} the --episode
-#        file. separation-clips and separation-episode are two invocations of scripts/bench-separation.sh, each with its
-#        own status and files: the clips one without --episode, the episode one with --episode-only (no clip bench).
+#        file. separation-clips, separation-clips-bandit-v2 and separation-episode are three invocations of
+#        scripts/bench-separation.sh, each with its own status and files: the clips one without --episode, the same
+#        clips with --separation-model bandit-v2-multi (file bench_separation-bandit-v2_<date>.md), the episode one
+#        with --episode-only (no clip bench).
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
   "separation-clips|separation|-|block|separation|scripts/bench-separation.sh"
+  "separation-clips-bandit-v2|separation|dbz|block|separation-bandit-v2|scripts/bench-separation.sh --separation-model bandit-v2-multi"
   "separation-episode|separation|episode|block+json|separation-episode|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
   "regression-baseline|regression|dbz|block|fast_best|pewpew-syncro-bench --preset fast best --output {OUT}"
   "vad-on-off-gpu|backlog|dbz|none|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
@@ -333,6 +337,10 @@ else
     setup_failures+=("ollama pull: ollama is not installed or not on the PATH")
     log "ollama is not on the PATH: the parts that translate will fail"
   fi
+  if selected separation-clips-bandit-v2; then
+    log "== Setup (for the part separation-clips-bandit-v2) Bandit v2 multi weights"
+    setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
+  fi
 fi
 
 # ---- the local-only clip --------------------------------------------------------------------------------------------
@@ -448,7 +456,7 @@ run_part() { # run_part ID
     runs=$((runs + 1))
     run_command "$mode" "${words[@]}"
     local block_file="$out_dir/$mode.block" json_file=""
-    if [[ "$id" == separation-clips || "$id" == separation-episode ]]; then
+    if [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode ]]; then
       # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
       local saved_as
       saved_as="$(sed -n 's/^The block is also saved as //p' "$run_out" | head -n 1)"
