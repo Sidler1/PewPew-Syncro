@@ -45,11 +45,13 @@ FAKE_BENCH = """#!/usr/bin/env bash
 echo "bench $*" >>"$CALLS"
 output=""
 episode=""
+presets=()
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in
     --output) output="${args[i + 1]}" ;;
     --episode) episode="${args[i + 1]}" ;;
+    --preset) presets+=("${args[i + 1]}") ;;
   esac
 done
 if [[ -n "$episode" ]]; then
@@ -57,7 +59,8 @@ if [[ -n "$episode" ]]; then
   echo "step table: separate_voice worker 1.0 s peak VRAM 1.0 GiB"
   stem="$(basename "$episode")"
   stem="${stem%.*}"
-  for preset in fast best; do
+  [[ "${#presets[@]}" -gt 0 ]] || presets=(fast best) # like the real bench: without --preset an episode runs both
+  for preset in "${presets[@]}"; do
     mkdir -p "${output%.json}-$preset"
     [[ -n "$FAKE_NO_STEM" ]] || cat "$FAKE_STEM" >"${output%.json}-$preset/$stem.ja.background.wav"
   done
@@ -165,6 +168,23 @@ def test_with_episode_the_episode_run_has_separate_voice_and_the_same_extra_and_
 def excerpt_files(tmp_path: Path) -> list[Path]:
     folder = tmp_path / "repo" / "benchmarks" / "results" / "separation"
     return sorted(folder.glob("*/excerpts/episode.background_seam*.wav"))
+
+
+def test_the_episode_run_is_for_the_preset_best_only_and_its_stem_gives_the_excerpts(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", duration=700.0)
+
+    assert done.returncode == 0, done.stderr
+    (episode_call,) = [call for call in calls_of(tmp_path, "bench") if "--episode" in call]
+    words = episode_call.split()
+    assert [words[i + 1] for i, word in enumerate(words) if word == "--preset"] == ["best"]  # one preset, no other
+    assert "fast" not in words
+    run_dir = next((tmp_path / "repo" / "benchmarks" / "results" / "separation").iterdir())
+    assert (run_dir / "episode-best" / "episode.ja.background.wav").is_file()
+    assert not (run_dir / "episode-fast").exists()  # the fake bench ran no fast preset, so none was separated
+    assert len(excerpt_files(tmp_path)) == 2  # cut from the stem of the best run
+    assert "episode-fast" not in done.stdout and "episode-fast" not in done.stderr
+    assert "Result JSON: benchmarks/results/separation/" in done.stdout
+    assert re.search(r"Episode run: pewpew-syncro-bench --episode episode\.mkv --separate-voice --preset best ", done.stdout)
 
 
 def test_the_test_path_has_no_system_ffmpeg_or_ffprobe(tmp_path):
