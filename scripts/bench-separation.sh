@@ -5,8 +5,8 @@
 #
 # Any argument but --episode is passed on to `pewpew-syncro-bench --separation` (for example --clips NAME ...); the
 # clip fetch is then limited to those clips.
-# With --episode FILE the script also runs `pewpew-syncro-bench --episode FILE --separate-voice` after the clip bench
-# (same separation extra), appends its report block to the one block to paste and cuts two 20 s excerpts of the
+# With --episode FILE the script also runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best` after the clip
+# bench (same separation extra; one run, preset best only: the separation does not depend on the preset), appends its report block to the one block to paste and cuts two 20 s excerpts of the
 # episode's background stem, centred on the first two part seams (from the worker's part and overlap defaults).
 # Variables, all optional:
 #   SEPARATION_EXTRA  rocm (default), cuda or cpu: the extra of the separation environment (separation-<extra>)
@@ -128,13 +128,13 @@ excerpts=()
 excerpt_notes=()
 excerpt_failed=0
 if [[ -n "$episode" ]]; then
-  echo "== 5/$steps pewpew-syncro-bench --episode $episode --separate-voice (presets fast and best, this takes a while)" >&2
+  echo "== 5/$steps pewpew-syncro-bench --episode $episode --separate-voice --preset best (this takes a while)" >&2
   episode_block="$run_dir/episode-report-block.txt"
-  uv run "${app_flags[@]}" pewpew-syncro-bench --episode "$episode" --separate-voice \
+  uv run "${app_flags[@]}" pewpew-syncro-bench --episode "$episode" --separate-voice --preset best \
     --separation-extra "$separation_extra" --output "$run_dir/episode.json" >"$episode_block" || episode_status=$?
   {
     echo
-    echo "Episode run: pewpew-syncro-bench --episode $episode_shown --separate-voice --separation-extra $separation_extra"
+    echo "Episode run: pewpew-syncro-bench --episode $episode_shown --separate-voice --preset best --separation-extra $separation_extra"
     cat "$episode_block"
     if [[ "$episode_status" -ne 0 ]]; then
       echo "The episode run exited with $episode_status: a step failed or the run crashed; see the block above."
@@ -146,12 +146,10 @@ if [[ -n "$episode" ]]; then
 
   # The first two part seams of the episode's background stem, from the worker's own part and overlap defaults.
   stem=""
-  for preset in best fast; do
-    for candidate in "$run_dir"/episode-"$preset"/*.background.wav; do
-      if [[ -z "$stem" && -f "$candidate" ]]; then
-        stem="$candidate"
-      fi
-    done
+  for candidate in "$run_dir"/episode-best/*.background.wav; do
+    if [[ -z "$stem" && -f "$candidate" ]]; then
+      stem="$candidate"
+    fi
   done
   if [[ -z "$stem" ]]; then
     excerpt_failed=1; excerpt_notes+=("No background stem of the episode was written, so no seam excerpts were cut.")
@@ -203,8 +201,8 @@ ${seam_flags[0]:+Seam excerpt (20 s of the parted background centred on the firs
 }Result JSON: $run_dir/result.json
 EOF
 if [[ -n "$episode" ]]; then
-  echo "Episode run (presets fast and best; its report block is the last part of the block above):"
-  echo "  Result JSON: $run_dir/episode-fast.json and $run_dir/episode-best.json"
+  echo "Episode run (preset best only; its report block is the last part of the block above):"
+  echo "  Result JSON: $run_dir/episode.json"
   if [[ "${#excerpts[@]}" -gt 0 ]]; then
     echo "Seam excerpts of the episode (20 s of its background stem, centred on a part seam):"
     printf '  %s\n' "${excerpts[@]}"
