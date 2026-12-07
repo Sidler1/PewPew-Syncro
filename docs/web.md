@@ -31,25 +31,38 @@ The server refuses requests that could come from another web page with `403`:
 
 ## Use
 
-1. Choose a video file.
-2. Choose the source (spoken) and target (subtitle) language. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`.
-3. Choose the quality: `Best quality` (default) or `Fast`, the presets of the command line (see [Presets](usage.md#presets)). The job list shows the preset of each job.
-4. Optionally choose a glossary file: a UTF-8 text file with one `japanese = german` pair per line, see [features/glossary.md](features/glossary.md). It is uploaded first (at most 1 MiB), then the video.
-5. Optionally choose a series from the list (see [Series library](#series-library)); its glossary and character register are used for the translation. A job with a series has a seventh step, `suggest`, right after `translate`, that adds name and term suggestions to the series. The default is no series.
-6. Optionally enter an opening and an ending to skip: start and end of each in seconds or `mm:ss` (for example `0:05` and `1:35`). Both fields of a range must be filled, or both left empty. A manual range replaces the one detected from chapters or recurring music (order manual > chapter > auto). Without a manual range the chapters of the video are used; with a series selected and at least two episodes of it processed, recurring music is detected as well, see [usage.md](usage.md#skipping-opening-and-ending). The **Skipped** column of the job table shows the ranges of a job with their source (`manual`, `chapter` or `auto`), for example `opening 0:05–1:35 (manual)`; before the job is done it shows the manual ranges it was given, and it stays empty when nothing was skipped. The audio and the `.mkv` keep their full length.
-7. Optionally tick **Separate voice** (off by default) to also write the voice and the background of the audio track as two WAV stems, see [voice separation](usage.md#voice-separation). The job gets two last steps, `separate_voice` and then `add_background_track`, shown as `n/n separate_voice` and `n/n add_background_track` in the **Step** column, and `+ voice separation` after its preset. If the separation environment is not installed, the upload is refused at once and the message under the form holds the install command to run; select it and copy it. Once the job is done, the **Result** column lists the two stem paths and the runtime (with its phases), peak VRAM and peak RAM of the step. The downloaded `.mkv` also holds the background as an extra, non-default audio track `Background (no voice)`, see [background track](usage.md#background-track); if adding it fails, the `.mkv` stays as it was and the server log has a warning, the job is still `done`.
-8. Click **Upload**. A progress bar shows the upload; the video is streamed to disk, so large files are fine.
+The page has two parts: a rail on the left with the upload form and the queue summary, and the job cards on the right.
 
-The job table below refreshes every 2 seconds, newest job first:
+### Rail
 
-| Status | Meaning | Step column |
+1. **Drop zone:** drop a video on it, or click it, or focus it and press Enter or Space, to open the file picker. A dropped file that is not a video is refused with a message. The chosen file name replaces the hint text.
+2. **Source and target language**, and **Quality**. The defaults are Japanese and German. The lists contain the languages the pipeline supports: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt`, `ru`, `zh`. Quality is `Best quality` (default) or `Fast`, the presets of the command line (see [Presets](usage.md#presets)). Each job card shows its preset.
+3. **Optional settings** (collapsed; it opens by itself when the opening or ending range is invalid):
+   - **Series:** a series from the list (see [Series library](#series-library)); its glossary and character register are used for the translation. A job with a series has a seventh step, `suggest`, right after `translate`, that adds name and term suggestions to the series. The default is no series.
+   - **Glossary:** a UTF-8 text file with one `japanese = german` pair per line, see [features/glossary.md](features/glossary.md). It is uploaded first (at most 1 MiB), then the video.
+   - **Opening and ending:** start and end of each in seconds or `mm:ss` (for example `0:05` and `1:35`) to skip. Both fields of a range must be filled, or both left empty. A manual range replaces the one detected from chapters or recurring music (order manual > chapter > auto). Without a manual range the chapters of the video are used; with a series selected and at least two episodes of it processed, recurring music is detected as well, see [usage.md](usage.md#skipping-opening-and-ending). The audio and the `.mkv` keep their full length.
+   - **Separate voice** (off by default): also writes the voice and the background of the audio track as two WAV stems, see [voice separation](usage.md#voice-separation). The job gets two last steps, `separate_voice` and then `add_background_track`, and its card shows `+ voice separation` after the preset. If the separation environment is not installed, the upload is refused at once and the message under the form holds the install command to run; select it and copy it. The downloaded `.mkv` also holds the background as an extra, non-default audio track `Background (no voice)`, see [background track](usage.md#background-track); if adding it fails, the `.mkv` stays as it was and the server log has a warning, the job is still `done`.
+4. **Upload:** a progress bar shows the upload; the video is streamed to disk, so large files are fine. Messages about the form appear below the bar.
+5. **Queue summary:** the number of `queued`, `running`, `done` and `failed` jobs, and a line with the time of the last update (`Live: updated hh:mm:ss`) or, when the server cannot be reached, an offline notice. The page retries every 2 seconds.
+
+### Job cards
+
+The job list refreshes every 2 seconds, newest job first, with the job count above it. Each card shows the file name and a status tag (`queued`, `running`, `done`, `failed`), the languages, the preset, and the skipped ranges, then a lane of five nodes and a log line:
+
+| Status | Log line | Lane |
 | --- | --- | --- |
-| `queued` | Waiting for earlier jobs | empty |
-| `running` | Being processed | `n/total` and the step name, for example `2/6 transcribe` |
-| `done` | Finished | empty; links `.srt`, `.ja.srt` and `.mkv` appear |
-| `failed` | Stopped by an error | the error message |
+| `queued` | `Waiting in the queue.` | all nodes pending |
+| `running` | `Running step n/total name`, for example `Running step 2/6 transcribe` | nodes before the current one done, the current one active, the rest pending |
+| `done` | `Finished.` | all nodes done |
+| `failed` | `Stopped at step n/total name` | like `running`, with the current node failed |
 
-A `done` or `failed` job has a **Delete** button. After a confirmation it removes the job from the list together with its directory, so the upload and all results are gone for good. A failed deletion is reported below the table.
+The nodes are **Audio**, **Speech**, **Translate**, **Subtitles** and **Video**. The steps of the job (6; 7 with a series; 8 with voice separation; 9 with both) are spread evenly over them, so a node can cover more than one step. Colours: grey is pending, teal is active, green is done and red is failed. The lane has no state for skipped steps. A `failed` job before its first step has all nodes pending.
+
+A `done` card has the download links `.srt`, `.<source>.srt` (the transcript) and `.mkv`. With **Separate voice**, a block below the links lists the paths of the voice and background stems (`not written` when missing) and the one-line runtime, peak VRAM and peak RAM of the step; the stems are not offered for download. The **skipped** part of the card shows the ranges of a job with their source (`manual`, `chapter` or `auto`), for example `skipped opening 0:05–1:35 (manual)`; before the job is done it shows the manual ranges it was given, and it is left out when nothing was skipped.
+
+A `failed` card has a red box with the error message.
+
+A `done` or `failed` job has a **Delete** button. After a confirmation it removes the job from the list together with its directory, so the upload and all results are gone for good. A failed deletion is reported below the list.
 
 A glossary with a malformed line fails the job before any step runs; the message names `glossary.txt` and the line. Fix the file and upload again. Error messages are the ones from the command line, for example a missing Ollama model; see [Troubleshooting](usage.md#troubleshooting). The ffmpeg and Ollama checks run when a job starts, so a missing tool shows up as a failed job.
 
@@ -57,14 +70,14 @@ Download the `.srt` (subtitles), the `.ja.srt` (transcript, named after the sour
 
 ## Series library
 
-The **Series** section below the job table holds the series library, stored in `<jobs-dir>/library.sqlite3` (the command line can use the same file with `--library`, see [usage.md](usage.md#series)). Create a series with a name, then select it to work on it:
+The **Series** section below the job list holds the series library, stored in `<jobs-dir>/library.sqlite3` (the command line can use the same file with `--library`, see [usage.md](usage.md#series)). Create a series with a name, then select it to work on it:
 
 - **Glossary** and **Character register** are tables with one editable row per entry: change the fields and click **Save**, or **Delete**. The last row adds an entry. A glossary entry has the Japanese and German term and a note; a register entry has the Japanese and German name, spelling variants and notes such as du or Sie. The Japanese side must be unique within the series. How the entries reach the prompt: [features/glossary.md](features/glossary.md#series).
 - **Import** adds the entries of a glossary file (the format of [features/glossary.md](features/glossary.md)) to the glossary; entries the series already has are kept unchanged. The page shows how many were added. A malformed file is rejected with the line in the message.
 - **Import characters** takes a character list (TSV, CSV or JSON, see [features/glossary.md](features/glossary.md#character-list-import)) and adds each character as a pending suggestion; nothing reaches the register before you confirm it under **Suggestions**. The file is read offline. The page shows how many were added; a bad row is reported with its position and nothing is added. An example file is [characters.example.tsv](features/characters.example.tsv).
 - **Suggestions** lists the names and terms found by finished jobs of the series, with the Japanese line they occurred in, and the names of an imported character list with their spelling variants and notes (the voice actor). Edit the German side if needed and **Confirm** (names go to the register, terms to the glossary) or **Reject** (removed and not suggested again). The list is empty until a job with the series has finished or a character list is imported.
 
-Failures are shown below the table they belong to. Series are never deleted from the page, and renaming is only possible through the API. Speakers and voices are not part of the series library yet.
+Failures are shown below the list or table they belong to. Series are never deleted from the page, and renaming is only possible through the API. Speakers and voices are not part of the series library yet.
 
 ## Jobs
 
