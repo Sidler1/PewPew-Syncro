@@ -1,7 +1,7 @@
 """Worker of the voice separation; runs in the separation environment (see separation.py), never in the app's one.
 
 `python -m pewpew_syncro.separation_worker VIDEO --language ja --ffmpeg EXE --model-dir DIR --voice-out FILE
---background-out FILE [--cpu]` writes the speech stem and the music plus effects stem as WAV files (the track is
+--background-out FILE [--cpu] [--part-seconds S] [--overlap-seconds S]` writes the speech stem and the music plus effects stem as WAV files (the track is
 separated in overlapping parts, see `separate`), then prints one
 JSON line with its runtime and peak memory (`SeparationStats`) as the last line of stdout.
 """
@@ -25,6 +25,7 @@ import soundfile as sf
 
 from pewpew_syncro.runtime_stats import cuda_peaks_gib, peak_rss_gib
 from pewpew_syncro.separation import CHECKPOINT, CONFIG, SeparationError
+from pewpew_syncro.separation_seams import check_part_sizes
 from pewpew_syncro.steps.base import SeparationStats
 from pewpew_syncro.steps.ffmpeg import (
     audio_streams,
@@ -159,8 +160,8 @@ def fit_stem(stem: Any, frames: int, tolerance: int, name: str, rate: int) -> An
 def separate(args: argparse.Namespace) -> SeparationStats:
     """Write the voice and the background stem; the stems appear only when both are complete.
 
-    The track is extracted once, then separated in parts of `PART_SECONDS` that overlap by `OVERLAP_SECONDS`, so that
-    only one part is in memory; a track that fits in one part is one part. The model is loaded once. Each stem is
+    The track is extracted once, then separated in parts of `args.part_seconds` (default `PART_SECONDS`) that overlap by
+    `args.overlap_seconds` (default `OVERLAP_SECONDS`), so that only one part is in memory; a track that fits in one part is one part. The model is loaded once. Each stem is
     appended to its file as it comes, with a linear crossfade in the overlaps.
     Returns what the whole call took and the memory peaks of the process (VRAM: None on the CPU).
     """
@@ -182,9 +183,10 @@ def separate(args: argparse.Namespace) -> SeparationStats:
         mixing = 0.0  # seconds spent on summing the background and writing the stems
         with sf.SoundFile(track) as source, load_separator(args.model_dir, args.cpu) as separator:
             rate, channels, total = source.samplerate, source.channels, source.frames
-            part, overlap, tolerance = round(PART_SECONDS * rate), round(OVERLAP_SECONDS * rate), round(frame * rate)
-            if part <= 2 * overlap:
-                raise ValueError("a part must be longer than twice the overlap")
+            part, overlap = round(args.part_seconds * rate), round(args.overlap_seconds * rate)
+            tolerance = round(frame * rate)
+            if part <= 2 * overlap or overlap <= 0:
+                raise ValueError("a part must be longer than twice the overlap, and the overlap longer than 0 samples")
             if total == 0:
                 raise SeparationError("The extracted audio track is empty.")
             writers = {
@@ -239,8 +241,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--voice-out", type=Path, required=True)
     parser.add_argument("--background-out", type=Path, required=True)
     parser.add_argument("--cpu", action="store_true", help="run on the CPU instead of the first GPU")
+    parser.add_argument(
+        "--part-seconds", type=float, default=PART_SECONDS,
+        help=f"length of the parts the track is separated in (default {PART_SECONDS:g}); the step never sets it",
+    )
+    parser.add_argument(
+        "--overlap-seconds", type=float, default=OVERLAP_SECONDS,
+        help=f"overlap of consecutive parts, crossfaded (default {OVERLAP_SECONDS:g}); the step never sets it",
+    )
+    args = parser.parse_args(argv)
     try:
-        stats = separate(parser.parse_args(argv))
+        check_part_sizes(args.part_seconds, args.overlap_seconds)
+    except ValueError as err:
+        parser.error(f"--part-seconds/--overlap-seconds: {err}")
+    try:
+        stats = separate(args)
     except SeparationError as err:  # the step shows the end of this output; a traceback would only bury the message
         print(err, file=sys.stderr)
         return 1
