@@ -224,6 +224,7 @@ DEFAULT_FILES = {
     "asr-beams-batch1": ["bench_beams5-batch1_"],
     "batch-spread": ["bench_fast_best-batch2_"],
     "asr-split-gaps-gpu": ["bench_split-off-run1_", "bench_split-on-run1_", "bench_split-off-run2_", "bench_split-on-run2_"],
+    "vad-rescue-gpu": ["bench_vad-rescue-off_", "bench_vad-rescue-on_"],
 }
 
 
@@ -398,7 +399,7 @@ def test_every_part_can_fail_without_stopping_the_next(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_one_on_hold(), FAKE_FAIL="--preset")
 
     assert done.returncode == 1
-    assert len(calls_of(tmp_path, "bench")) == 26  # every run was started, none was skipped after a failure
+    assert len(calls_of(tmp_path, "bench")) == 28  # every run was started, none was skipped after a failure
     assert len(re.findall(r"^  failed\s", done.stdout, re.MULTILINE)) >= 8
 
 
@@ -811,9 +812,10 @@ def test_a_default_run_runs_only_the_open_current_parts_and_leaves_backlog_and_d
     # the open current parts run: the Bandit v2 clips, the episode, the open backlog entry that moved to group asr
     assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv"]
     bench = calls_of(tmp_path, "bench")
-    assert len(bench) == 4 and all("--asr-only --preset best --asr-backend transformers" in call for call in bench)
+    assert len(bench) == 6 and all("--asr-only --preset best --asr-backend transformers" in call for call in bench)
     assert sum("--asr-split-at-gaps" in call for call in bench) == 2
-    for part in ("separation-clips-bandit-v2", "separation-episode", "asr-split-gaps-gpu"):
+    assert sum("--vad-rescue-threshold 0.3" in call for call in bench) == 1  # vad-rescue-gpu: on once, off once
+    for part in ("separation-clips-bandit-v2", "separation-episode", "asr-split-gaps-gpu", "vad-rescue-gpu"):
         assert re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
     # no backlog bench command, no done part, no part on hold
     for part in ("separation-clips", "regression-baseline", "episode-merge-gap-3", *[p for p, (_, g) in doc_overview().items() if g == "backlog"]):
@@ -822,7 +824,7 @@ def test_a_default_run_runs_only_the_open_current_parts_and_leaves_backlog_and_d
     assert not [call for call in calls_of(tmp_path, "fetch") if "--only priest-of-darkness" in call]
     names = kept(tmp_path)
     assert f"bench_separation_{DATE}.md" not in names and f"bench_fast_best_{DATE}.md" not in names
-    assert not any(name.startswith(("bench_vad", "bench_translate", "bench_context", "bench_swap", "bench_beams")) for name in names)
+    assert not any(name.startswith(("bench_vad-on", "bench_vad-off", "bench_vad-merge", "bench_vad-pad", "bench_translate", "bench_context", "bench_swap", "bench_beams")) for name in names)
 
 
 def test_a_default_run_pulls_only_the_preset_models_of_the_selected_parts(tmp_path):
