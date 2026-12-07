@@ -67,7 +67,10 @@ def separation(tmp_path, monkeypatch):
             background = background_of(name, CUES[name])
             if self.worker_args and "parted_edit" in seen:  # the parted run differs from the one-part run
                 seen["parted_edit"](name, background)
-            soundfile.write(str(config.voice_path), mix_of(name) * 0.5, RATE, subtype="FLOAT")
+            voice = mix_of(name) * 0.5
+            if self.worker_args:
+                voice = voice * seen.get("parted_voice_scale", 1.0)  # the parted run's voice stem can differ
+            soundfile.write(str(config.voice_path), voice.astype(np.float32), RATE, subtype="FLOAT")
             soundfile.write(str(config.background_path), background, RATE, subtype="FLOAT")
             return replace(
                 context, artifacts={"voice": config.voice_path, "background": config.background_path},
@@ -163,11 +166,11 @@ def test_the_block_has_the_standard_frame_a_row_per_clip_and_a_total_row(separat
     assert lines[0] == bench.BLOCK_START and lines[-1] == bench.BLOCK_END
     assert "status: ok" in lines
     header = next(line for line in lines if line.startswith("clip "))
-    for column in ("audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "wall s", "peak VRAM GiB", "peak RSS GiB"):
+    for column in ("audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB", "wall s", "peak VRAM GiB", "peak RSS GiB"):
         assert column in header
-    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "-20.0", "-120.0", "12.5", "n/a", "2.00"]
-    assert table_row(out, "short") == ["short", "12.0", "1", "0.000", "-20.0", "-120.0", "4.5", "n/a", "1.50"]
-    assert table_row(out, "TOTAL") == ["TOTAL", "42.0", "3", "0.250", "-20.0", "-120.0", "17.0", "n/a", "2.00"]
+    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
+    assert table_row(out, "short") == ["short", "12.0", "1", "0.000", "-20.0", "-120.0", "0.000", "-6.0", "4.5", "n/a", "1.50"]
+    assert table_row(out, "TOTAL") == ["TOTAL", "42.0", "3", "0.250", "-20.0", "-120.0", "0.000", "-6.0", "17.0", "n/a", "2.00"]
     assert json.loads(lines[-2]) == report_of(tmp_path)
 
 
@@ -328,9 +331,15 @@ def test_identical_outputs_give_zero_deltas_and_zero_seam_differences_and_the_js
     assert report["settings"]["seam_window_seconds"] == 2.5
     long, short = report["clips"]["long"], report["clips"]["short"]
     seam = long["seam"]
-    assert seam["one_part"] == {"voice_leakage": 0.5, "rms_ratio_db": pytest.approx(-20.0, abs=0.01), "music_effects_loss_db": -120.0}
+    assert seam["one_part"] == {
+        "voice_leakage": 0.5, "rms_ratio_db": pytest.approx(-20.0, abs=0.01), "music_effects_loss_db": -120.0,
+        "leakage_floor": 0.0, "voice_rms_in_cues_db": pytest.approx(-6.02, abs=0.01),
+    }
     assert seam["parted"]["voice_leakage"] == 0.5 and seam["parted"]["wall_seconds"] == 12.5
-    assert seam["delta"] == {"voice_leakage": 0.0, "rms_ratio_db": 0.0, "music_effects_loss_db": 0.0}
+    assert seam["delta"] == {
+        "voice_leakage": 0.0, "rms_ratio_db": 0.0, "music_effects_loss_db": 0.0, "leakage_floor": 0.0,
+        "voice_rms_in_cues_db": 0.0,
+    }
     assert seam["seams_s"] == [7.0, 13.0, 19.0, 25.0]
     assert seam["max_background_difference"] == [0.0, 0.0, 0.0, 0.0]
     assert seam["max_background_difference_overall"] == 0.0
@@ -414,7 +423,10 @@ def test_a_clip_that_fits_in_one_part_has_no_seam_no_excerpt_and_no_difference(s
     assert short["seams_s"] == [] and short["max_background_difference"] == []
     assert short["max_background_difference_overall"] is None
     assert "excerpt" not in short and not (tmp_path / "res" / "excerpts" / "short.background_seam1.wav").exists()
-    assert short["delta"] == {"voice_leakage": 0.0, "rms_ratio_db": 0.0, "music_effects_loss_db": 0.0}
+    assert short["delta"] == {
+        "voice_leakage": 0.0, "rms_ratio_db": 0.0, "music_effects_loss_db": 0.0, "leakage_floor": 0.0,
+        "voice_rms_in_cues_db": 0.0,
+    }
 
 
 def test_the_seam_max_excerpt_is_cut_at_the_seam_with_the_largest_difference_when_it_is_not_the_first(
@@ -499,3 +511,105 @@ def test_the_committed_script_passes_the_seam_flags_to_the_bench_by_default_and_
     assert '--seam-part-seconds "$seam_part_seconds"' in text and "--seam-overlap-seconds" in text
     assert '"${seam_flags[@]}" --output' in text  # given to `pewpew-syncro-bench --separation`
     assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0
+
+
+# --- leakage floor and voice RMS in the cues ---------------------------------------------------------------------------
+
+
+def judge_with_false_alarms(signal, rate):
+    """Speech in the cues (5-7.5 s) and outside them (20-22.5 s); a changed (parted, edited) long stem adds 26-28 s."""
+    if len(signal) / rate != SECONDS["long"]:
+        return []
+    spans = [(5.0, 7.5), (20.0, 22.5)]
+    if not np.array_equal(signal, background_of("long", CUES["long"])):
+        spans.append((26.0, 28.0))
+    return spans
+
+
+def test_the_json_and_the_table_hold_the_leakage_floor_and_the_voice_rms_in_the_cues_per_clip_and_in_the_total(
+    separation, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", judge_with_false_alarms)
+    code, out = run(separation, capsys)
+
+    report = report_of(tmp_path)
+    long, short = report["clips"]["long"], report["clips"]["short"]
+    assert code == 0
+    # 2.5 s of VAD speech in the 25 s outside the cues; none for the short clip
+    assert long["leakage_floor"] == pytest.approx(0.1) and short["leakage_floor"] == 0.0
+    assert long["voice_leakage"] == pytest.approx(0.5)  # the leakage itself is unchanged
+    # the faked voice stem is half the mix: 20 log10(0.5) dB
+    assert long["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+    assert short["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+    assert report["total"]["leakage_floor"] == pytest.approx(0.05)
+    assert report["total"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+    header = next(line for line in out.splitlines() if line.startswith("clip ") and "leak_floor" in line)
+    assert "voice_dB" in header
+    assert table_row(out, "long")[6:8] == ["0.100", "-6.0"]
+    assert table_row(out, "TOTAL")[6:8] == ["0.050", "-6.0"]
+    assert "leak_floor:" in out and "voice_dB:" in out
+
+
+def test_the_voice_stem_is_read_from_the_step_artifact_and_the_vad_runs_once_per_stem(separation, capsys, tmp_path):
+    run(separation, capsys)
+
+    # one VAD run per clip although leakage and its floor both use it
+    assert sorted(separation["vad"]) == [(12.0, RATE), (30.0, RATE)]
+    # the step's own voice stem (half the mix), not the mix and not the background
+    assert report_of(tmp_path)["clips"]["long"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+
+
+def test_a_parted_run_has_its_own_floor_and_voice_value_and_deltas_in_the_json_and_the_seam_table(
+    separation, capsys, tmp_path, monkeypatch
+):
+    def edit(name, background):
+        if name == "long":
+            background[round(19.5 * RATE), :] += 0.25
+
+    separation["parted_edit"] = edit
+    separation["parted_voice_scale"] = 0.5  # the parted voice stem is another 6 dB quieter
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", judge_with_false_alarms)
+    code, out = run(separation, capsys, *SEAM_FLAGS)
+
+    seam = report_of(tmp_path)["clips"]["long"]["seam"]
+    assert code == 0
+    assert seam["one_part"]["leakage_floor"] == pytest.approx(0.1)
+    assert seam["parted"]["leakage_floor"] == pytest.approx(0.18)  # 4.5 s of 25 s
+    assert seam["delta"]["leakage_floor"] == pytest.approx(0.08)
+    assert seam["one_part"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+    assert seam["parted"]["voice_rms_in_cues_db"] == pytest.approx(-12.04, abs=0.01)
+    assert seam["delta"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+    assert seam["parted"]["wall_seconds"] == 12.5  # the existing fields stay
+    # the normal fields of the row are those of the one-part run
+    assert report_of(tmp_path)["clips"]["long"]["leakage_floor"] == seam["one_part"]["leakage_floor"]
+    header = next(line for line in out.splitlines() if line.startswith("clip ") and "leakage delta" in line)
+    for column in ("leak_floor 1p", "leak_floor parted", "leak_floor delta", "voice_dB 1p", "voice_dB parted", "voice_dB delta"):
+        assert column in header
+    row = seam_row(out, "long")
+    assert row[1] == "0.500" and row[4] == "0.500" and row[7] == "+0.000"  # the first nine columns are unchanged
+    assert row[10:16] == ["0.100", "-6.0", "0.180", "-12.0", "+0.080", "-6.0"]
+    assert row[-2:] == ["4", "0.2500"]
+
+
+def test_an_undefined_floor_is_null_in_the_json_and_n_a_in_the_table(separation, capsys, tmp_path, monkeypatch):
+    # cues that cover the whole 12 s clip leave no time outside them for the floor
+    monkeypatch.setitem(CUES, "short", [(0, 12)])
+    (bench.CLIPS_DIR / "short" / "ja.srt").write_text("1\n00:00:00,000 --> 00:00:12,000\nう\n", encoding="utf-8")
+    code, out = run(separation, capsys, "--clips", "short")
+
+    short = report_of(tmp_path)["clips"]["short"]
+    assert code == 0
+    assert short["leakage_floor"] is None and short["voice_leakage"] == 0.0
+    assert short["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+    assert table_row(out, "short")[6:8] == ["n/a", "-6.0"]
+
+
+def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_two_keys(separation, capsys, tmp_path):
+    run(separation, capsys)
+
+    row = report_of(tmp_path)["clips"]["long"]
+    assert [key for key in row if key not in ("leakage_floor", "voice_rms_in_cues_db")] == [
+        "audio_seconds", "cues", "cue_seconds", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
+        *bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
+    ]
+    assert "seam" not in row

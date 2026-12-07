@@ -277,6 +277,8 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `voice_leakage` | `leakage` | Share of the cue time in which Silero finds speech in the background stem, 0 to 1 |
 | `rms_ratio_db` | `RMS in cues dB` | RMS of the background relative to the mix inside the cues |
 | `music_effects_loss_db` | `loss out of cues dB` | Energy of mix minus background relative to the mix outside the cues; -120 is the floor (nothing lost) |
+| `leakage_floor` | `leak_floor` | Share of the time outside the cues in which Silero finds speech in the same background stem, 0 to 1: the judge's false alarms |
+| `voice_rms_in_cues_db` | `voice_dB` | RMS of the voice stem relative to the mix inside the cues in dB (20 log10 of the amplitude ratio) |
 | `wall_seconds`, `extract_seconds`, `model_seconds`, `mix_seconds` | `wall s` | Runtime and its phases, from the worker |
 | `peak_vram_reserved_gib`, `peak_vram_allocated_gib` | `peak VRAM GiB` | `null` (`n/a`) on the CPU |
 | `peak_rss_gib` | `peak RSS GiB` | Peak RAM of the worker process |
@@ -290,9 +292,22 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `rms_ratio_db` | dB | Clearly below 0 | 0 dB means the background is as loud as the mix inside the cues (the voice was not removed), a negative value means the background there is quieter. Music and effects under the voice also count, so a very low value can mean that they were removed with the voice. Read it together with `music_effects_loss_db` |
 | `music_effects_loss_db` | dB | Towards -120 (the floor) | Outside the cues the background should equal the mix, so what is lost (mix minus background) should be small against the mix: -120 is nothing lost, 0 dB is all of it. A high value outside speech means music and effects were taken out with the voice, or the stem is shifted or distorted |
 
-None of the three tells whether the result sounds good: a stem that is silent in the cues has perfect leakage and RMS values, and the loss value outside the cues is what exposes it. Use the [listening excerpts](#separation-quality) for that; the founder's [listening rating](../research/voice-separation-trial.md#founder-listening-rating) is still open. `wall s` and the peaks show the cost: on the RX 9070 the step took 52.3 to 63.7 s per clip of 150.0 to 195.3 s at 0.97 GiB VRAM reserved and 2.79 to 2.88 GiB RAM, one part each ([evaluation](separation-parts-eval.md#1-stability-runtime-peak-vram-peak-ram)). No whole episode was run in parts yet. The old whole-file [trial run](../usage.md#voice-separation) (history, before the step separated in parts) took 394.62 s for 1422.14 s of audio at 0.97 GiB VRAM reserved.
+**Reading `leakage` with `leak_floor` and `voice_dB`.** `leakage` alone cannot say whether the speech Silero finds in the background is audible speech. The other two values give the context (all three are in the clip table and the JSON of every run; the `seam` block has them for the normal and the parted run, with deltas):
 
-A metric is `null` (`n/a`) when it is undefined, for example no cues. The `TOTAL` row has the means of the three metrics over the clips, the sums of audio and wall seconds and the maxima of the peaks. The block has the standard frame, `mode: separation quality`, the `separation:` line (extra, part and overlap length) and the JSON line; the JSON has `mode` `separation`, `settings`, `system`, `clips`, `total`, `skipped` and `failed`. The exit code is 1 when a clip fails, no clip ran or the run crashed.
+- `leakage_floor` runs the same judge on the same stem outside the cues, where the stem holds no dialogue, so what it finds there is false alarms on noise or music. It is the reference for `leakage`; 0 means no false alarm, `null` (`n/a`) means the cues cover the whole clip.
+- `voice_rms_in_cues_db` is how loud the voice stem is against the mix inside the cues: about 0 dB means the voice stem holds nearly everything there, a very negative value (towards -120, the floor of a silent stem) means it is near silent.
+
+| What you see | Reading |
+| --- | --- |
+| High `leakage`, low `leak_floor`, `voice_dB` very negative | The model left the voice in the background: the judge is quiet outside the cues, so the speech it finds inside them is real, and the voice stem that should carry it is near silent |
+| High `leakage`, high `leak_floor` | The judge fires on noise or music (the old 1930s clips): `leakage` overstates the audible speech. Compare `leakage` with `leak_floor` and treat only the part above the floor as speech |
+| Low `leakage`, `voice_dB` moderate (a few dB below 0) | The voice went to the voice stem and the background is clean in the cues |
+
+Like the other values these are relative: compare runs and models on the same clips. The next `scripts/founder-measure.sh` run produces both values with no extra step, because it runs this bench through `scripts/bench-separation.sh`.
+
+None of the first three tells whether the result sounds good: a stem that is silent in the cues has perfect leakage and RMS values, and the loss value outside the cues is what exposes it. Use the [listening excerpts](#separation-quality) for that; the founder's [listening rating](../research/voice-separation-trial.md#founder-listening-rating) is still open. `wall s` and the peaks show the cost: on the RX 9070 the step took 52.3 to 63.7 s per clip of 150.0 to 195.3 s at 0.97 GiB VRAM reserved and 2.79 to 2.88 GiB RAM, one part each ([evaluation](separation-parts-eval.md#1-stability-runtime-peak-vram-peak-ram)). No whole episode was run in parts yet. The old whole-file [trial run](../usage.md#voice-separation) (history, before the step separated in parts) took 394.62 s for 1422.14 s of audio at 0.97 GiB VRAM reserved.
+
+A metric is `null` (`n/a`) when it is undefined, for example no cues. The `TOTAL` row has the means of the metrics over the clips, the sums of audio and wall seconds and the maxima of the peaks. The block has the standard frame, `mode: separation quality`, the `separation:` line (extra, part and overlap length) and the JSON line; the JSON has `mode` `separation`, `settings`, `system`, `clips`, `total`, `skipped` and `failed`. The exit code is 1 when a clip fails, no clip ran or the run crashed.
 
 **Listening excerpts.** For each clip a 20 s excerpt of the mix and of the background is written next to the result file as `excerpts/<clip>.mix.wav` and `excerpts/<clip>.background.wav` (float WAV at the track's 44.1 kHz). The offset is the start of the first cue, moved back so that the excerpt fits in the clip; a clip shorter than 20 s is written whole. Mix and background always use the same offset (`excerpt_start_s` in the JSON). The JSON names the files relative to its own folder (`excerpts/<clip>.mix.wav`), and the block shows the `Results:` path like the other modes, so no absolute path ends up in a [kept block](#kept-report-blocks).
 
@@ -302,15 +317,15 @@ The worker separates a track in overlapping parts and crossfades them (default p
 
 | JSON field (in `clips.<clip>.seam`) | Meaning |
 | --- | --- |
-| `one_part`, `parted` | `voice_leakage`, `rms_ratio_db`, `music_effects_loss_db` of the normal run and of the parted run (`parted` also has its `wall_seconds`) |
-| `delta` | parted minus normal for the three metrics (`null` if either is undefined) |
+| `one_part`, `parted` | `voice_leakage`, `rms_ratio_db`, `music_effects_loss_db`, `leakage_floor`, `voice_rms_in_cues_db` of the normal run and of the parted run (`parted` also has its `wall_seconds`) |
+| `delta` | parted minus normal for the five metrics (`null` if either is undefined) |
 | `seams_s` | Seam times in seconds, the middle of each crossfade, from `separation_seams.seam_positions` (the arithmetic of the worker's split); empty when the clip fits in one part |
 | `max_background_difference`, `max_background_difference_overall` | Largest absolute sample difference of the two background stems within ±2.5 s of each seam, and the largest of them (`null` without a seam). Full scale is 1.0; 0 means identical there |
 | `excerpt`, `excerpt_start_s` | 20 s of the parted background centred on the first seam (moved to fit in the clip), `excerpts/<clip>.background_seam1.wav`; not written without a seam |
 | `max_seam_index`, `max_seam_s`, `max_excerpt_start_s`, `max_excerpt` | The seam with the largest background difference (1-based index, time; the first of equal ones; `null` if none is known), and where a 20 s excerpt of the parted background centred on it starts, `excerpts/<clip>.background_seam_max.wav`. `max_excerpt_start_s` is `null` and `max_excerpt` absent when that is the first seam (`background_seam1` covers it); no key without a seam |
 | `part_seconds`, `overlap_seconds` | The sizes of the parted run (also `settings.seam_part_seconds`, `seam_overlap_seconds`, `seam_window_seconds`) |
 
-The block gets a second table with both runs, the deltas, the seam count and the largest seam difference, and one line per clip with the difference at each seam. Its first run (2026-12-07, parts of 45 s with 5 s overlap on six clips) is in [bench_separation_20261207.md](bench_separation_20261207.md) and evaluated in [separation-parts-eval.md](separation-parts-eval.md#3-seams-parted-run-against-the-one-part-run): 19 seams, largest sample difference 0.3497; parts of 300 s were not exercised, and the [listening verdict is pending](#listening-pointers-pending).
+The block gets a second table with both runs, the deltas (the `leak_floor` and `voice_dB` columns follow the first nine), the seam count and the largest seam difference, and one line per clip with the difference at each seam. Its first run (2026-12-07, parts of 45 s with 5 s overlap on six clips) is in [bench_separation_20261207.md](bench_separation_20261207.md) and evaluated in [separation-parts-eval.md](separation-parts-eval.md#3-seams-parted-run-against-the-one-part-run): 19 seams, largest sample difference 0.3497; parts of 300 s were not exercised, and the [listening verdict is pending](#listening-pointers-pending).
 
 ### Separation script
 
