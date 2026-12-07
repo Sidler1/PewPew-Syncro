@@ -16,6 +16,9 @@
 # A part whose input is missing is skipped with the reason. A failing part does not stop the others.
 # Every report block is saved verbatim as docs/benchmarks/bench_<mode>_<date>.md (an episode run also as .json), with home,
 # cache and repository path prefixes replaced by <home>, <cache>, <data> and <repo>. Nothing is committed or pushed.
+# Right before the paste block it prints one `<part> NOT RUN: <reason>` line per skipped part and one
+# `<part> FAILED (exit N): <last error line>` line per failed part. It also writes docs/benchmarks/bench_run-summary_<date>.md
+# (same date, suffix and redaction rules): every part with status, reason, exit code and last error line.
 # Variables, all optional:
 #   SEPARATION_EXTRA  rocm (default), cuda or cpu, as in scripts/bench-separation.sh
 #   APP_EXTRA         extra of the app environment (default: rocm for rocm, cuda for cuda, none for cpu; rocm-gfx110x on RX 7000)
@@ -244,24 +247,35 @@ written=()      # files written to docs/benchmarks
 saved_blocks=() # the same blocks, for the combined output
 part_status=()  # per part id: ok, failed, skipped, off
 part_detail=()
+part_code=()    # per part id: the exit code of the first failed command (failed parts only)
+part_last=()    # per part id: the last error line of that command (failed parts only)
 for _ in "${part_ids[@]}"; do
   part_status+=("off")
   part_detail+=("")
+  part_code+=("")
+  part_last+=("")
 done
-set_result() { # set_result ID STATUS DETAIL
+set_result() { # set_result ID STATUS DETAIL [EXIT_CODE ERROR_LINE]
   local i
   for i in "${!part_ids[@]}"; do
     if [[ "${part_ids[i]}" == "$1" ]]; then
       part_status[i]="$2"
       part_detail[i]="$3"
+      part_code[i]="${4:-}"
+      part_last[i]="${5:-}"
     fi
   done
 }
-result_of() { # result_of ID FIELD(status|detail)
+result_of() { # result_of ID FIELD(status|detail|code|last)
   local i
   for i in "${!part_ids[@]}"; do
     if [[ "${part_ids[i]}" == "$1" ]]; then
-      if [[ "$2" == status ]]; then echo "${part_status[i]}"; else echo "${part_detail[i]}"; fi
+      case "$2" in
+        status) echo "${part_status[i]}" ;;
+        code) echo "${part_code[i]}" ;;
+        last) echo "${part_last[i]}" ;;
+        *) echo "${part_detail[i]}" ;;
+      esac
     fi
   done
 }
@@ -408,6 +422,7 @@ build_words() { # build_words COMMAND OUTFILE : words of the command in the arra
 
 run_part() { # run_part ID
   local id="$1" line lid needs save mode cmd part_failed=0 part_error="" runs=0 ok_runs=0 prepared=1 first_needs=""
+  local first_code="" first_last=""
   for line in "${PART_TABLE[@]}"; do
     IFS='|' read -r lid _ needs _ <<<"$line"
     [[ "$lid" == "$id" ]] && first_needs="$needs" && break
@@ -443,6 +458,8 @@ run_part() { # run_part ID
         part_failed=1
         prepared=0
         part_error="${words[*]}: $run_error"
+        first_code="$run_status"
+        first_last="$run_error"
       fi
       continue
     fi
@@ -469,15 +486,19 @@ run_part() { # run_part ID
     fi
     if [[ "$run_status" -ne 0 ]]; then
       part_failed=1
-      [[ -n "$part_error" ]] || part_error="$mode: $run_error"
+      if [[ -z "$part_error" ]]; then
+        part_error="$mode: $run_error"
+        first_code="$run_status"
+        first_last="$run_error"
+      fi
     else
       ok_runs=$((ok_runs + 1))
     fi
   done
   if [[ "$part_failed" == 1 && "$prepared" == 0 ]]; then
-    set_result "$id" failed "$part_error (preparation failed; $ok_runs of its runs ran ok)"
+    set_result "$id" failed "$part_error (preparation failed; $ok_runs of its runs ran ok)" "$first_code" "$first_last"
   elif [[ "$part_failed" == 1 ]]; then
-    set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)"
+    set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)" "$first_code" "$first_last"
   else
     set_result "$id" ok "$runs run$([[ "$runs" -eq 1 ]] || echo s)"
   fi
@@ -496,7 +517,8 @@ for id in "${part_ids[@]}"; do
         continue
       fi
       run_part separation-clips
-      set_result separation-episode "$(result_of separation-clips status)" "$(result_of separation-clips detail) (the run of separation-clips)"
+      set_result separation-episode "$(result_of separation-clips status)" "$(result_of separation-clips detail) (the run of separation-clips)" \
+        "$(result_of separation-clips code)" "$(result_of separation-clips last)"
       set_result separation-clips off ""
       continue
     fi
@@ -513,11 +535,74 @@ if selected separation-episode && selected separation-clips; then
   if [[ -z "$episode" ]]; then
     set_result separation-episode skipped "needs the episode file: run the script again with --episode FILE"
   else
-    set_result separation-episode "$(result_of separation-clips status)" "$(result_of separation-clips detail) (the same run as separation-clips)"
+    set_result separation-episode "$(result_of separation-clips status)" "$(result_of separation-clips detail) (the same run as separation-clips)" \
+      "$(result_of separation-clips code)" "$(result_of separation-clips last)"
   fi
 fi
 
+# ---- the run summary file and the prominent lines ---------------------------------------------------------------------
+cell() { printf '%s' "${1//|/\\|}"; } # a table cell: a | in the text must not end the cell
+write_summary() { # writes docs/benchmarks/bench_run-summary_<date>[_N].md (redacted) and lists it in `written`
+  local raw="$out_dir/run-summary.raw" i status code last detail target changed
+  {
+    echo "# Founder measurement run summary $date_stamp"
+    echo
+    echo "Written by scripts/founder-measure.sh (run at $stamp UTC, separation extra $separation_extra, episode file: $([[ -n "$episode" ]] && echo given || echo "not given"))."
+    echo
+    echo "| part | status | exit code | detail or reason | last error line |"
+    echo "|---|---|---|---|---|"
+    for i in "${!part_ids[@]}"; do
+      status="${part_status[i]}"
+      detail="${part_detail[i]}"
+      code="-"
+      last="-"
+      case "$status" in
+        failed)
+          code="${part_code[i]:--}"
+          last="${part_last[i]:--}"
+          ;;
+        off)
+          status="not run"
+          detail="not selected or on hold"
+          ;;
+      esac
+      printf '| %s | %s | %s | %s | %s |\n' "${part_ids[i]}" "$status" "$code" "$(cell "$detail")" "$(cell "$last")"
+    done
+    if [[ "${#setup_failures[@]}" -gt 0 ]]; then
+      echo
+      echo "Setup steps that failed (the parts ran all the same):"
+      echo
+      printf -- '- %s\n' "${setup_failures[@]}"
+    fi
+  } >"$raw"
+  claim_name run-summary
+  target="$KEPT_DIR/$save_name.md"
+  redact "$raw" >"$target"
+  changed="$(diff "$raw" "$target" | grep -c '^<')"
+  written+=("$target (${changed} lines with a path prefix redacted)")
+}
+write_summary
+
+print_prominent_lines() { # one line per skipped part (NOT RUN) and per failed part (FAILED), before the paste block
+  local i shown=0
+  for i in "${!part_ids[@]}"; do
+    case "${part_status[i]}" in
+      skipped)
+        [[ "$shown" == 1 ]] || echo
+        shown=1
+        printf '%s NOT RUN: %s\n' "${part_ids[i]}" "${part_detail[i]}"
+        ;;
+      failed)
+        [[ "$shown" == 1 ]] || echo
+        shown=1
+        printf '%s FAILED (exit %s): %s\n' "${part_ids[i]}" "${part_code[i]:-?}" "${part_last[i]:-no error line}"
+        ;;
+    esac
+  done
+}
+
 # ---- output ---------------------------------------------------------------------------------------------------------
+print_prominent_lines
 cat <<EOF
 
 ================================================================================
