@@ -39,6 +39,7 @@ from pewpew_syncro.benchmarks.report_common import (
 from pewpew_syncro.benchmarks.separation_bench import (
     EXCERPT_DIR,
     build_separation_report,
+    episode_quality,
     render_separation_report,
     separate_clip,
 )
@@ -152,6 +153,7 @@ class ClipResult:
     asr_decode_seconds: float | None = None
     cer_comparable: bool = True
     separation_stats: SeparationStats | None = None
+    separation_quality: dict[str, Any] | None = None  # episode run with separation: stem metrics against the own ASR cues
     skip_ranges: list[skip.SkipRange] = field(default_factory=list)
 
 
@@ -492,8 +494,10 @@ def benchmark_episode(
     steps: list[StepResult] = []
     measured = [MeasuredStep(step, steps, meter, limit_bytes, clock, clip=video.stem) for step in pipeline.steps]
     context = Pipeline(measured, pipeline.checks, pipeline.detectors).run(PipelineContext(episode_config), progress)
+    quality = episode_quality(video, episode_config, context) if config.separate_voice else None
     return ClipResult(
-        video.stem, steps, "", "", "", "", audio_seconds=_audio_seconds(context.audio_path), **_run_stats(context)
+        video.stem, steps, "", "", "", "", audio_seconds=_audio_seconds(context.audio_path),
+        separation_quality=quality, **_run_stats(context),
     )
 
 
@@ -885,6 +889,7 @@ def build_episode_report(
         for result in results:
             stats = result.separation_stats
             sections[result.name]["separation"] = None if stats is None else dataclasses.asdict(stats)
+            sections[result.name]["separation_quality"] = result.separation_quality
     total = next(iter(sections.values()), None)
     return {
         **report,
@@ -1066,6 +1071,27 @@ def _separation_table(sections: dict[str, dict[str, Any]]) -> str:
     return f"voice separation (worker process; VRAM n/a on the CPU)\n{format_table(header, rows)}"
 
 
+def _separation_quality_table(sections: dict[str, dict[str, Any]]) -> str:
+    """The stem metrics of an episode against its own ASR cues, or why they were not computed."""
+
+    def cell(value: float | None, digits: int) -> str:
+        return "n/a" if value is None else f"{value:.{digits}f}"
+
+    digits = {"voice_leakage": 3, "leakage_floor": 3, "rms_ratio_db": 1, "voice_rms_in_cues_db": 1, "music_effects_loss_db": 1}
+    shown = {name: s["separation_quality"] for name, s in sections.items() if s.get("separation_quality")}
+    rows = [
+        [name, "n/a" if q["cues"] is None else str(q["cues"]), cell(q["cue_seconds"], 1), *(cell(q[key], d) for key, d in digits.items())]
+        for name, q in shown.items()
+    ]
+    header = ["clip", "cues", "cue s", *digits]
+    reasons = [f"separation quality {name}: not computed: {q['not_computed']}" for name, q in shown.items() if q["not_computed"]]
+    first = next(iter(shown.values()))
+    return "\n".join([
+        f"separation quality ({first['cues_label']}; dB values: -120 = floor)",
+        format_table(header, rows), *reasons, f"note: {first['vad_note']}",
+    ])
+
+
 def _format_episode(report: dict[str, Any]) -> str:
     """The console output of an episode report: runtime and memory per step, no scores."""
     sections = report["clips"]
@@ -1080,6 +1106,8 @@ def _format_episode(report: dict[str, Any]) -> str:
     text = f"{preset}\n\n{_steps_table(rows)}\n\ntranslation counts\n{counts}\n\n{_stats_tables(sections)}\n\n{_runtime_tables(sections, False)}"
     if any("separation" in s for s in sections.values()):
         text += f"\n\n{_separation_table(sections)}"
+    if any(s.get("separation_quality") for s in sections.values()):
+        text += f"\n\n{_separation_quality_table(sections)}"
     skipped = {name: s["skip"] for name, s in sections.items() if "skip" in s}
     return f"{text}\n\n{SKIP_NOTE}\n" + "\n".join(_skip_lines(skipped)) if skipped else text
 

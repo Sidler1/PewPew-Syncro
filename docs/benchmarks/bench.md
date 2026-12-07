@@ -153,6 +153,32 @@ The model options, `--preset`, `--no-vad`, one value each of the four `--vad-*` 
 
 `--separate-voice` (with `--separation-extra rocm|cuda|cpu`, default from the installed torch) adds the opt-in [voice separation](../usage.md#voice-separation) as a last step and is a usage error without `--episode`. The report then has a table `voice separation (worker process; VRAM n/a on the CPU)` with the worker's total, extract, model and mix seconds, peak VRAM reserved and allocated, and peak RAM, and every episode section of the result JSON has a `separation` object with the same figures (`null` when the worker gave none). The step's own row in the step table shows its time as seen from the benchmark process; its VRAM and RAM columns do not include the worker, which is why the worker's figures are reported separately. Without the flag nothing changes.
 
+#### Episode separation metrics
+
+With `--separate-voice` the report also scores the stems with the same five metrics as the [clip bench](#separation-quality) (definitions in [metrics.md](metrics.md#separation-quality)), after the pipeline has finished, on the CPU and outside the measured steps. The block has a table headed `separation quality (cues: own ASR transcript, not a reference; dB values: -120 = floor)` with the columns `clip`, `cues`, `cue s`, `voice_leakage`, `leakage_floor`, `rms_ratio_db`, `voice_rms_in_cues_db` and `music_effects_loss_db`. The JSON has the same values as `clips.<name>.separation_quality` and `total.separation_quality`; the keys are `cues_label`, `vad_note`, `not_computed`, `audio_seconds`, `cues`, `cue_seconds` and the five metrics. Without `--separate-voice` none of this is added.
+
+| JSON field | Meaning here |
+| --- | --- |
+| `voice_leakage` | Share of the cue time in which Silero finds speech in the background stem, 0 to 1; towards 0 is better |
+| `leakage_floor` | Share of the time outside the cues in which Silero finds speech in the same background stem, 0 to 1: the judge's false alarms, the reference for `voice_leakage`. Here it also contains the speech the VAD dropped (see below) |
+| `rms_ratio_db` | RMS of the background relative to the mix inside the cues; clearly below 0 is better |
+| `voice_rms_in_cues_db` | RMS of the voice stem relative to the mix inside the cues; about 0 means the voice stem holds nearly everything there, towards -120 means it is near silent |
+| `music_effects_loss_db` | Energy of mix minus background relative to the mix outside the cues; -120 is the floor (nothing lost) |
+
+**The cues are the pipeline's own ASR transcript, not a reference.** An episode has no `ja.srt`: the cues are the merged segments the ASR step produced in the same run. They are not checked against the dialogue. A line the transcript misses is outside the cues, and a hallucinated line is inside them. The block and the JSON say so in `cues_label`.
+
+**Lines the VAD dropped count as outside the cues, which raises `leakage_floor`.** The ASR step decodes only what the VAD passes. Speech the VAD dropped is therefore in no cue, so the metrics treat it as time outside the cues. If the voice stem or the background holds that speech, Silero finds it there and `leakage_floor` rises, although it is not a false alarm. It can also add to `music_effects_loss_db`, because the voice stem takes that speech out of the background. The block repeats this in a `note:` line and the JSON in `vad_note`. A high `leakage_floor` on an episode can therefore mean dropped speech as well as noise or music; the ASR counts of the same run say how much the VAD dropped. The metrics are only as meaningful as the transcript.
+
+**Not computed.** When the metrics cannot be made, the run still succeeds. `not_computed` is then a reason (for example no ASR segments, segments outside the audio, a missing voice or background stem, a track that could not be extracted again, a different sample rate, or a failure of the metrics; the reasons never contain paths), the numbers are `null`, and the block has a line `separation quality <clip>: not computed: <reason>`.
+
+**Reading them against the six-clip metrics.** The clip numbers of [Separation quality](#separation-quality) use the cues of a reference `ja.srt`; the episode numbers use the ASR cues. Do not put them in one table as if they were the same measurement:
+
+- The cue sets differ, so `voice_leakage`, `leakage_floor` and the other values are comparable only in direction (the same reading of better and worse), not as figures. The ASR cues are usually shorter than the reference cues (dropped lines, merged segments), which moves speech from the cues to the outside and raises `leakage_floor`.
+- The domains differ. The clip set is five films of the 1930s, with noisy, narrow-band audio on which Silero may flag noise or music as speech, and one anime clip (`dbz-goku-vs-vegeta`, a fight scene with loud effects). The episode is an anime episode, whose audio is of a different kind (not a 1930s recording). A clip value from a 1930s film is no target for the episode. The anime clip is the closest clip to compare with; the 1930s clips say little about an anime episode.
+- A change between two episode runs (another model, other part sizes) on the same episode and the same ASR settings is the safest comparison. Another VAD or ASR setting changes the cues and so the metrics, even with the same stems.
+
+The values are relative like the other bench numbers, and none tells whether the result sounds good: use the listening excerpts of [`scripts/bench-separation.sh`](#separation-script) for that. No GPU run with these values has been made yet; they come with the next run of [`separation-episode`](open-measurements.md#separation-episode).
+
 ### Files
 
 With two presets, as by default, the command above writes `episode-fast.json` and `episode-best.json`; with one preset it writes `episode.json`. The pipeline writes its files into one folder per preset next to them, `episode-fast/` and `episode-best/` (`<result stem>-<preset>/`, also with one preset). For a video `episode.mkv` and the default languages a folder holds `episode.wav`, `episode.ja.srt`, `episode.de.srt` and `episode.de.mkv` (the muxed video keeps the suffix `.mkv` whatever the input has). These subtitles are the final ones of the pipeline, not the raw [hypothesis files](#subtitle-files) of a clip run.
