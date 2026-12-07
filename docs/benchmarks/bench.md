@@ -40,6 +40,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--translate-only` | Skip audio and ASR: the `translate` step runs on the `ja.srt` cues of each clip, so no fetched media is needed. CER and timing then compare the reference with itself (0), and only chrF and the translate runtime mean something. Stored as `settings.translate_only`. Used for [translation-models.md](translation-models.md) and [translation-context.md](translation-context.md) |
 | `--asr-only` | Run only `extract_audio` and `transcribe`, without Ollama, see [ASR-only runs](#asr-only-runs). Stored as `settings.asr_only`. Not together with `--translate-only` or `--vad-only` |
 | `--separation` | Run only the voice separation step on the clips with a `ja.srt` and score the stems against the cues, see [Separation quality](#separation-quality). Not together with `--translate-only`, `--asr-only`, `--vad-only`, `--episode`, `--glossary`, `--separate-voice` or `--preset`. `--clips` selects the clips. Run it with [`scripts/bench-separation.sh`](#separation-script) |
+| `--seam-part-seconds N` | With `--separation`: separate each clip a second time in parts of N seconds and compare it with the normal run, see [Seam comparison](#seam-comparison). `--seam-overlap-seconds S` (default 5) sets their overlap; N must be longer than twice S |
 | `--separation-extra {rocm,cuda,cpu}` | Extra of the separation environment `.venv-separation` (default: from the installed torch, see [Voice separation](../usage.md#voice-separation)). With `--separation` or `--episode --separate-voice` |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit or Ollama ran the translation model partly on the CPU ([offload](#ollama-cpu-offload)) |
@@ -274,6 +275,21 @@ A metric is `null` (`n/a`) when it is undefined, for example no cues. The `TOTAL
 
 **Listening excerpts.** For each clip a 20 s excerpt of the mix and of the background is written next to the result file as `excerpts/<clip>.mix.wav` and `excerpts/<clip>.background.wav` (float WAV at the track's 44.1 kHz). The offset is the start of the first cue, moved back so that the excerpt fits in the clip; a clip shorter than 20 s is written whole. Mix and background always use the same offset (`excerpt_start_s` in the JSON). The JSON names the files relative to its own folder (`excerpts/<clip>.mix.wav`), and the block shows the `Results:` path like the other modes, so no absolute path ends up in a [kept block](#kept-report-blocks).
 
+### Seam comparison
+
+The worker separates a track in overlapping parts and crossfades them (default parts of 300 s, 5 s overlap), so a clip longer than a part has seams where the result could differ from a one-part run. `--separation --seam-part-seconds N [--seam-overlap-seconds S]` makes that visible on the short clips: each clip is separated a second time by the worker with parts of N s (the normal run stays as it is; the pipeline step never passes the sizes) and each clip gets a `seam` block in the JSON; the other fields stay those of the normal run. Without the flag the block and the JSON have no seam fields at all. The normal run uses the worker's default parts of 300 s, so it is one part for clips up to 300 s (`1p` in the table).
+
+| JSON field (in `clips.<clip>.seam`) | Meaning |
+| --- | --- |
+| `one_part`, `parted` | `voice_leakage`, `rms_ratio_db`, `music_effects_loss_db` of the normal run and of the parted run (`parted` also has its `wall_seconds`) |
+| `delta` | parted minus normal for the three metrics (`null` if either is undefined) |
+| `seams_s` | Seam times in seconds, the middle of each crossfade, from `separation_seams.seam_positions` (the arithmetic of the worker's split); empty when the clip fits in one part |
+| `max_background_difference`, `max_background_difference_overall` | Largest absolute sample difference of the two background stems within ±2.5 s of each seam, and the largest of them (`null` without a seam). Full scale is 1.0; 0 means identical there |
+| `excerpt`, `excerpt_start_s` | 20 s of the parted background centred on the first seam (moved to fit in the clip), `excerpts/<clip>.background_seam1.wav`; not written without a seam |
+| `part_seconds`, `overlap_seconds` | The sizes of the parted run (also `settings.seam_part_seconds`, `seam_overlap_seconds`, `seam_window_seconds`) |
+
+The block gets a second table with both runs, the deltas, the seam count and the largest seam difference, and one line per clip with the difference at each seam. No run of it has been made yet.
+
 ### Separation script
 
 [`scripts/bench-separation.sh`](../../scripts/bench-separation.sh) does the whole run in one command, from the repository root, with relative paths only:
@@ -289,7 +305,7 @@ It runs, in this order, and stops at the first failing step:
 1. `UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-<extra>`: the [separation environment](../usage.md#voice-separation).
 2. `uv sync --extra <app extra>`: the environment the bench itself runs in (`rocm` for `SEPARATION_EXTRA=rocm`, `cuda` for `cuda`, none for `cpu`; `APP_EXTRA=rocm-gfx110x` overrides it).
 3. `pewpew-syncro-fetch-clips` for the public clips (with `--clips NAME ...` only those; `SKIP_FETCH=1` skips it). Clips that are not public, such as `dbz-goku-vs-vegeta`, are not part of it.
-4. `pewpew-syncro-bench --separation --separation-extra <extra> --output benchmarks/results/separation/<UTC time>/result.json`. The run fetches and checks the BandIt Plus weights first ([model files](../usage.md#voice-separation)); other arguments of the script are passed on.
+4. `pewpew-syncro-bench --separation --separation-extra <extra> --output benchmarks/results/separation/<UTC time>/result.json`. The run fetches and checks the BandIt Plus weights first ([model files](../usage.md#voice-separation)); other arguments of the script are passed on. The script adds `--seam-part-seconds 45 --seam-overlap-seconds 5` ([seam comparison](#seam-comparison)); `SEAM_PART_SECONDS=0` turns it off, `SEAM_PART_SECONDS=N` and `SEAM_OVERLAP_SECONDS=S` change the sizes.
 
 It sets no allocator variable or other environment tuning. At the end it prints the whole [report block](#report-block) between two marker lines, saved as `report-block.txt` next to the result, and the folder of the excerpts, `benchmarks/results/separation/<UTC time>/excerpts/` (`<clip>.mix.wav` and `<clip>.background.wav`). The exit code is that of the bench: 1 when a clip fails, no clip ran or the run crashed, the block is printed then too. `benchmarks/results/` is git-ignored; to keep a block as a [founder run](#kept-report-blocks), commit it as `docs/benchmarks/bench_separation_<date>.md`.
 
