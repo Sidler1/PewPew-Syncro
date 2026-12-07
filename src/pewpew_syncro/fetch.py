@@ -48,6 +48,12 @@ def _download(backend: str, repo: str) -> None:
     snapshot_download(repo, allow_patterns=allow_patterns(backend))
 
 
+def _fetch_cue_events() -> None:
+    from pewpew_syncro.benchmarks.cue_events import ensure_weights
+
+    ensure_weights()
+
+
 def _pull(model: str) -> None:
     if shutil.which("ollama") is None:
         raise _fail("Ollama is not installed.", "install Ollama, then start it with `ollama serve`.")
@@ -67,12 +73,23 @@ def main(argv: list[str] | None = None) -> int:
         "--only-separation", action="store_true",
         help="with --separation-model: fetch only the separation weights, not the Whisper and Ollama models",
     )
+    parser.add_argument(
+        "--cue-events", action="store_true",
+        help="also fetch the FireRedVAD audio-event weights of the optional cue-events mode into the cache (about 2.4 MB, "
+        "checked by SHA-256, from huggingface.co and us.aws.cdn.hf.co)",
+    )
+    parser.add_argument(
+        "--only-cue-events", action="store_true",
+        help="with --cue-events: fetch only those weights, not the Whisper and Ollama models",
+    )
     args = parser.parse_args(argv)
     if args.only_separation and args.separation_model is None:
         parser.error("--only-separation needs --separation-model")
+    if args.only_cue_events and not args.cue_events:
+        parser.error("--only-cue-events needs --cue-events")
 
     tasks: list[tuple[str, Callable[[], None]]] = []
-    if not args.only_separation:
+    if not args.only_separation and not args.only_cue_events:
         backends = available_backends()
         if "ctranslate2" not in backends:
             print("Skipping the ctranslate2 models: faster-whisper is not installed (NVIDIA `cuda` extra only).")
@@ -83,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.separation_model is not None:
         model = args.separation_model
         tasks.append((f"Separation model {model} (from {MODEL_HOSTS[model]})", partial(ensure_models, model)))
+    if args.cue_events:
+        tasks.append(("FireRedVAD audio-event weights (from huggingface.co and us.aws.cdn.hf.co)", _fetch_cue_events))
 
     failed = []
     for number, (label, run) in enumerate(tasks, start=1):

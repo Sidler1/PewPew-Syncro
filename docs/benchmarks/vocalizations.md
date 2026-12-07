@@ -112,6 +112,45 @@ Environment of the measurements below: 2026-12-02, CPU only (20 cores, no GPU), 
 
 No number in this page is invented: the tests (`tests/test_bench_vocal.py`) check the scoring on synthetic segments and a synthetic annotation, not on this clip.
 
+## Lost cues by audio event
+
+Which of the annotated cues does the first VAD pass lose, and is the sound speech that Silero misses, or singing, music or noise? The [cue-events mode](bench.md#cue-events) answers it on the CPU: a lost cue is one that overlaps none of the windows the pipeline decodes (Silero at the default settings, merged). FireRedVAD's audio-event model then labels each lost cue as speech, singing or music, or `none` when no label covers at least half of the cue. No GPU, no ASR, no translation. The run of 2026-12-07 (CPU, `pewpew-syncro-cue-events`, commit of this page) is below; the raw report is not committed (`benchmarks/results/` is git-ignored).
+
+**All kinds, texts and labels in these tables come from the [unchecked machine draft](#sources-of-the-current-annotation).** Nobody has listened to the cues, so a "vocalization" may be speech and the other way round, and the FireRedVAD labels are a second machine opinion, not the truth.
+
+### `priest-of-darkness-fight-1936`
+
+7 of 12 annotated cues are lost. No voice stem was used (the separation environment is not installed in this run), so there is no stem column; the Silero maximum is on the mix.
+
+| cue | text (draft) | kind (draft) | FireRedVAD events on the mix | Silero max p |
+| --- | --- | --- | --- | --- |
+| 1 | はぁっ | vocalization | speech | 0.27 |
+| 2 | ああ | vocalization | speech | 0.16 |
+| 3 | おいおい！こいつ… | speech | none | 0.77 |
+| 6 | やろう！ | speech | speech | 0.16 |
+| 7 | ん | vocalization | speech | 0.02 |
+| 8 | うわっ | vocalization | none | 0.13 |
+| 12 | よっ！ | vocalization | speech | 0.44 |
+
+| kind (draft) | lost | labelled speech | labelled none | labelled singing or music |
+| --- | --- | --- | --- | --- |
+| speech | 2 | 1 | 1 | 0 |
+| vocalization | 5 | 4 | 1 | 0 |
+
+### `dbz-goku-vs-vegeta`
+
+**Not run: the clip is still open.** Its video is local-only and copyrighted, it is not in git and was not in the worktree (`benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4`, [clips.md](clips.md)), so the mode skipped it with a note. No number exists for it. To fill it in, copy the file there and run `uv run --extra cue-events pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta`.
+
+### Reading
+
+This is one clip, 7 lost cues, unchecked annotations: a hint, not a measurement.
+
+- **No lost cue is labelled singing or music.** FireRedVAD finds speech in 5 of the 7 (4 of the 5 vocalization cues, 1 of the 2 speech cues), and nothing at all in 2 (cue 3, a speech cue, and cue 8, a short `うわっ`). On this clip the lost cues look like voice that Silero misses, not like music or singing that it rightly ignores. The speech label is no proof of words: FireRedVAD also calls a scream or a grunt speech, so for the 4 vocalization cues it says "a human voice is there", which is what the annotation says too.
+- **Real speech lines lost:** only cue 6 (`やろう！`, Silero max 0.16) is a speech line that both the annotation and FireRedVAD call speech. Cue 3 is the other lost speech line; FireRedVAD finds nothing there although Silero reaches 0.77 on a chunk, so it is no clean case either way.
+- **What it implies for the [rescue pass](../usage.md#rescue-pass-experimental) (`--vad-rescue-threshold`, e.g. 0.3):** the Silero maximum is the largest probability of any 32 ms chunk, and a window needs more than one chunk (`vad_min_speech_ms` is 250). Only cue 12 (0.44) and cue 3 (0.77) have a chunk above 0.3 (cue 1 reaches 0.27, the other four lie at 0.16 or lower), so a rescue at 0.3 can reach at most 2 of the 7 lost cues, and only if a window forms around the chunk. Most of the loss lies below any usable Silero threshold. Whether the pass recovers lines is the open [`vad-rescue-gpu`](open-measurements.md) measurement; this table does not replace it.
+- **VAD swap:** FireRedVAD's speech label covers 5 of the 7 lost cues, where Silero covers none by definition. That makes a different first-pass VAD plausible, but this table does not show the price: the speech label of an audio-event model also covers screams and noise, so the number of false windows (extra decode time, hallucinated lines on noise) is unmeasured. A swap needs its own run over all clips, not this table.
+- **Voice-stem VAD:** not tested here, because no stem was available (the stem column of the mode stays `n/a`; give `--stems DIR` with `<clip>.voice.wav` files to fill it). The earlier [VAD-on-stem result](vad-sweep.md#cpu-vad-on-the-separated-voice-stem) for this clip found less speech on the stem than on the mix at default settings, so the stem is not an obvious fix for the lost cues; this page adds no evidence either way.
+
 ## Caveats
 
 - The annotation of the clip is pre-annotated with Whisper and SenseVoice and **not checked** by a person yet (`annotation_status: unchecked`). Numbers based on it show agreement with that draft, not the true rate. Say so when quoting them.
