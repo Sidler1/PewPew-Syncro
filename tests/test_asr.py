@@ -941,7 +941,10 @@ def length_tagging_whisper(log, fails_above=None):
     """A fake pipeline that answers each window with its length in seconds as the text."""
 
     def whisper(inputs, batch_size, **kwargs):
-        seconds = [len(window["raw"]) // asr.SAMPLE_RATE for window in inputs]
+        # Like the real pipeline, take "raw" and "sampling_rate" out of the caller's dicts.
+        seconds = [len(window.pop("raw")) // asr.SAMPLE_RATE for window in inputs]
+        for window in inputs:
+            window.pop("sampling_rate")
         log.append((batch_size, seconds))
         if fails_above and batch_size > fails_above:
             raise OutOfMemoryError("CUDA out of memory")
