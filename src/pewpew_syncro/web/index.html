@@ -23,7 +23,10 @@
   .running { color: var(--blue); }
   .done { color: var(--green); }
   .failed { color: var(--red); }
-  #message { color: var(--red); min-height: 1.2rem; }
+  label.check { flex-direction: row; align-items: center; gap: .5rem; }
+  #message { color: var(--red); min-height: 1.2rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  code { font-family: ui-monospace, monospace; user-select: all; overflow-wrap: anywhere; }
+  .stems { color: var(--mute); font-size: .85rem; margin-top: .3rem; }
   .msg { min-height: 1.2rem; }
   .empty { color: var(--mute); }
   section { margin-top: 2rem; }
@@ -46,6 +49,9 @@
   <label>Opening end <input id="opening-end" class="time" placeholder="1:35" title="seconds or mm:ss"></label>
   <label>Ending start (optional) <input id="ending-start" class="time" placeholder="22:10" title="seconds or mm:ss"></label>
   <label>Ending end <input id="ending-end" class="time" placeholder="23:40" title="seconds or mm:ss"></label>
+  <label class="check" title="Writes the voice and the background of the audio track as two WAV files. Needs the separation environment; if it is missing, the upload is refused with the install command.">
+    <input type="checkbox" id="separate-voice"> Separate voice (optional)
+  </label>
   <button type="submit" id="submit">Upload</button>
 </form>
 <progress id="bar" value="0" max="1" hidden></progress>
@@ -97,7 +103,15 @@
 <script>
 const $ = (id) => document.getElementById(id);
 
-function show(text) { $("message").textContent = text; }
+// Text between backticks (a command to run) is shown as selectable code, so it can be copied.
+function show(text) {
+  $("message").replaceChildren(...String(text ?? "").split("`").map((part, i) => {
+    if (i % 2 === 0) return part;
+    const code = document.createElement("code");
+    code.textContent = part;
+    return code;
+  }));
+}
 
 const PRESET_LABELS = { fast: "Fast", best: "Best quality" };
 const presetLabel = (name) => PRESET_LABELS[name] || name;
@@ -145,6 +159,24 @@ function skipped(job) {
   return ranges.map((r) => `${r.kind} ${clock(r.start)}–${clock(r.end)} (${r.source})`).join(", ");
 }
 
+// The stems and the figures of the voice separation of a finished job, as a block under the result links.
+function separationInfo(job) {
+  const block = document.createElement("div");
+  block.className = "stems";
+  const line = (label, content) => {
+    const div = document.createElement("div");
+    div.append(`${label}: `, content);
+    block.append(div);
+  };
+  const path = (value) => Object.assign(document.createElement("code"), { textContent: value });
+  line("Voice stem", job.voice_path ? path(job.voice_path) : "not written");
+  line("Background stem", job.background_path ? path(job.background_path) : "not written");
+  line("Voice separation", job.separation
+    ? job.separation.summary
+    : "no runtime or memory figures were reported");
+  return block;
+}
+
 function render(jobs) {
   const body = $("jobs");
   body.replaceChildren();
@@ -152,7 +184,7 @@ function render(jobs) {
     const row = body.insertRow();
     cell(row, job.filename);
     cell(row, `${job.source_lang} → ${job.target_lang}`);
-    cell(row, presetLabel(job.preset));
+    cell(row, presetLabel(job.preset) + (job.separate_voice ? " + voice separation" : ""));
     cell(row, job.status).className = job.status;
     let step = "";
     if (job.status === "running" && job.step) step = `${job.step_number}/${job.step_total} ${job.step}`;
@@ -164,6 +196,7 @@ function render(jobs) {
       result.append(link(job, "srt"), " ");
       if (job.source_srt_path) result.append(link(job, "source-srt", `.${job.source_lang}.srt`), " ");
       result.append(link(job, "mkv"));
+      if (job.separate_voice) result.append(separationInfo(job));
     }
     const actions = cell(row, null);
     if (job.status === "done" || job.status === "failed") actions.append(button("Delete", () => deleteJob(job)));
@@ -216,7 +249,7 @@ function manualRange(kind) {
 function uploadVideo(file, glossaryToken, ranges) {
   const query = new URLSearchParams({
     filename: file.name, source: $("source").value, target: $("target").value,
-    preset: $("preset").value,
+    preset: $("preset").value, separate_voice: String($("separate-voice").checked),
   });
   for (const [kind, range] of Object.entries(ranges)) if (range) query.set(kind, range);
   if ($("job-series").value) query.set("series", $("job-series").value);
