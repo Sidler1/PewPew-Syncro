@@ -204,6 +204,11 @@ def doc_part_ids() -> list[str]:
     return re.findall(r"^\| \[`([a-z0-9-]+)`\]\(#", text, re.MULTILINE)
 
 
+def every_part_but_the_one_on_hold() -> str:
+    """`--only` list of every part except the one on hold: the old default run, now an explicit choice."""
+    return ",".join(part for part in doc_part_ids() if part != "episode-merge-gap-3")
+
+
 # Every mode the script names a file after, by part, as docs/benchmarks/open-measurements.md describes the runs.
 DEFAULT_FILES = {
     "separation-clips": ["bench_separation_"],
@@ -233,7 +238,7 @@ def test_the_part_ids_of_the_script_are_those_of_the_open_measurements_page(tmp_
 
 
 def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv")
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_one_on_hold())
 
     assert done.returncode == 0, done.stderr
     names = kept(tmp_path)
@@ -257,7 +262,7 @@ def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
 
 
 def test_the_commands_are_those_of_the_open_measurements_page(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv")
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_one_on_hold())
 
     assert done.returncode == 0, done.stderr
     bench = calls_of(tmp_path, "bench")
@@ -308,7 +313,7 @@ def test_skip_setup_runs_only_the_parts(tmp_path):
 
 
 def test_one_failing_part_does_not_stop_the_others_and_the_summary_names_its_error(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_FAIL="--no-vad")
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_one_on_hold(), FAKE_FAIL="--no-vad")
 
     assert done.returncode == 1
     assert re.search(r"^  failed\s+vad-on-off-gpu\s.*vad-off: RuntimeError: GPU went away", done.stdout, re.MULTILINE)
@@ -334,7 +339,7 @@ def summary_row(text: str, part: str) -> list[str]:
 
 
 def test_a_run_without_episode_prints_not_run_before_the_paste_block_and_the_summary_file_lists_it(tmp_path):
-    done = run_script(tmp_path)
+    done = run_script(tmp_path, "--only", every_part_but_the_one_on_hold())
 
     assert done.returncode == 0, done.stderr
     lines = done.stdout.splitlines()
@@ -351,7 +356,10 @@ def test_a_run_without_episode_prints_not_run_before_the_paste_block_and_the_sum
 
 def test_a_failed_part_shows_its_exit_code_and_last_error_line_in_the_output_and_the_summary_file(tmp_path):
     error = "CudaError: out of memory on device 0"
-    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_FAIL="--no-vad", FAKE_FAIL_CODE="3", FAKE_FAIL_LINE=error)
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_one_on_hold(),
+        FAKE_FAIL="--no-vad", FAKE_FAIL_CODE="3", FAKE_FAIL_LINE=error,
+    )
 
     assert done.returncode == 1
     line = f"vad-on-off-gpu FAILED (exit 3): {error}"
@@ -387,7 +395,7 @@ def test_the_summary_file_does_not_overwrite_an_earlier_one(tmp_path):
 
 
 def test_every_part_can_fail_without_stopping_the_next(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_FAIL="--preset")
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_one_on_hold(), FAKE_FAIL="--preset")
 
     assert done.returncode == 1
     assert len(calls_of(tmp_path, "bench")) == 26  # every run was started, none was skipped after a failure
@@ -488,8 +496,8 @@ def test_the_bandit_v2_part_needs_the_dbz_clip_and_is_skipped_without_it(tmp_pat
     assert not [name for name in kept(tmp_path) if "bandit-v2" in name]
 
 
-def test_a_plain_run_runs_the_bandit_v2_part_once_after_the_clip_part(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv")
+def test_the_bandit_v2_part_runs_once_after_the_clip_part_when_both_are_chosen(tmp_path):
+    done = run_script(tmp_path, "--only", "separation-clips,separation-clips-bandit-v2")
 
     assert done.returncode == 0, done.stderr
     calls = calls_of(tmp_path, "separation")
@@ -498,7 +506,7 @@ def test_a_plain_run_runs_the_bandit_v2_part_once_after_the_clip_part(tmp_path):
 
 
 def test_missing_inputs_skip_the_parts_with_the_reason(tmp_path):
-    done = run_script(tmp_path, dbz=False)
+    done = run_script(tmp_path, "--only", every_part_but_the_one_on_hold(), dbz=False)
 
     assert done.returncode == 0, done.stderr
     for part in ("regression-baseline", "vad-on-off-gpu", "vad-merge-gap-gpu", "vad-pad-gpu"):
@@ -513,7 +521,7 @@ def test_missing_inputs_skip_the_parts_with_the_reason(tmp_path):
 
 
 def test_a_dbz_file_with_the_wrong_checksum_is_not_used(tmp_path):
-    done = run_script(tmp_path, dbz_bytes=b"some other video")
+    done = run_script(tmp_path, "--only", "regression-baseline", dbz_bytes=b"some other video")
 
     assert "skipped" in summary_line(done, "regression-baseline")
     assert "sha256" in summary_line(done, "regression-baseline")
@@ -770,3 +778,148 @@ def test_the_open_measurements_page_lists_the_bandit_v2_part_as_open_with_its_co
     assert "needs dbz" in section and "Vegeta-Vs-Goku.mp4" in section
     assert "below 0.5" in section and "about 1 GiB" in section
     assert "- **Status.** open." in section
+
+
+def doc_overview() -> dict[str, tuple[str, str]]:
+    """part id -> (status word, group) from the Overview table of docs/benchmarks/open-measurements.md."""
+    rows = re.findall(r"^\| \[`([a-z0-9-]+)`\]\(#[^|]*\|[^|]*\| (open|done)[^|]*\| ([^|]+) \|", DOC.read_text(encoding="utf-8"), re.MULTILINE)
+    return {part: (status, group.strip().replace("on hold", "hold")) for part, status, group in rows}
+
+
+def listed_parts(tmp_path: Path) -> dict[str, tuple[str, str]]:
+    done = run_script(tmp_path, "--list")
+    assert done.returncode == 0, done.stderr
+    parts = {}
+    for line in done.stdout.splitlines():
+        part, group, status, _needs = line.split("\t")
+        parts[part] = (status.removeprefix("status "), group.removeprefix("group "))
+    return parts
+
+
+def test_the_status_and_group_of_every_part_are_those_of_the_overview_table(tmp_path):
+    overview = doc_overview()
+
+    assert sorted(overview) == sorted(doc_part_ids())
+    assert listed_parts(tmp_path) == overview
+    assert overview["asr-split-gaps-gpu"] == ("open", "asr")  # an open part of the old backlog is current work again
+
+
+def test_a_default_run_runs_only_the_open_current_parts_and_leaves_backlog_and_done_parts_out(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    # the open current parts run: the Bandit v2 clips, the episode, the open backlog entry that moved to group asr
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv"]
+    bench = calls_of(tmp_path, "bench")
+    assert len(bench) == 4 and all("--asr-only --preset best --asr-backend transformers" in call for call in bench)
+    assert sum("--asr-split-at-gaps" in call for call in bench) == 2
+    for part in ("separation-clips-bandit-v2", "separation-episode", "asr-split-gaps-gpu"):
+        assert re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
+    # no backlog bench command, no done part, no part on hold
+    for part in ("separation-clips", "regression-baseline", "episode-merge-gap-3", *[p for p, (_, g) in doc_overview().items() if g == "backlog"]):
+        if part != "asr-split-gaps-gpu":
+            assert not re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
+    assert not [call for call in calls_of(tmp_path, "fetch") if "--only priest-of-darkness" in call]
+    names = kept(tmp_path)
+    assert f"bench_separation_{DATE}.md" not in names and f"bench_fast_best_{DATE}.md" not in names
+    assert not any(name.startswith(("bench_vad", "bench_translate", "bench_context", "bench_swap", "bench_beams")) for name in names)
+
+
+def test_a_default_run_pulls_only_the_preset_models_of_the_selected_parts(tmp_path):
+    with_episode = run_script(tmp_path / "with", "--episode", "episode.mkv")
+    without_episode = run_script(tmp_path / "without")
+
+    assert with_episode.returncode == 0 and without_episode.returncode == 0
+    # the episode run is `--preset best`: its model and no other, none of the backlog's extra models
+    assert calls_of(tmp_path / "with", "ollama") == ["ollama pull qwen3.5:9b"]
+    # without the episode file the open parts translate nothing: ASR only and the clip bench need no Ollama
+    assert calls_of(tmp_path / "without", "ollama") == []
+    assert "no selected part translates" in without_episode.stderr
+
+
+def test_a_default_run_names_what_it_left_out_and_how_to_run_it(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv")
+
+    overview = doc_overview()
+    backlog = [part for part, (_, group) in overview.items() if group == "backlog"]
+    finished = [part for part, (status, group) in overview.items() if status == "done" and group != "backlog"]
+    assert done.returncode == 0, done.stderr
+    counts = f"backlog {len(backlog)}, done {len(finished)}, hold 1"
+    assert f"Left out by default: {counts}" in done.stdout
+    assert done.stdout.index("Left out by default") < done.stdout.index("Paste everything between")
+    assert "NOT RUN" not in done.stdout
+    summary = done.stdout[done.stdout.index("== Summary") :]
+    (backlog_line,) = [line for line in summary.splitlines() if line.startswith("  not run  backlog (")]
+    assert f"({len(backlog)})" in backlog_line and "pass --include-backlog" in backlog_line
+    assert all(part in backlog_line for part in backlog)
+    (done_line,) = [line for line in summary.splitlines() if line.startswith("  not run  done (")]
+    assert "use --only ID to repeat" in done_line and all(part in done_line for part in finished)
+    assert any(line.startswith("  not run  hold (1): episode-merge-gap-3") for line in summary.splitlines())
+    text = summary_file(tmp_path)
+    assert summary_row(text, "vad-pad-gpu")[1:4] == ["not run", "-", "backlog: pass --include-backlog"]
+    assert summary_row(text, "regression-baseline")[3] == "done: use --only ID to repeat"
+    assert summary_row(text, "episode-merge-gap-3")[3] == "hold: pass --include-hold"
+    assert summary_row(text, "asr-split-gaps-gpu")[1] == "ok"
+
+
+def test_include_backlog_brings_the_backlog_parts_and_their_models_back(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--include-backlog")
+
+    assert done.returncode == 0, done.stderr
+    bench = calls_of(tmp_path, "bench")
+    assert any("--no-vad" in call for call in bench)
+    assert sum("--asr-only --preset best --vad-merge-gap-s" in call for call in bench) == 3
+    assert any("--translate-only --translation-model qwen3:8b" in call for call in bench)
+    assert any("--preset best --asr-beams 5 --asr-batch-size 1" in call for call in bench)
+    assert any("--preset fast best --asr-batch-size 2" in call for call in bench)
+    assert sum("--asr-split-at-gaps" in call for call in bench) == 2  # the open part still runs once
+    ollama = calls_of(tmp_path, "ollama")
+    for model in ("qwen3.5:9b", "translategemma:4b", "translategemma:12b", "qwen3:8b"):
+        assert f"ollama pull {model}" in ollama
+    assert any("fetch pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936" in call for call in calls_of(tmp_path, "fetch"))
+    for part in (p for p, (_, group) in doc_overview().items() if group == "backlog"):
+        assert re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
+    # a done part outside the backlog and the part on hold stay out
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv"]
+    assert "Left out by default: done 2, hold 1" in done.stdout
+    assert "not run  backlog" not in done.stdout
+
+
+def test_include_backlog_with_skip_leaves_that_backlog_part_and_its_pull_out(tmp_path):
+    done = run_script(tmp_path, "--include-backlog", "--skip", "translation-vram-gpu")
+
+    assert done.returncode == 0, done.stderr
+    assert "ollama pull translategemma:12b" not in calls_of(tmp_path, "ollama")
+    assert not any("--translate-only --translation-model qwen3:8b" in call for call in calls_of(tmp_path, "bench"))
+    assert any("--translate-only --translation-model hf.co" in call for call in calls_of(tmp_path, "bench"))
+
+
+def test_only_runs_a_single_backlog_part_with_its_models_and_nothing_else(tmp_path):
+    asr_only = run_script(tmp_path / "gap", "--only", "vad-merge-gap-gpu")
+    swap = run_script(tmp_path / "swap", "--only", "translation-swap")
+
+    assert asr_only.returncode == 0 and swap.returncode == 0
+    assert len(calls_of(tmp_path / "gap", "bench")) == 3 and calls_of(tmp_path / "gap", "separation") == []
+    assert calls_of(tmp_path / "gap", "ollama") == []  # --asr-only needs no Ollama
+    assert len(calls_of(tmp_path / "swap", "bench")) == 2
+    assert sorted(calls_of(tmp_path / "swap", "ollama")) == ["ollama pull qwen3.5:9b", "ollama pull translategemma:4b"]
+    assert re.search(r"^  ok\s+translation-swap\s", swap.stdout, re.MULTILINE)
+
+
+def test_only_repeats_a_done_part_that_a_default_run_leaves_out(tmp_path):
+    baseline = run_script(tmp_path / "baseline", "--only", "regression-baseline")
+    clips = run_script(tmp_path / "clips", "--only", "separation-clips")
+
+    assert baseline.returncode == 0 and clips.returncode == 0
+    (call,) = calls_of(tmp_path / "baseline", "bench")
+    assert "--preset fast best --output" in call
+    assert sorted(calls_of(tmp_path / "baseline", "ollama")) == ["ollama pull qwen3.5:9b", "ollama pull translategemma:4b"]
+    assert calls_of(tmp_path / "clips", "separation") == ["separation"]
+    assert calls_of(tmp_path / "clips", "ollama") == []  # the clip bench translates nothing
+    assert f"bench_separation_{DATE}.md" in kept(tmp_path / "clips")
+
+
+def test_the_help_names_the_backlog_flag(tmp_path):
+    done = run_script(tmp_path, "--help")
+
+    assert done.returncode == 0 and "--include-backlog" in done.stdout

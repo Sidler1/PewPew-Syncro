@@ -2,26 +2,30 @@
 # One command for the founder's RX 9070 measurements: setup, downloads, every open part, report blocks, summary.
 #
 #   scripts/founder-measure.sh [--episode FILE] [--dbz FILE] [--only ID[,ID]...] [--skip ID[,ID]...]
-#                              [--include-hold] [--list]      (run it in the repository root)
+#                              [--include-backlog] [--include-hold] [--list]      (run it in the repository root)
 #
-# It runs every open part of docs/benchmarks/open-measurements.md (the list is PART_TABLE below, one place) by calling the
-# existing scripts/bench-separation.sh and the existing pewpew-syncro-bench / pewpew-syncro-fetch-* commands. There is no
-# measurement code in this script.
+# A default run runs only the parts that are still open and needed for current work (status open, group not backlog or hold,
+# see docs/benchmarks/open-measurements.md; the list is PART_TABLE below, one place) by calling the existing
+# scripts/bench-separation.sh and the existing pewpew-syncro-bench / pewpew-syncro-fetch-* commands. There is no
+# measurement code in this script. It leaves out, and says so, the frozen tuning backlog, the parts on hold and the parts
+# that are done; the Ollama models it pulls are those of the presets the selected parts name.
 #   --episode FILE   the whole episode for separation-episode (and episode-merge-gap-3, which is on hold). separation-episode
 #                    runs scripts/bench-separation.sh --episode-only --episode FILE: no clip bench, unless separation-clips
 #                    is selected too, which runs once on its own without --episode.
 #   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet (the part
 #                    separation-clips-bandit-v2 needs it: it measures the same six clips as separation-clips)
-#   --only IDS       run only these parts (also a part that is on hold)
+#   --only IDS       run only these parts (also a done part, a backlog part or a part that is on hold)
 #   --skip IDS       leave these parts out
+#   --include-backlog  also run the frozen tuning backlog (group backlog), with the Ollama models it needs
 #   --include-hold   also run the parts that are on hold (episode-merge-gap-3)
 #   --list           print the part ids with what they need and stop
 # A part whose input is missing is skipped with the reason. A failing part does not stop the others.
 # Every report block is saved verbatim as docs/benchmarks/bench_<mode>_<date>.md (an episode run also as .json), with home,
 # cache and repository path prefixes replaced by <home>, <cache>, <data> and <repo>. Nothing is committed or pushed.
-# Right before the paste block it prints one `<part> NOT RUN: <reason>` line per skipped part and one
-# `<part> FAILED (exit N): <last error line>` line per failed part. It also writes docs/benchmarks/bench_run-summary_<date>.md
-# (same date, suffix and redaction rules): every part with status, reason, exit code and last error line.
+# Right before the paste block it prints one `<part> NOT RUN: <reason>` line per skipped part, one
+# `<part> FAILED (exit N): <last error line>` line per failed part and one `Left out by default:` line with the counts of the
+# backlog, done and hold parts it did not run. It also writes docs/benchmarks/bench_run-summary_<date>.md (same date, suffix
+# and redaction rules): every part with status, reason (a part left out says why), exit code and last error line.
 # Variables, all optional:
 #   SEPARATION_EXTRA  rocm (default), cuda or cpu, as in scripts/bench-separation.sh
 #   APP_EXTRA         extra of the app environment (default: rocm for rocm, cuda for cuda, none for cpu; rocm-gfx110x on RX 7000)
@@ -40,9 +44,12 @@ log() { echo "$*" >&2; }
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The part list: one line per command, fields separated by |
-#   id | group | needs | save | mode | command
+#   id | group | status | needs | save | mode | command
 # id     the part id of docs/benchmarks/open-measurements.md. Parts run in this order (the risky one last).
-# group  separation, regression or backlog run by default; hold only with --include-hold or --only.
+# group  separation, regression and asr are current work; backlog is the frozen tuning backlog (only with --include-backlog
+#        or --only); hold only with --include-hold or --only.
+# status open or done, as in the Status column of the Overview of open-measurements.md (a test keeps them equal). A default
+#        run leaves a done part out (use --only ID to repeat it); a backlog part follows its group, not its status.
 # needs  - (nothing), dbz (the local-only clip), episode (--episode FILE)
 # save   block (the report block, saved as bench_<mode>_<date>.md), block+json (also the --output JSON),
 #        none (a preparation step: pull, fetch)
@@ -55,41 +62,41 @@ log() { echo "$*" >&2; }
 #        with --episode-only (no clip bench).
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
-  "separation-clips|separation|-|block|separation|scripts/bench-separation.sh"
-  "separation-clips-bandit-v2|separation|dbz|block|separation-bandit-v2|scripts/bench-separation.sh --separation-model bandit-v2-multi"
-  "separation-episode|separation|episode|block+json|separation-episode|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
-  "regression-baseline|regression|dbz|block|fast_best|pewpew-syncro-bench --preset fast best --output {OUT}"
-  "vad-on-off-gpu|backlog|dbz|none|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
-  "vad-on-off-gpu|backlog|dbz|block|vad-on|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output {OUT}"
-  "vad-on-off-gpu|backlog|dbz|block|vad-off|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --no-vad --output {OUT}"
-  "vad-merge-gap-gpu|backlog|dbz|block|vad-merge-gap-0|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 0 --output {OUT}"
-  "vad-merge-gap-gpu|backlog|dbz|block|vad-merge-gap-1|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 1 --output {OUT}"
-  "vad-merge-gap-gpu|backlog|dbz|block|vad-merge-gap-30|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 30 --output {OUT}"
-  "vad-pad-gpu|backlog|dbz|block|vad-pad-30-run1|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
-  "vad-pad-gpu|backlog|dbz|block|vad-pad-200-run1|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
-  "vad-pad-gpu|backlog|dbz|block|vad-pad-30-run2|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
-  "vad-pad-gpu|backlog|dbz|block|vad-pad-200-run2|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
-  "translation-vram-gpu|backlog|-|none|-|ollama pull translategemma:12b"
-  "translation-vram-gpu|backlog|-|none|-|ollama pull qwen3:8b"
-  "translation-vram-gpu|backlog|-|block|translate-translategemma-12b|pewpew-syncro-bench --translate-only --translation-model translategemma:12b --output {OUT}"
-  "translation-vram-gpu|backlog|-|block|translate-qwen3-8b|pewpew-syncro-bench --translate-only --translation-model qwen3:8b --output {OUT}"
-  "translation-12b-quants|backlog|-|none|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS"
-  "translation-12b-quants|backlog|-|none|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M"
-  "translation-12b-quants|backlog|-|block|translate-12b-i1-IQ4_XS|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS --output {OUT}"
-  "translation-12b-quants|backlog|-|block|translate-12b-i1-Q3_K_M|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M --output {OUT}"
-  "translation-context-gpu|backlog|-|block|context-3-best|pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output {OUT}"
-  "translation-context-gpu|backlog|-|block|context-0-best|pewpew-syncro-bench --translate-only --preset best --translation-context 0 --output {OUT}"
-  "translation-context-gpu|backlog|-|block|context-3-fast|pewpew-syncro-bench --translate-only --preset fast --translation-context 3 --output {OUT}"
-  "translation-context-gpu|backlog|-|block|context-0-fast|pewpew-syncro-bench --translate-only --preset fast --translation-context 0 --output {OUT}"
-  "translation-swap|backlog|-|block|swap-best-4b|pewpew-syncro-bench --preset best --translation-model translategemma:4b --output {OUT}"
-  "translation-swap|backlog|-|block|swap-fast-9b|pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output {OUT}"
-  "asr-beams-batch1|backlog|-|block|beams5-batch1|pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output {OUT}"
-  "batch-spread|backlog|-|block|fast_best-batch2|pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output {OUT}"
-  "episode-merge-gap-3|hold|episode|block+json|episode-merge-gap-3|pewpew-syncro-bench --episode {EPISODE} --preset best --vad-merge-gap-s 3 --output {OUT}"
-  "asr-split-gaps-gpu|backlog|-|block|split-off-run1|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
-  "asr-split-gaps-gpu|backlog|-|block|split-on-run1|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
-  "asr-split-gaps-gpu|backlog|-|block|split-off-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
-  "asr-split-gaps-gpu|backlog|-|block|split-on-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
+  "separation-clips|separation|done|-|block|separation|scripts/bench-separation.sh"
+  "separation-clips-bandit-v2|separation|open|dbz|block|separation-bandit-v2|scripts/bench-separation.sh --separation-model bandit-v2-multi"
+  "separation-episode|separation|open|episode|block+json|separation-episode|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
+  "regression-baseline|regression|done|dbz|block|fast_best|pewpew-syncro-bench --preset fast best --output {OUT}"
+  "vad-on-off-gpu|backlog|done|dbz|none|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
+  "vad-on-off-gpu|backlog|done|dbz|block|vad-on|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output {OUT}"
+  "vad-on-off-gpu|backlog|done|dbz|block|vad-off|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --no-vad --output {OUT}"
+  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-0|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 0 --output {OUT}"
+  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-1|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 1 --output {OUT}"
+  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-30|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 30 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-30-run1|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-200-run1|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-30-run2|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-200-run2|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
+  "translation-vram-gpu|backlog|done|-|none|-|ollama pull translategemma:12b"
+  "translation-vram-gpu|backlog|done|-|none|-|ollama pull qwen3:8b"
+  "translation-vram-gpu|backlog|done|-|block|translate-translategemma-12b|pewpew-syncro-bench --translate-only --translation-model translategemma:12b --output {OUT}"
+  "translation-vram-gpu|backlog|done|-|block|translate-qwen3-8b|pewpew-syncro-bench --translate-only --translation-model qwen3:8b --output {OUT}"
+  "translation-12b-quants|backlog|done|-|none|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS"
+  "translation-12b-quants|backlog|done|-|none|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M"
+  "translation-12b-quants|backlog|done|-|block|translate-12b-i1-IQ4_XS|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS --output {OUT}"
+  "translation-12b-quants|backlog|done|-|block|translate-12b-i1-Q3_K_M|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-3-best|pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-0-best|pewpew-syncro-bench --translate-only --preset best --translation-context 0 --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-3-fast|pewpew-syncro-bench --translate-only --preset fast --translation-context 3 --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-0-fast|pewpew-syncro-bench --translate-only --preset fast --translation-context 0 --output {OUT}"
+  "translation-swap|backlog|done|-|block|swap-best-4b|pewpew-syncro-bench --preset best --translation-model translategemma:4b --output {OUT}"
+  "translation-swap|backlog|done|-|block|swap-fast-9b|pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output {OUT}"
+  "asr-beams-batch1|backlog|done|-|block|beams5-batch1|pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output {OUT}"
+  "batch-spread|backlog|done|-|block|fast_best-batch2|pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output {OUT}"
+  "episode-merge-gap-3|hold|open|episode|block+json|episode-merge-gap-3|pewpew-syncro-bench --episode {EPISODE} --preset best --vad-merge-gap-s 3 --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-off-run1|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-on-run1|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-off-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-on-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
@@ -102,6 +109,7 @@ dbz_source=""
 only=()
 skip=()
 include_hold=0
+include_backlog=0
 list_only=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -136,12 +144,16 @@ while [[ $# -gt 0 ]]; do
       include_hold=1
       shift
       ;;
+    --include-backlog)
+      include_backlog=1
+      shift
+      ;;
     --list)
       list_only=1
       shift
       ;;
     -h | --help)
-      echo "usage: scripts/founder-measure.sh [--episode FILE] [--dbz FILE] [--only ID[,ID]...] [--skip ID[,ID]...] [--include-hold] [--list]"
+      echo "usage: scripts/founder-measure.sh [--episode FILE] [--dbz FILE] [--only ID[,ID]...] [--skip ID[,ID]...] [--include-backlog] [--include-hold] [--list]"
       exit 0
       ;;
     *) fail "unknown argument: $1 (see scripts/founder-measure.sh --help)" ;;
@@ -151,9 +163,10 @@ done
 # The ids of the table, in order, once each.
 part_ids=()
 part_group=()
+part_status_of=() # open or done, from the table (part_status below holds the result of the run)
 part_needs=()
 for line in "${PART_TABLE[@]}"; do
-  IFS='|' read -r id group needs _ <<<"$line"
+  IFS='|' read -r id group status needs _ <<<"$line"
   known=0
   for seen in ${part_ids[@]+"${part_ids[@]}"}; do
     [[ "$seen" == "$id" ]] && known=1
@@ -161,6 +174,7 @@ for line in "${PART_TABLE[@]}"; do
   if [[ "$known" == 0 ]]; then
     part_ids+=("$id")
     part_group+=("$group")
+    part_status_of+=("$status")
     part_needs+=("$needs")
   fi
 done
@@ -174,7 +188,7 @@ done
 
 if [[ "$list_only" == 1 ]]; then
   for i in "${!part_ids[@]}"; do
-    printf '%s\tgroup %s\tneeds %s\n' "${part_ids[i]}" "${part_group[i]}" "${part_needs[i]}"
+    printf '%s\tgroup %s\tstatus %s\tneeds %s\n' "${part_ids[i]}" "${part_group[i]}" "${part_status_of[i]}" "${part_needs[i]}"
   done
   exit 0
 fi
@@ -194,17 +208,69 @@ in_list() { # in_list WORD LIST... : success when WORD is one of LIST
   done
   return 1
 }
-selected() { # selected ID
-  local id="$1" group="" i
+left_out_reason() { # left_out_reason ID : prints why the part does not run, nothing when it runs
+  local id="$1" group="" status="" i
   for i in "${!part_ids[@]}"; do
-    [[ "${part_ids[i]}" == "$id" ]] && group="${part_group[i]}"
+    if [[ "${part_ids[i]}" == "$id" ]]; then
+      group="${part_group[i]}"
+      status="${part_status_of[i]}"
+    fi
   done
-  if in_list "$id" ${skip[@]+"${skip[@]}"}; then return 1; fi
-  if [[ "${#only[@]}" -gt 0 ]]; then
-    in_list "$id" "${only[@]}"
-    return
+  if in_list "$id" ${skip[@]+"${skip[@]}"}; then
+    echo "left out by --skip"
+  elif [[ "${#only[@]}" -gt 0 ]]; then
+    in_list "$id" "${only[@]}" || echo "not selected"
+  else
+    case "$group" in
+      hold) [[ "$include_hold" == 1 ]] || echo "hold: pass --include-hold" ;;
+      backlog) [[ "$include_backlog" == 1 ]] || echo "backlog: pass --include-backlog" ;;
+      *) [[ "$status" != done ]] || echo "done: use --only ID to repeat" ;;
+    esac
   fi
-  [[ "$group" != hold || "$include_hold" == 1 ]]
+}
+selected() { # selected ID : the part runs
+  [[ -z "$(left_out_reason "$1")" ]]
+}
+
+preset_model() { # preset_model PRESET : the Ollama model of the preset (src/pewpew_syncro/config.py, PRESETS)
+  case "$1" in
+    best) echo "qwen3.5:9b" ;;
+    fast) echo "translategemma:4b" ;;
+  esac
+}
+part_models() { # part_models ID : the Ollama models of the presets that the translating commands of the part name
+  local id="$1" line lid save cmd token collecting
+  local tokens=() presets=()
+  for line in "${PART_TABLE[@]}"; do
+    IFS='|' read -r lid _ _ _ save _ cmd <<<"$line"
+    [[ "$lid" == "$id" && "$save" != none ]] || continue
+    read -ra tokens <<<"$cmd"
+    presets=()
+    case "${tokens[0]}" in
+      pewpew-syncro-bench)
+        # --asr-only and --vad-only need no Ollama; a bench without --preset runs the default preset, best
+        if in_list --asr-only "${tokens[@]}" || in_list --vad-only "${tokens[@]}"; then continue; fi
+        collecting=0
+        for token in "${tokens[@]}"; do
+          if [[ "$token" == --preset ]]; then
+            collecting=1
+          elif [[ "$token" == --* ]]; then
+            collecting=0
+          elif [[ "$collecting" == 1 ]]; then
+            presets+=("$token")
+          fi
+        done
+        [[ "${#presets[@]}" -gt 0 ]] || presets=(best)
+        ;;
+      scripts/bench-separation.sh)
+        # the clip bench translates nothing; its episode run is `--preset best`
+        if in_list --episode-only "${tokens[@]}" || in_list --episode "${tokens[@]}"; then presets=(best); fi
+        ;;
+    esac
+    for token in ${presets[@]+"${presets[@]}"}; do
+      preset_model "$token"
+    done
+  done
 }
 
 command -v uv >/dev/null 2>&1 || fail "uv is not installed (https://docs.astral.sh/uv/)"
@@ -318,31 +384,6 @@ setup_step() { # setup_step LABEL WORD... : a failed setup step is reported at t
     setup_failures+=("$label: $run_error")
   fi
 }
-if [[ "${SKIP_SETUP:-}" == "1" ]]; then
-  log "== Setup skipped (SKIP_SETUP=1)"
-else
-  log "== Setup 1/5 Separation environment (.venv-separation, extra separation-$separation_extra)"
-  UV_PROJECT_ENVIRONMENT=.venv-separation setup_step separation-env uv sync --extra "separation-$separation_extra"
-  log "== Setup 2/5 App environment (.venv${app_extra:+, extra $app_extra})"
-  setup_step app-env uv sync ${app_flags[@]+"${app_flags[@]}"}
-  log "== Setup 3/5 Public clips (benchmarks/media)"
-  setup_step fetch-clips pewpew-syncro-fetch-clips
-  log "== Setup 4/5 Model files"
-  setup_step fetch-models pewpew-syncro-fetch-models
-  log "== Setup 5/5 Ollama models"
-  if command -v ollama >/dev/null 2>&1; then
-    setup_step pull-qwen ollama pull qwen3.5:9b
-    setup_step pull-translategemma ollama pull translategemma:4b
-  else
-    setup_failures+=("ollama pull: ollama is not installed or not on the PATH")
-    log "ollama is not on the PATH: the parts that translate will fail"
-  fi
-  if selected separation-clips-bandit-v2; then
-    log "== Setup (for the part separation-clips-bandit-v2) Bandit v2 multi weights"
-    setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
-  fi
-fi
-
 # ---- the local-only clip --------------------------------------------------------------------------------------------
 dbz_ok=0
 dbz_reason=""
@@ -361,6 +402,55 @@ else
   fi
 fi
 [[ "$dbz_ok" == 1 ]] || log "dbz clip: $dbz_reason"
+
+missing_input() { # missing_input ID : prints why the part cannot run (its needs), nothing when its input is there
+  local id="$1" line lid needs
+  for line in "${PART_TABLE[@]}"; do
+    IFS='|' read -r lid _ _ needs _ <<<"$line"
+    [[ "$lid" == "$id" ]] || continue
+    case "$needs" in
+      dbz) [[ "$dbz_ok" == 1 ]] || echo "needs the dbz clip: $dbz_reason" ;;
+      episode) [[ -n "$episode" ]] || echo "needs the episode file: run the script again with --episode FILE" ;;
+    esac
+    return
+  done
+}
+
+needed_models=() # the Ollama models of the presets that the selected parts name, each once
+for id in "${part_ids[@]}"; do
+  selected "$id" || continue
+  [[ -z "$(missing_input "$id")" ]] || continue # a part that is skipped for a missing input needs no model
+  for model in $(part_models "$id"); do
+    in_list "$model" ${needed_models[@]+"${needed_models[@]}"} || needed_models+=("$model")
+  done
+done
+if [[ "${SKIP_SETUP:-}" == "1" ]]; then
+  log "== Setup skipped (SKIP_SETUP=1)"
+else
+  log "== Setup 1/5 Separation environment (.venv-separation, extra separation-$separation_extra)"
+  UV_PROJECT_ENVIRONMENT=.venv-separation setup_step separation-env uv sync --extra "separation-$separation_extra"
+  log "== Setup 2/5 App environment (.venv${app_extra:+, extra $app_extra})"
+  setup_step app-env uv sync ${app_flags[@]+"${app_flags[@]}"}
+  log "== Setup 3/5 Public clips (benchmarks/media)"
+  setup_step fetch-clips pewpew-syncro-fetch-clips
+  log "== Setup 4/5 Model files"
+  setup_step fetch-models pewpew-syncro-fetch-models
+  log "== Setup 5/5 Ollama models (the presets of the selected parts: ${needed_models[*]:-none})"
+  if [[ "${#needed_models[@]}" -eq 0 ]]; then
+    log "no selected part translates: nothing to pull"
+  elif command -v ollama >/dev/null 2>&1; then
+    for model in "${needed_models[@]}"; do
+      setup_step "pull-${model//[^A-Za-z0-9]/-}" ollama pull "$model"
+    done
+  else
+    setup_failures+=("ollama pull: ollama is not installed or not on the PATH")
+    log "ollama is not on the PATH: the parts that translate will fail"
+  fi
+  if selected separation-clips-bandit-v2; then
+    log "== Setup (for the part separation-clips-bandit-v2) Bandit v2 multi weights"
+    setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
+  fi
+fi
 
 # ---- saving a block -------------------------------------------------------------------------------------------------
 save_name=""
@@ -414,28 +504,15 @@ build_words() { # build_words COMMAND OUTFILE : words of the command in the arra
 }
 
 run_part() { # run_part ID
-  local id="$1" line lid needs save mode cmd part_failed=0 part_error="" runs=0 ok_runs=0 prepared=1 first_needs=""
+  local id="$1" line lid needs save mode cmd part_failed=0 part_error="" runs=0 ok_runs=0 prepared=1 skip_reason=""
   local first_code="" first_last=""
+  skip_reason="$(missing_input "$id")"
+  if [[ -n "$skip_reason" ]]; then
+    set_result "$id" skipped "$skip_reason"
+    return
+  fi
   for line in "${PART_TABLE[@]}"; do
-    IFS='|' read -r lid _ needs _ <<<"$line"
-    [[ "$lid" == "$id" ]] && first_needs="$needs" && break
-  done
-  case "$first_needs" in
-    dbz)
-      if [[ "$dbz_ok" != 1 ]]; then
-        set_result "$id" skipped "needs the dbz clip: $dbz_reason"
-        return
-      fi
-      ;;
-    episode)
-      if [[ -z "$episode" ]]; then
-        set_result "$id" skipped "needs the episode file: run the script again with --episode FILE"
-        return
-      fi
-      ;;
-  esac
-  for line in "${PART_TABLE[@]}"; do
-    IFS='|' read -r lid _ needs save mode cmd <<<"$line"
+    IFS='|' read -r lid _ _ needs save mode cmd <<<"$line"
     [[ "$lid" == "$id" ]] || continue
     if [[ "$prepared" == 0 ]]; then
       continue # a preparation step of this part failed: its measurements cannot run
@@ -501,6 +578,8 @@ for id in "${part_ids[@]}"; do
     any_part=1
     log "== Part $id"
     run_part "$id"
+  else
+    set_result "$id" off "$(left_out_reason "$id")"
   fi
 done
 set +f
@@ -531,7 +610,7 @@ write_summary() { # writes docs/benchmarks/bench_run-summary_<date>[_N].md (reda
           ;;
         off)
           status="not run"
-          detail="not selected or on hold"
+          detail="${detail:-not selected}"
           ;;
       esac
       printf '| %s | %s | %s | %s | %s |\n' "${part_ids[i]}" "$status" "$code" "$(cell "$detail")" "$(cell "$last")"
@@ -551,8 +630,20 @@ write_summary() { # writes docs/benchmarks/bench_run-summary_<date>[_N].md (reda
 }
 write_summary
 
+left_out_counts() { # left_out_counts : "backlog 9, done 2, hold 1" for the parts a default run left out, empty if none
+  local kind i n text=""
+  for kind in backlog done hold; do
+    n=0
+    for i in "${!part_ids[@]}"; do
+      [[ "${part_status[i]}" == off && "${part_detail[i]}" == "$kind:"* ]] && n=$((n + 1))
+    done
+    [[ "$n" -eq 0 ]] || text+="${text:+, }$kind $n"
+  done
+  printf '%s' "$text"
+}
+
 print_prominent_lines() { # one line per skipped part (NOT RUN) and per failed part (FAILED), before the paste block
-  local i shown=0
+  local i shown=0 left_out
   for i in "${!part_ids[@]}"; do
     case "${part_status[i]}" in
       skipped)
@@ -567,6 +658,11 @@ print_prominent_lines() { # one line per skipped part (NOT RUN) and per failed p
         ;;
     esac
   done
+  left_out="$(left_out_counts)"
+  if [[ -n "$left_out" ]]; then
+    [[ "$shown" == 1 ]] || echo
+    echo "Left out by default: $left_out (the summary below names them and how to run them)"
+  fi
 }
 
 # ---- output ---------------------------------------------------------------------------------------------------------
@@ -594,8 +690,26 @@ for i in "${!part_ids[@]}"; do
       failed=$((failed + 1))
       ;;
     skipped) printf '  skipped  %-26s %s\n' "${part_ids[i]}" "${part_detail[i]}" ;;
-    *) printf '  not run  %-26s %s\n' "${part_ids[i]}" "(not selected or on hold)" ;;
+    *)
+      case "${part_detail[i]}" in
+        backlog:* | done:* | hold:*) ;; # left out by default: one grouped line per reason below
+        *) printf '  not run  %-26s (%s)\n' "${part_ids[i]}" "${part_detail[i]:-not selected}" ;;
+      esac
+      ;;
   esac
+done
+for kind in backlog done hold; do # the parts a default run leaves out, grouped by reason
+  list=""
+  count=0
+  hint=""
+  for i in "${!part_ids[@]}"; do
+    if [[ "${part_status[i]}" == off && "${part_detail[i]}" == "$kind:"* ]]; then
+      list+="${list:+, }${part_ids[i]}"
+      count=$((count + 1))
+      hint="${part_detail[i]#*: }"
+    fi
+  done
+  [[ "$count" -eq 0 ]] || printf '  not run  %s (%s): %s -- %s\n' "$kind" "$count" "$list" "$hint"
 done
 if [[ "${#setup_failures[@]}" -gt 0 ]]; then
   echo "Setup steps that failed (the parts ran all the same):"
