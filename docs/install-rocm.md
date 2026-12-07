@@ -125,7 +125,7 @@ ollama pull qwen3.5:9b
 ollama pull translategemma:4b
 ```
 
-Both fit an 8 GB card. `translategemma:12b` is the opt-in for larger cards: 8.1 GB of weights plus the KV cache at the configured context of 4096 tokens, so more than 8 GB. Pull it and select it with `--translation-model translategemma:12b`, see [usage.md](usage.md#larger-translation-model) and [translation-models.md](benchmarks/translation-models.md).
+Both fit an 8 GB card. `translategemma:12b` is an opt-in, not a preset: 8.1 GB of weights, measured at 7.50 GiB of VRAM at the configured context of 4096 tokens on a 15.9 GiB card (0.5 GiB under 8 GiB; a real 8 GB card is not measured), and a lower chrF than `qwen3.5:9b`. Pull it and select it with `--translation-model translategemma:12b`, see [usage.md](usage.md#larger-translation-model) and [translation-models.md](benchmarks/translation-models.md).
 
 To use another model, see [usage.md](usage.md#models).
 

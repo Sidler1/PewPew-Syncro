@@ -6,7 +6,9 @@ The measurements are in the [Baseline Stage 1](benchmarks/presets.md#baseline-st
 
 In such scenes, about one in five spoken lines was observed to get no subtitle: 5 of 22 annotated lines (0.227) in two [fight clips](benchmarks/presets.md#observation-clips), with both presets. **This is an observation, not an exact measurement:** the references are unchecked machine drafts, so some of these lines may not be in the audio.
 
-The cause is the voice activity detection (VAD), which does not find these lines ([finding 1](benchmarks/presets.md#findings-and-next-steps)). Three tuning attempts did not help enough to change a default: a lower speech threshold, a shorter minimum speech duration and more padding ([VAD measurements](benchmarks/vad-sweep.md), run on the CPU with only one of the two fight clips).
+The cause is the voice activity detection (VAD), which does not find these lines ([finding 1](benchmarks/presets.md#findings-and-next-steps)). Three tuning attempts did not help enough to change a default: a lower speech threshold, a shorter minimum speech duration and more padding ([VAD measurements](benchmarks/vad-sweep.md), run on the CPU with only one of the two fight clips). A GPU run of the padding (200 against 30 ms, all six clips) did not fix it either: it helped `best` (CER 0.345 to 0.313) and hurt `fast` (0.333 to 0.347), and the lost lines stayed at 0.227 ([figures](benchmarks/vad-sweep.md#gpu-confirmation-200-against-30)).
+
+Turning the VAD off (`--no-vad`) recovers most of them but is not a fix. On the RX 9070 with `best`, on the same two fight clips ([VAD on](benchmarks/bench_vad-on_20261207.md), [VAD off](benchmarks/bench_vad-off_20261207.md)), the lost lines fell from 0.227 (5 of 22) to 0.091 (2 of 22). In exchange the CER of `dbz-goku-vs-vegeta` rose from 0.347 to 0.531, the vocalization recall fell from 0.929 to 0.571 and the speech recognition took 7.7 times as long (147.8 s against 19.1 s). The default stays VAD on ([details](benchmarks/bench.md#vad-on-and-off-gpu-comparison)).
 
 The output video keeps the original audio, so you can hear a missing line and add it to the `.srt` file by hand.
 

@@ -294,7 +294,7 @@ By [cause](bench.md#unmatched-cues-by-cause), the 10 with VAD are 7 without a VA
 - **Runtimes with VAD vary between runs** (`mr-thank-you-1936`: 317 s and 159 s). The load average reached about 11 during the first VAD run and was about 5 to 6 at the end of the second, above the 4 threads of the bench, so other work shared the machine.
 - **CER is lower without VAD on three clips and in total, higher on two**, by far the most on the fight clip, whose reference leaves out long unreadable passages.
 - **The false-drop of 0 without VAD does not mean the lines were recognised.** Any overlapping speech segment counts, and the `--no-vad` output of the fight clip has long runs of `あ` and one segment over the whole last 30 s window, while its CER is worse. Six speech lines of one unchecked annotation are also too few for a rate.
-- The references are unchecked machine drafts ([clips.md](clips.md#open-points)). These runs do not decide the VAD default; the [GPU comparison](bench.md#vad-on-and-off-gpu-comparison) is still open.
+- The references are unchecked machine drafts ([clips.md](clips.md#open-points)). These runs do not decide the VAD default; the [GPU comparison](bench.md#vad-on-and-off-gpu-comparison) does, and the default stays on. On the RX 9070 (`best`, `transformers`, `dbz-goku-vs-vegeta` and the fight clip; blocks [VAD on](bench_vad-on_20261207.md) and [VAD off](bench_vad-off_20261207.md)) the direction of the false-drop is the same as here, but the speed is the opposite: `--no-vad` took 147.8 s of ASR decode against 19.1 s, and the `dbz-goku-vs-vegeta` CER rose from 0.347 to 0.531. The false-drop fell from 0.227 (5 of 22 lines) to 0.091 (2 of 22), the vocalization recall from 0.929 to 0.571.
 
 ### Long vocalization runs: before and after (`--no-vad`)
 
@@ -639,7 +639,7 @@ python -m pewpew_syncro.benchmarks.bench --asr-only --asr-backend ctranslate2 --
 
 ### Decision: the default is `vad_merge_gap_s = 1`
 
-The decision rests on the measurement at `de9cbc1`, before the cap, the guards and the snapping; the cue lengths and timing named here are those of the recognised segments. In the [re-run of off and 1 s](#with-snapped-segment-edges) with guards and snapping, 1 s still meets the rule below.
+The decision rests on the measurement at `de9cbc1`, before the cap, the guards and the snapping; the cue lengths and timing named here are those of the recognised segments. In the [re-run of off and 1 s](#with-snapped-segment-edges) with guards and snapping, 1 s still meets the rule below. The [GPU run](#confirm-on-a-gpu) of 2026-12-07 (`transformers`, `best`) confirms it: CER 0.345 against 0.378 with merging off, the same false-drop, the decode 44.2 s against 84.9 s.
 
 The rule: a gap becomes the default if it cuts the decode time and neither the total CER nor the total false-drop is worse than with merging off. **All three gaps meet it.** `Config` now has 1 s, the best of them on balance:
 
@@ -656,7 +656,7 @@ Limits of this evidence:
 
 ### Confirm on a GPU
 
-Still open, for the founder. With the clips and the Whisper model fetched, and the Goku-vs-Vegeta video in its clip folder:
+Done on the RX 9070 on 2026-12-07 (commit `31c6130`, `transformers` backend, `best`, batch 4, `--asr-only`, all six clips, one pass each). Blocks: [gap 0](bench_vad-merge-gap-0_20261207.md), [gap 1](bench_vad-merge-gap-1_20261207.md) and [gap 30](bench_vad-merge-gap-30_20261207.md), all `ok`. With the clips and the Whisper model fetched, and the Goku-vs-Vegeta video in its clip folder:
 
 ```bash
 for GAP in 0 1 30; do
@@ -665,9 +665,24 @@ for GAP in 0 1 30; do
 done
 ```
 
-Keep 1 s only if `total.cer` and `total.vocalization.asr.speech_false_drop_rate` are not worse than with 0, `total.asr_decode_seconds` falls, and the subtitles are still timed well enough (`total.timing`, long cues).
+| `TOTAL` | 0 s (off) | 1 s | 30 s |
+| --- | --- | --- | --- |
+| CER | 0.378 | 0.345 | 0.336 |
+| Speech false-drop (`asr`) | 0.227 (5 of 22) | 0.227 | 0.227 |
+| Vocalization recall (`asr`) | 0.857 | 0.929 | 0.929 |
+| Windows decoded (generate attempts) | 226 (71) | 64 (22) | 24 (12) |
+| ASR decode, `asr_decode_seconds` (s) | 84.9 | 44.2 | 43.0 |
+| ASR step incl. load, `steps.transcribe` (s) | 108.8 | 61.9 | 60.0 |
+| Mean start / end deviation (s) | 0.42 / 0.37 | 0.71 / 0.69 | 0.75 / 0.65 |
+| Maximum start / end deviation (s) | 4.30 / 3.35 | 8.40 / 7.70 | 17.34 / 10.60 |
+| Unmatched cues | 17 | 19 | 19 |
+| Peak VRAM ASR (GiB) | 6.42 | 6.36 | 6.34 |
 
-The same GPU session should include `--asr-redecode`, see [below](#confirm-the-re-decode-default-on-a-gpu).
+**The rule is met, so 1 s stays the default** (`Config` is unchanged). Against 0: the CER is lower (0.345 against 0.378), the false-drop is equal (0.227), the decode time falls by 48 % (84.9 s to 44.2 s, from 226 to 64 windows), and the vocalization recall is higher.
+
+- **The cost is timing**, as already seen on the CPU: the mean deviations are 0.71 and 0.69 s against 0.42 and 0.37 s, and the largest start deviation is 8.40 s against 4.30 s (in the 1 s block it is `humanity-balloons-1937`; its mean there is 0.95 s). The rule has no limit for it. The 1 s values equal those of `best` in the [no-regression run](presets.md#no-regression-check-2026-12-07).
+- **30 s does not win on the GPU path.** Its CER is 0.009 lower, but its decode is only 1.2 s (3 %) shorter than at 1 s, and its timing is worse (largest deviations 17.34 and 10.60 s). The CPU advantage of about 9 times over off is not there: at 30 s the decode is 2.0 times faster than off here (84.9 s to 43.0 s).
+- **Limits:** one backend (`transformers`), one preset, one pass each, so no spread between runs; the references are unchecked machine drafts. The `--asr-redecode` half stays open, because only the batched `ctranslate2` path reads it ([Not on the RX 9070](open-measurements.md#not-on-the-rx-9070)); see [below](#confirm-the-re-decode-default-on-a-gpu).
 
 ## CPU int8: guards on the batched path
 
@@ -976,9 +991,30 @@ The rule: raise the value to 200 or 400 only if, in both passes, neither the ben
 - **200 misses narrowly,** only on the mean end deviation, by 0.006 s. Its CER gains are small (0.004 over five clips) and two clips get worse.
 - **Padding also did not do what it was tried for:** no cue is recovered from the VAD, and 18 (200) or 19 (400) instead of 11 cues end up without a segment. The deviations leave these cues out. The shorter decode time on this path is not part of the rule.
 
-Because 200 misses so narrowly and only one backend on a CPU was run, a [GPU run of 200 against 30](presets.md#pending) is pending. `Config.vad_pad_ms` stays 30.
+Because 200 missed so narrowly and only one backend on a CPU was run, it was run again on a GPU, see [below](#gpu-confirmation-200-against-30). `Config.vad_pad_ms` stays 30.
 
-Limits of this evidence: only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; values between and above these were not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)) and nobody listened to the audio.
+Limits of this evidence (CPU run): only the `ctranslate2` backend on a CPU was run, not `transformers` (the default backend) or a GPU; `dbz-goku-vs-vegeta` was not run; values between and above these were not run; the references are unchecked machine drafts ([clips.md](clips.md#open-points)) and nobody listened to the audio.
+
+### GPU confirmation: 200 against 30
+
+Run on the RX 9070 on 2026-12-07 (commit `31c6130`, `transformers`, `--asr-only`, all six clips, two passes of each value, `fast` and `best`, no allocator variable). Blocks: [30, pass 1](bench_vad-pad-30-run1_20261207.md), [200, pass 1](bench_vad-pad-200-run1_20261207.md), [30, pass 2](bench_vad-pad-30-run2_20261207.md), [200, pass 2](bench_vad-pad-200-run2_20261207.md), all `ok`. The CER, the deviations and the counts are the same in both passes; only the times differ.
+
+| `TOTAL`, 30 against 200 | `fast` 30 | `fast` 200 | `best` 30 | `best` 200 |
+| --- | --- | --- | --- | --- |
+| CER, bench `TOTAL` | 0.333 | 0.347, rises | 0.345 | 0.313, falls |
+| Mean start deviation (s) | 0.65 | 0.70, worse | 0.71 | 0.60, better |
+| Mean end deviation (s) | 0.60 | 0.66, worse | 0.69 | 0.67, better |
+| Speech false-drop (`asr`) | 0.227 | 0.227 | 0.227 | 0.227 |
+| Vocalization recall (`asr`) | 0.786 | 0.786 | 0.929 | 0.857 |
+| Unmatched cues | 18 | 16 | 19 | 18 |
+| Windows decoded | 64 | 50 | 64 | 50 |
+| ASR decode, pass 1 / pass 2 (s) | 26.4 / 28.8 | 24.0 / 30.7 | 44.6 / 47.1 | 43.6 / 47.5 |
+
+**The rule is not met, so the default stays 30** (`Config.vad_pad_ms` is unchanged). `fast` fails it on the bench `TOTAL` CER (0.333 to 0.347) and on both mean deviations, in both passes. `best` passes the parts that the blocks show (CER 0.345 to 0.313, both deviations better), but `vad_pad_ms` is one value for both presets, and the speech-only CER over all clips that the rule also asks for cannot be computed: the subtitle files of the run are not committed.
+
+- **The CPU run's picture does not carry over:** there 200 lowered both CER totals; here it lowers the CER of `best` by 0.032 and raises that of `fast` by 0.014. The same padding helps one model and hurts the other.
+- **No decode gain either:** the windows fall from 64 to 50, but the decode times of the two passes overlap (`fast` 26.4 and 28.8 s against 24.0 and 30.7 s; the spread between passes is as large as the difference).
+- **Limits:** one backend, one machine, the references are unchecked machine drafts. A `best`-only value would need a separate setting per preset and the speech-only CER from the subtitle files; no ticket is proposed for it, because the rule does not ask for one.
 
 ## CPU: VAD on the separated voice stem
 

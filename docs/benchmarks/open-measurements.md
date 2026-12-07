@@ -72,7 +72,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --output benchmarks/results/regression.json` (the command of [presets.md](presets.md#run-on-the-gpu); `--output` gives `regression-fast.json` and `regression-best.json`).
 - **Inputs.** All six clips, **needs dbz** (the baseline has six clips; without it the totals do not compare), models fetched, Ollama with `qwen3.5:9b` and `translategemma:4b`. Compare with the baseline commit's settings: transformers backend, batch 4 (`best`) and 8 (`fast`), no allocator variable.
 - **Docs to update.** `docs/benchmarks/presets.md` (a line under [Baseline Stage 1](presets.md#baseline-stage-1) and the repeat-run note of `:152`), `docs/benchmarks/episode-asr-analysis.md:172` ("comes with the founder's next regular bench run"), the kept blocks `docs/benchmarks/bench_best_<date>.md` and `bench_fast_<date>.md` if it deviates, otherwise a single line "no regression".
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best_20261207.md`](bench_fast_best_20261207.md), status `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best_20261207.md`](bench_fast_best_20261207.md), status `ok`. Verdict (no CER or chrF regression; the block's runtimes are a cold first run, warm blocks compared) is in [presets.md](presets.md#no-regression-check-2026-12-07).
 
 ### `vad-on-off-gpu`
 
@@ -82,7 +82,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
   `uv run --extra rocm pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output benchmarks/results/vad-on.json` and the same with `--no-vad --output benchmarks/results/vad-off.json`.
 - **Inputs.** Both clips fetched, **needs dbz**, models, Ollama. Check that both clips are under `clips` and `settings.vad` is `true` and `false`.
 - **Docs to update.** `docs/benchmarks/bench.md:68` ("No GPU numbers exist yet"), `docs/usage.md:145` ("A GPU comparison of both modes is still to be run"), `docs/benchmarks/vad-sweep.md:297`, `docs/benchmarks/presets.md:168` (finding 1: "Next: the GPU comparison").
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_vad-on_20261207.md`](bench_vad-on_20261207.md), [`bench_vad-off_20261207.md`](bench_vad-off_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_vad-on_20261207.md`](bench_vad-on_20261207.md), [`bench_vad-off_20261207.md`](bench_vad-off_20261207.md), both `ok`. Figures read into [bench.md](bench.md#vad-on-and-off-gpu-comparison), [usage.md](../usage.md#without-vad), [vad-sweep.md](vad-sweep.md#reading-these-results), [presets.md](presets.md#findings-and-next-steps) and [known-limitations.md](../known-limitations.md#missing-lines-in-fast-fight-heavy-scenes). Decision: the default stays VAD on (`--no-vad`: false-drop 0.227 to 0.091, but CER 0.347 to 0.531 and 7.7 times the decode time).
 
 ### `vad-merge-gap-gpu`
 
@@ -90,7 +90,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `for GAP in 0 1 30; do uv run --extra rocm pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s $GAP --output benchmarks/results/merge-gap-$GAP.json; done` ([vad-sweep.md:657-670](vad-sweep.md#confirm-on-a-gpu)). Keep 1 s only if CER and false-drop are not worse than with 0, decode time falls and timing stays good enough.
 - **Inputs.** All clips, **needs dbz**, the Whisper model; no Ollama (`--asr-only`).
 - **Docs to update.** `docs/benchmarks/vad-sweep.md:657-670` and the decision at `:640`, `docs/usage.md:126` ("the confirmation on a GPU is pending").
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_vad-merge-gap-0_20261207.md`](bench_vad-merge-gap-0_20261207.md), [`-1_`](bench_vad-merge-gap-1_20261207.md), [`-30_`](bench_vad-merge-gap-30_20261207.md), all `ok`. The `--asr-redecode` half still needs an NVIDIA GPU, see [Not on the RX 9070](#not-on-the-rx-9070). The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_vad-merge-gap-0_20261207.md`](bench_vad-merge-gap-0_20261207.md), [`-1_`](bench_vad-merge-gap-1_20261207.md), [`-30_`](bench_vad-merge-gap-30_20261207.md), all `ok`. The `--asr-redecode` half still needs an NVIDIA GPU, see [Not on the RX 9070](#not-on-the-rx-9070). Figures and decision in [vad-sweep.md](vad-sweep.md#confirm-on-a-gpu) and [usage.md](../usage.md#merging-spans): the rule is met, 1 s stays the default (CER 0.345 against 0.378 with merging off, same false-drop 0.227, ASR decode 44.2 s against 84.9 s; timing is worse, mean 0.71 / 0.69 s against 0.42 / 0.37 s).
 
 ### `vad-pad-gpu`
 
@@ -98,7 +98,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output benchmarks/results/vad-pad-30.json` and the same with `200` in both places, each twice (`docs/benchmarks/presets.md:153`). Judge it by the rule of [the decision](vad-sweep.md#decision-the-default-stays-vad_pad_ms--30); the CER over all clips, including those the bench `TOTAL` leaves out, is computed from the subtitle files.
 - **Inputs.** All clips, **needs dbz**, the Whisper models.
 - **Docs to update.** `docs/benchmarks/presets.md:153`, `docs/benchmarks/vad-sweep.md:979` ("a GPU run of 200 against 30 is pending") and the decision at `:964`.
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`pad-30 run1`](bench_vad-pad-30-run1_20261207.md), [`pad-200 run1`](bench_vad-pad-200-run1_20261207.md), [`pad-30 run2`](bench_vad-pad-30-run2_20261207.md), [`pad-200 run2`](bench_vad-pad-200-run2_20261207.md), all `ok`. `Config.vad_pad_ms` stays 30 until the numbers are judged by the decision rule.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`pad-30 run1`](bench_vad-pad-30-run1_20261207.md), [`pad-200 run1`](bench_vad-pad-200-run1_20261207.md), [`pad-30 run2`](bench_vad-pad-30-run2_20261207.md), [`pad-200 run2`](bench_vad-pad-200-run2_20261207.md), all `ok`. Judged by the [decision rule](vad-sweep.md#decision-the-default-stays-vad_pad_ms--30): not met, so `Config.vad_pad_ms` stays 30. `fast` gets worse (bench `TOTAL` CER 0.333 to 0.347, both mean deviations worse), `best` better (0.345 to 0.313). Figures in [vad-sweep.md](vad-sweep.md#gpu-confirmation-200-against-30) and [presets.md](presets.md#pending). The speech-only CER over all clips the rule also names is not computed: the subtitle files of the run are not committed.
 
 ### `asr-split-gaps-gpu`
 
@@ -112,18 +112,18 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 ### `translation-vram-gpu`
 
 - **Measures.** The peak `size_vram` that Ollama reports, chrF and runtime on the GPU for the translation models that have no GPU number yet, `translategemma:12b` and `qwen3:8b`. The two preset models already have theirs from the [GPU results](presets.md#results-gpu) and the baseline (`qwen3.5:9b` 5.22 GiB, `translategemma:4b` 2.68 GiB, `docs/benchmarks/presets.md:127`), so they are not run again.
-- **Command.** `ollama pull translategemma:12b && ollama pull qwen3:8b`, then for each of the two: `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model "$model" --output "benchmarks/results/translate-${model//[:\/]/-}.json"` ([translation-models.md:75-97](translation-models.md#gpu-vram-pending)).
+- **Command.** `ollama pull translategemma:12b && ollama pull qwen3:8b`, then for each of the two: `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model "$model" --output "benchmarks/results/translate-${model//[:\/]/-}.json"` ([translation-models.md](translation-models.md#measured-on-gpu)).
 - **Inputs.** The four clips with a `de.srt` (`dbz-goku-vs-vegeta` has none, no dbz step), Ollama.
 - **Docs to update.** `docs/benchmarks/translation-models.md:75-85` (the section "GPU VRAM (pending)" and the per-model table above it).
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-translategemma-12b_20261207.md`](bench_translate-translategemma-12b_20261207.md), [`bench_translate-qwen3-8b_20261207.md`](bench_translate-qwen3-8b_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-translategemma-12b_20261207.md`](bench_translate-translategemma-12b_20261207.md), [`bench_translate-qwen3-8b_20261207.md`](bench_translate-qwen3-8b_20261207.md), both `ok`. Figures read into [translation-models.md](translation-models.md#measured-on-gpu), [usage.md](../usage.md#larger-translation-model), [install-rocm.md](../install-rocm.md) and [install-cuda.md](../install-cuda.md). Result: `translategemma:12b` peaks at 7.50 GiB with no offload, so it fits the 8 GiB bar (0.50 GiB left; the CPU-era "does not fit" came from adding a KV estimate to Ollama's `size`); chrF 53.8 against 57.3 for `qwen3.5:9b`. `qwen3:8b`: 5.20 GiB, chrF 51.4. Decision: no default changes; the 12b stays opt-in, `qwen3:8b` is not recommended ([decision](translation-models.md#decision-model-choice)).
 
 ### `translation-12b-quants`
 
 - **Measures.** Peak VRAM and chrF of two smaller community quants of `translategemma:12b` (`i1-IQ4_XS` 6.55 GB, `i1-Q3_K_M` 6.01 GB), to see whether the 12b can fit 8 GiB.
-- **Command.** `ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS` and `...:i1-Q3_K_M`, then for each `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:<quant> --output benchmarks/results/translate-12b-<quant>.json` ([translation-models.md:87-97](translation-models.md#gpu-vram-pending)).
+- **Command.** `ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS` and `...:i1-Q3_K_M`, then for each `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:<quant> --output benchmarks/results/translate-12b-<quant>.json` ([translation-models.md](translation-models.md#smaller-12b-quants-gpu)).
 - **Inputs.** `hf.co` must be reachable from the founder's machine; the four clips with a `de.srt`.
 - **Docs to update.** `docs/benchmarks/translation-models.md:63-65` ("They were not measured") and `:87-97`.
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-12b-i1-IQ4_XS_20261207.md`](bench_translate-12b-i1-IQ4_XS_20261207.md), [`bench_translate-12b-i1-Q3_K_M_20261207.md`](bench_translate-12b-i1-Q3_K_M_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-12b-i1-IQ4_XS_20261207.md`](bench_translate-12b-i1-IQ4_XS_20261207.md), [`bench_translate-12b-i1-Q3_K_M_20261207.md`](bench_translate-12b-i1-Q3_K_M_20261207.md), both `ok`. Figures read into [translation-models.md](translation-models.md#smaller-12b-quants-gpu). `i1-IQ4_XS`: 6.69 GiB, chrF 52.4; `i1-Q3_K_M`: 6.18 GiB, chrF 53.2; the default 12b tag already fits at 7.50 GiB (chrF 53.8). Decision: no quant is adopted (none beats a preset model; both need an `hf.co` pull); no default changes.
 
 ### `translation-context-gpu`
 
@@ -131,7 +131,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** For each preset: `uv run --extra rocm pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output benchmarks/results/context-3-best.json` and the same with `--translation-context 0` (`docs/benchmarks/translation-context.md:13`), then `--preset fast`.
 - **Inputs.** The four clips with a `de.srt`, Ollama with both translation models.
 - **Docs to update.** `docs/benchmarks/translation-context.md:13` and the limits at `:105` ("no GPU was measured").
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`context-3-best`](bench_context-3-best_20261207.md), [`context-0-best`](bench_context-0-best_20261207.md), [`context-3-fast`](bench_context-3-fast_20261207.md), [`context-0-fast`](bench_context-0-fast_20261207.md), all `ok`. The default stays 0 until the numbers are judged.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`context-3-best`](bench_context-3-best_20261207.md), [`context-0-best`](bench_context-0-best_20261207.md), [`context-3-fast`](bench_context-3-fast_20261207.md), [`context-0-fast`](bench_context-0-fast_20261207.md), all `ok`. Figures read into [translation-context.md](translation-context.md#gpu-run) and [usage.md](../usage.md#translation-context). Decision: the default stays 0 for both presets (context 3 gives chrF 56.2 against 57.3 for `best` and 51.5 against 51.8 for `fast`; runtime unchanged).
 
 ### `translation-swap`
 
@@ -139,7 +139,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b --output benchmarks/results/swap-best-4b.json` and `uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output benchmarks/results/swap-fast-9b.json` (`docs/benchmarks/presets.md:151`; finding 5 at `:176` asks to repeat once for the spread).
 - **Inputs.** All clips (the dbz copy step if the six-clip totals are to be compared with the baseline), Ollama with both models.
 - **Docs to update.** `docs/benchmarks/presets.md:151` and `:176`.
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_swap-best-4b_20261207.md`](bench_swap-best-4b_20261207.md), [`bench_swap-fast-9b_20261207.md`](bench_swap-fast-9b_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_swap-best-4b_20261207.md`](bench_swap-best-4b_20261207.md), [`bench_swap-fast-9b_20261207.md`](bench_swap-fast-9b_20261207.md), both `ok`. Figures read into [presets.md](presets.md#translation-model-swap). Of the 3.9 chrF gap of `best` over `fast`, 2.5 to 2.9 come from the translation model and 1.0 to 1.4 from the ASR model; the spread of the preset setups between two runs is 0.1 and 0.8. Decision: no preset changes.
 
 ### `asr-beams-batch1`
 
@@ -147,7 +147,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output benchmarks/results/beams5-batch1.json` (`docs/benchmarks/presets.md:150`, finding 4 at `:175`).
 - **Inputs.** All clips, models, Ollama.
 - **Docs to update.** `docs/benchmarks/presets.md:141` (limits of the 8 GB verdict), `:150` and `:175`; `docs/usage.md:159`.
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_beams5-batch1_20261207.md`](bench_beams5-batch1_20261207.md), `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_beams5-batch1_20261207.md`](bench_beams5-batch1_20261207.md), `ok`. Figures read into [presets.md](presets.md#more-beams-at-batch-1) and [usage.md](../usage.md#vram-on-16-gb-cards). Result: 5 beams at batch 1 peak at 6.21 GiB (1.79 GiB under the 8 GiB bar); CER 0.340 against 0.345 and chrF 53.3 against 53.3, with 106.3 s of ASR against 50.7 to 80.0 s at the preset. Decision: no default changes; 1 beam at batch 4 stays, 5 beams stay an opt-in.
 
 ### `batch-spread`
 
@@ -155,7 +155,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output benchmarks/results/batch2.json`. The repeat at the preset batch sizes is `regression-baseline`, so it is not run again here (`docs/benchmarks/presets.md:152`).
 - **Inputs.** All clips, models, Ollama.
 - **Docs to update.** `docs/benchmarks/presets.md:152` and the [chosen batch sizes](presets.md#chosen-batch-sizes), `docs/usage.md:159` ("no size was run twice").
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best-batch2_20261207.md`](bench_fast_best-batch2_20261207.md), `ok`; the other half of the spread is the run of `regression-baseline`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best-batch2_20261207.md`](bench_fast_best-batch2_20261207.md), `ok`; the other half of the spread is the run of `regression-baseline`. Figures read into [presets.md](presets.md#batch-size-2-against-the-preset-sizes-2026-12-07) and [usage.md](../usage.md#vram-on-16-gb-cards). Result: `fast` at batch 2 has CER 0.330 and chrF 48.7 against 0.333 and 49.4 at batch 8 (peak 2.99 against 3.55 GiB); `best` at batch 2 equals batch 4 on every clip (CER 0.345, chrF 53.3; peak 5.37 against 6.65 GiB). A setting repeated on the same commit gave the same CER; only the ASR time varied (5.1 s for `fast`, 14.6 s for `best`). Decision by the rule of the [chosen batch sizes](presets.md#chosen-batch-sizes): no default changes, `best` stays 4 and `fast` stays 8.
 
 ### `episode-merge-gap-3`
 
