@@ -318,6 +318,13 @@ def test_step_hands_the_original_video_to_the_worker_in_the_separation_environme
     assert "--cpu" not in worker_call
 
 
+def test_step_does_not_pass_the_part_sizes_to_the_worker(installed, tmp_path):
+    SeparateVoice().run(PipelineContext(make_config(tmp_path, separation_extra="rocm")))
+
+    worker_call = calls_of(installed)[0]
+    assert "--part-seconds" not in worker_call and "--overlap-seconds" not in worker_call
+
+
 def test_cpu_extra_runs_the_worker_on_the_cpu(installed, tmp_path):
     SeparateVoice().run(PipelineContext(make_config(tmp_path, separation_extra="cpu")))
 
