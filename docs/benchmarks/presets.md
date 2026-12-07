@@ -44,6 +44,23 @@ The values are those of `TOTAL`. The CER leaves out the two [observation clips](
 
 **Earlier totals are not comparable.** The `TOTAL` CER values of [Results (GPU)](#results-gpu) and [Batch size (GPU)](#batch-size-gpu), 0.476 to 0.583, cannot be compared with this baseline, because they still included the two clips that are not comparable on CER.
 
+### No-regression check, 2026-12-07
+
+Both presets again on all six clips, commit `31c6130` (the ASR step now decodes windows in length order), block [bench_fast_best_20261207.md](bench_fast_best_20261207.md), status `ok`. Settings as the baseline, but no allocator variable (`env: none`).
+
+| Preset | CER | chrF | ASR runtime (s) | Translation runtime (s) | Total runtime (s) | Peak VRAM ASR (GiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `best` | 0.345 (baseline 0.345) | 53.3 (53.2) | 80.0 (62.6) | 55.6 (43.3) | 137.0 (106.7) | 6.65 (6.12) |
+| `fast` | 0.333 (baseline 0.354) | 49.4 (48.6) | 61.8 (37.8) | 42.1 (30.7) | 105.9 (69.3) | 3.55 (3.68) |
+
+- **Quality: no regression.** CER and chrF are equal or better than the baseline in both presets.
+- **Runtime of that block: a cold first run.** It is the first bench after the [voice separation run](bench_separation_20261207.md) (report times 15:47:40 and 15:51:46), so its ASR and translation times are slower than the warm blocks below. Do not read them as the steady speed.
+- **Warm runs on the same commit.** The six-clip ASR-only blocks with the preset settings (`audio_s` 945.4) give the ASR runtime again:
+  - `best`: 50.7 to 65.3 s against the baseline 62.6 s. [split-off-run1](bench_split-off-run1_20261207.md) 55.1, [split-off-run2](bench_split-off-run2_20261207.md) 50.7, [vad-merge-gap-1](bench_vad-merge-gap-1_20261207.md) 61.9, [vad-pad-30-run1](bench_vad-pad-30-run1_20261207.md) 60.3 and [vad-pad-30-run2](bench_vad-pad-30-run2_20261207.md) 65.3. Four of five are at or below the baseline; `vad-pad-30-run2` is 2.7 s above.
+  - `fast`: 39.2 s ([vad-pad-30-run1](bench_vad-pad-30-run1_20261207.md)) and 44.3 s ([vad-pad-30-run2](bench_vad-pad-30-run2_20261207.md)) against the baseline 37.8 s. Both are above it, by 1.4 and 6.5 s; the spread between the two runs is 5.1 s. The slower `fast` ASR is not explained by any committed block.
+
+Verdict: no CER or chrF regression. `best` is at the baseline runtime when warm; `fast` is 1.4 to 6.5 s above it on the warm blocks, which these blocks cannot attribute to the code change (the baseline run also had `PYTORCH_ALLOC_CONF=expandable_segments:False`, these runs none).
+
 ### Observation clips
 
 Their own CER is measured and shown, but see [why it is not comparable](clips.md#not-comparable-on-cer).
