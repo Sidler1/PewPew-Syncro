@@ -29,6 +29,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--asr-split-at-gaps` | off | Decode word timestamps and split segments at silent gaps, see [Word timestamps](#word-timestamps) |
 | `--no-vad` | VAD on | Recognise the whole audio in fixed windows instead of the speech Silero VAD finds, see [Voice activity detection](#voice-activity-detection) |
 | `--vad-merge-gap-s` | `1` | Recognise speech spans at most this many seconds apart as one window of up to 30 s; `0` is off; no effect with `--no-vad`. See [Merging spans](#merging-spans) |
+| `--vad-rescue-threshold` | off | Experimental: a second VAD pass at this lower threshold; speech it finds outside the first-pass windows is decoded with stricter guards. See [Rescue pass](#rescue-pass-experimental) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
@@ -151,6 +152,12 @@ The cost:
 - Whisper may invent text on noise. Only its no-speech guards (`no_speech_threshold`, `logprob_threshold`, `compression_ratio_threshold`) and the [hallucination filter](#hallucination-filter) protect against that (the batched `ctranslate2` path [drops silence after the batch](#batch-size-on-ctranslate2) and applies the others only with `--asr-redecode`).
 
 **The default stays VAD on.** The web interface always uses the default. On the RX 9070 (`best`, `transformers`, [VAD on](benchmarks/bench_vad-on_20261207.md) against [VAD off](benchmarks/bench_vad-off_20261207.md), two fight clips) `--no-vad` lowered the speech false-drop from 0.227 to 0.091 (2 of 22 lines instead of 5), but raised the CER of `dbz-goku-vs-vegeta` from 0.347 to 0.531, lowered the vocalization recall from 0.929 to 0.571 and made the ASR decode 7.7 times longer (147.8 s against 19.1 s). Details: [benchmarks/bench.md](benchmarks/bench.md#vad-on-and-off-gpu-comparison).
+
+#### Rescue pass (experimental)
+
+`--vad-rescue-threshold P` (`Config.vad_rescue_threshold`, also a [benchmark](benchmarks/bench.md) option) is **off by default and experimental**; the web interface does not use it. It is meant for the [lines the VAD misses](known-limitations.md#missing-lines-in-fast-fight-heavy-scenes) in fast, fight-heavy scenes. With it, the VAD runs a second time at the lower threshold `P` (above 0 and below `vad_threshold`, for example `0.3`; it needs the VAD, so it is rejected with `--no-vad`). The second-pass spans that overlap no first-pass window by more than 0.1 s, and that are not shorter than `vad_min_speech_ms`, are decoded in the same model load. Their segments are kept only if they pass the tighter limits `logprob_threshold -0.7` and `no_speech_threshold 0.3` (the normal guards are -1.0 and 0.6) and the [hallucination filter](#hallucination-filter); they are then snapped to the rescue spans and merged by start time into the segments of the first pass. The first pass is not changed. The cost is a second VAD run and the decode of the extra windows. The benchmark report counts the extra windows decoded and the segments kept.
+
+The expected effect is a lower share of lost lines than the 0.227 of the default, a total CER no worse than the 0.345 of the default (`best`, RX 9070) and a few seconds more ASR decode. **This is the aim, not a measurement:** no run of the pass has numbers yet, see [known limitations](known-limitations.md#missing-lines-in-fast-fight-heavy-scenes) and [VAD sweep](benchmarks/vad-sweep.md#vad-rescue-pass-experimental). The GPU confirmation is pending in the part [`vad-rescue-gpu`](benchmarks/open-measurements.md#vad-rescue-gpu) of `scripts/founder-measure.sh`.
 
 ### Hallucination filter
 

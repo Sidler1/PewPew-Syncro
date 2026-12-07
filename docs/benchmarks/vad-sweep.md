@@ -1016,6 +1016,16 @@ Run on the RX 9070 on 2026-12-07 (commit `31c6130`, `transformers`, `--asr-only`
 - **No decode gain either:** the windows fall from 64 to 50, but the decode times of the two passes overlap (`fast` 26.4 and 28.8 s against 24.0 and 30.7 s; the spread between passes is as large as the difference).
 - **Limits:** one backend, one machine, the references are unchecked machine drafts. A `best`-only value would need a separate setting per preset and the speech-only CER from the subtitle files; no ticket is proposed for it, because the rule does not ask for one.
 
+## VAD rescue pass (experimental)
+
+The opt-in `--vad-rescue-threshold P` ([how it works](../usage.md#rescue-pass-experimental)) is the experimental option for the [lost lines](../known-limitations.md#missing-lines-in-fast-fight-heavy-scenes) that the first VAD pass does not find. The three single-setting sweeps above (threshold, minimum speech, padding) change the first pass for every clip and did not meet their rules; the rescue pass leaves the first pass alone and decodes only extra spans from a second pass at the lower threshold `P`, with the tighter guards `logprob_threshold -0.7` and `no_speech_threshold 0.3`. It is off by default (`vad_rescue_threshold = None`).
+
+**Expected effect (to check, not a result):** the speech false-drop of the two fight clips falls below 0.227 (5 of 22 lines lost, `best` on the RX 9070, [VAD on](bench_vad-on_20261207.md)); the CER stays no worse than the 0.345 of the bench `TOTAL` (and the speech-only CER over the clips does not rise); the ASR decode grows by a few seconds (44.2 s for the six clips at the defaults, [block](bench_vad-merge-gap-1_20261207.md)). The pass would become a default only if all three hold (a decision for a later task, with the [rule for CER](#decision-the-default-stays-vad_pad_ms--30)).
+
+**CPU result on `priest-of-darkness-fight-1936`: not measured.** The planned run (`--asr-only --preset fast --clips priest-of-darkness-fight-1936`, once without the flag and once with `--vad-rescue-threshold 0.3`, on the CPU) stopped before decoding because the Whisper weights of the `fast` preset (`openai/whisper-large-v3-turbo`) were not in the cache and the sandbox did not allow their download. So lost lines, CER, decode time and the counts of rescued spans and kept segments have no value yet; nothing in this section is a measured figure.
+
+**GPU confirmation: pending.** The part [`vad-rescue-gpu`](open-measurements.md#vad-rescue-gpu) of [`scripts/founder-measure.sh`](bench.md#founder-measurement-script) runs all clips, both fight clips included, `--asr-only --preset best` on the `transformers` backend, without the flag and with `--vad-rescue-threshold 0.3`. Its two blocks are to be committed as `bench_vad-rescue-off_<date>.md` and `bench_vad-rescue-on_<date>.md`, and this section is then to be filled with their figures.
+
 ## CPU: VAD on the separated voice stem
 
 The [VAD-only](bench.md) counts of the two annotated clips on the original mix and on the voice stem that [BandIt Plus](../research/voice-separation-trial.md) separates from it. All runs at the default VAD settings (threshold 0.5, pad 30 ms, minimum speech 250 ms, merge gap 1 s).
