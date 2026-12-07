@@ -4,7 +4,7 @@ The one list of every number or check that is still open on the founder's RX 907
 
 ## For future goals
 
-**A goal that needs an RX 9070 number adds a part here and does not ask the founder for a run.** The founder rule is: no GPU run per issue. Measurements are collected, and the founder runs one committed script, `scripts/founder-measure.sh` (added by the next task), which runs every open part in this file, saves the results in the repository's git-ignored `benchmarks/results/` and prints the report blocks to paste. A task finishes its code and tests, marks its numbers as open in its docs (`pending, see open-measurements.md#<part id>`), and adds the part. Never ask for a run that a `done` part or a recorded block already covers (see [Done](#done)).
+**A goal that needs an RX 9070 number adds a part here and does not ask the founder for a run.** The founder rule is: no GPU run per issue. Measurements are collected, and the founder runs one committed script, [`scripts/founder-measure.sh`](bench.md#founder-measurement-script), which runs every open part in this file, keeps the logs and result JSON in the git-ignored `benchmarks/results/founder-measure/`, saves each report block as `docs/benchmarks/bench_<mode>_<date>.md` and prints them to paste. It commits nothing. A new part is also a new line in the script's `PART_TABLE` (id, group, needs, mode, command), the one list in the script. A task finishes its code and tests, marks its numbers as open in its docs (`pending, see open-measurements.md#<part id>`), and adds the part. Never ask for a run that a `done` part or a recorded block already covers (see [Done](#done)).
 
 A new part has these fields: **id** (short slug, never changed), **what it measures**, **command** (an existing bench mode or script, relative paths only), **inputs**, **docs to update** (page and line) and **status** (`open` or `done`). When the script has run a part and its block is committed, set the status to `done`, link the block and update the docs named in the entry. The block is committed in full and verbatim as `docs/benchmarks/bench_<mode>_<date>.md` ([Kept report blocks](bench.md#kept-report-blocks)), after the local paths and account names in it were replaced by a placeholder.
 
@@ -12,29 +12,29 @@ A new part has these fields: **id** (short slug, never changed), **what it measu
 
 - **Environment.** `uv sync --extra rocm`; the commands below use `uv run --extra rocm`. No allocator variable is set (the [alpha run](presets.md#alpha-acceptance-run) ran that way; [usage.md](../usage.md#expandable-segments)). Ollama is running.
 - **Public clips and models** (once): `uv run --extra rocm pewpew-syncro-fetch-clips`, `uv run --extra rocm pewpew-syncro-fetch-models`, `ollama pull qwen3.5:9b && ollama pull translategemma:4b` ([presets.md](presets.md#run-on-the-gpu), `docs/benchmarks/bench.md:68-73`). `scripts/bench-separation.sh` fetches its clips and weights itself.
-- **Local-only clip `dbz-goku-vs-vegeta`.** No command fetches its video. Before a part marked *needs dbz*, copy `Vegeta-Vs-Goku.mp4` into `benchmarks/clips/dbz-goku-vs-vegeta/` of the checkout that runs, and check it: `sha256sum benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4` must print `69a4cabe7a1dda90c158bfbb7e34edb3336bee285c137438c5303cf9447f4259` (11712620 bytes, from `benchmarks/clips/dbz-goku-vs-vegeta/metadata.json`). A founder GPU run once failed because the file was missing there. The bench skips the clip without it, which breaks the comparison with a six-clip baseline.
+- **Local-only clip `dbz-goku-vs-vegeta`.** No command fetches its video. Before a part marked *needs dbz*, copy `Vegeta-Vs-Goku.mp4` into `benchmarks/clips/dbz-goku-vs-vegeta/` of the checkout that runs, and check it: `sha256sum benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4` must print `69a4cabe7a1dda90c158bfbb7e34edb3336bee285c137438c5303cf9447f4259` (11712620 bytes, from `benchmarks/clips/dbz-goku-vs-vegeta/metadata.json`). `scripts/founder-measure.sh --dbz FILE` copies the file there if it is missing and checks the sha256 itself (against `metadata.json`); parts marked *needs dbz* are skipped with that reason if it is missing or wrong. A founder GPU run once failed because the file was missing there. The bench skips the clip without it, which breaks the comparison with a six-clip baseline.
 - **Episode file.** The whole episode of the [alpha run](bench_episode_20261205.md) (`episode.mkv`, 1422.1 s), so the numbers compare with its 277.9 s `best` decode and 346.0 s total. The script takes its path as an argument.
 
 ## Overview
 
-| Part id | Measures | Status | Group |
-| --- | --- | --- | --- |
-| [`separation-clips`](#separation-clips) | Voice separation quality, cost and seams on the clips | open | separation |
-| [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open | separation |
-| [`regression-baseline`](#regression-baseline) | Both presets against Baseline Stage 1 after the ASR changes | open | regression |
-| [`vad-on-off-gpu`](#vad-on-off-gpu) | `--no-vad` against VAD on, on the two vocalization clips | open | backlog |
-| [`vad-merge-gap-gpu`](#vad-merge-gap-gpu) | Merge gap 0, 1 and 30 s on the `transformers` backend | open | backlog |
-| [`vad-pad-gpu`](#vad-pad-gpu) | VAD padding 200 ms against 30 ms | open | backlog |
-| [`asr-split-gaps-gpu`](#asr-split-gaps-gpu) | `--asr-split-at-gaps` on and off on the `transformers` backend | open | backlog |
-| [`translation-vram-gpu`](#translation-vram-gpu) | Ollama VRAM, chrF and runtime of `translategemma:12b` and `qwen3:8b` | open | backlog |
-| [`translation-12b-quants`](#translation-12b-quants) | Two smaller 12b quants of `translategemma` | open | backlog |
-| [`translation-context-gpu`](#translation-context-gpu) | Translation context 3 against 0 | open | backlog |
-| [`translation-swap`](#translation-swap) | Translation model swapped between the presets | open | backlog |
-| [`asr-beams-batch1`](#asr-beams-batch1) | `best` with 5 beams at batch size 1 | open | backlog |
-| [`batch-spread`](#batch-spread) | `--asr-batch-size 2` run, the spread between runs | open | backlog |
-| [`episode-merge-gap-3`](#episode-merge-gap-3) | Episode ASR with merge gap 3 s | open, only on the founder's request | on hold |
+| Part id | Measures | Status | Group | Files of `scripts/founder-measure.sh` |
+| --- | --- | --- | --- | --- |
+| [`separation-clips`](#separation-clips) | Voice separation quality, cost and seams on the clips | open | separation | `bench_separation_<date>.md` |
+| [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open | separation | same file as `separation-clips`, plus `bench_separation_<date>.json` (the episode JSON) |
+| [`regression-baseline`](#regression-baseline) | Both presets against Baseline Stage 1 after the ASR changes | open | regression | `bench_fast_best_<date>.md` |
+| [`vad-on-off-gpu`](#vad-on-off-gpu) | `--no-vad` against VAD on, on the two vocalization clips | open | backlog | `bench_vad-on_…`, `bench_vad-off_…` |
+| [`vad-merge-gap-gpu`](#vad-merge-gap-gpu) | Merge gap 0, 1 and 30 s on the `transformers` backend | open | backlog | `bench_vad-merge-gap-0_…`, `-1_…`, `-30_…` |
+| [`vad-pad-gpu`](#vad-pad-gpu) | VAD padding 200 ms against 30 ms | open | backlog | `bench_vad-pad-30-run1_…`, `vad-pad-200-run1_…`, `…-run2_…` |
+| [`asr-split-gaps-gpu`](#asr-split-gaps-gpu) | `--asr-split-at-gaps` on and off on the `transformers` backend | open | backlog | `bench_split-off-run1_…`, `split-on-run1_…`, `…-run2_…` |
+| [`translation-vram-gpu`](#translation-vram-gpu) | Ollama VRAM, chrF and runtime of `translategemma:12b` and `qwen3:8b` | open | backlog | `bench_translate-translategemma-12b_…`, `translate-qwen3-8b_…` |
+| [`translation-12b-quants`](#translation-12b-quants) | Two smaller 12b quants of `translategemma` | open | backlog | `bench_translate-12b-i1-IQ4_XS_…`, `translate-12b-i1-Q3_K_M_…` |
+| [`translation-context-gpu`](#translation-context-gpu) | Translation context 3 against 0 | open | backlog | `bench_context-3-best_…`, `context-0-best_…`, `context-3-fast_…`, `context-0-fast_…` |
+| [`translation-swap`](#translation-swap) | Translation model swapped between the presets | open | backlog | `bench_swap-best-4b_…`, `swap-fast-9b_…` |
+| [`asr-beams-batch1`](#asr-beams-batch1) | `best` with 5 beams at batch size 1 | open | backlog | `bench_beams5-batch1_…` |
+| [`batch-spread`](#batch-spread) | `--asr-batch-size 2` run, the spread between runs | open | backlog | `bench_fast_best-batch2_…` |
+| [`episode-merge-gap-3`](#episode-merge-gap-3) | Episode ASR with merge gap 3 s | open, only on the founder's request | on hold | `bench_episode-merge-gap-3_<date>.md` and `.json` |
 
-Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs, so they run only when the script is asked for the backlog. `on hold` is never part of a default run.
+Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs; the script runs them too, after the other groups (`--skip ID` leaves one out, `--only ID` runs just that one). `on hold` is never part of a default run: only with `--include-hold` or `--only`. `<date>` is `YYYYMMDD`; a file that exists is not overwritten (the script adds `_2`, `_3`). `separation-clips` and `separation-episode` are one invocation of `scripts/bench-separation.sh` (with `--episode FILE` when the episode is given), so they share its status.
 
 ## Open parts
 
