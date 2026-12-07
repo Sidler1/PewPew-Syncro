@@ -17,6 +17,7 @@ import os
 import subprocess
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -194,6 +195,10 @@ class SeparateVoice:
 
     name = "separate_voice"
 
+    def __init__(self, worker_args: Sequence[str] = ()) -> None:
+        """`worker_args` are appended to the worker's command; only the bench sets them (the pipeline never does)."""
+        self.worker_args = list(worker_args)
+
     def run(self, context: PipelineContext) -> PipelineContext:
         config = context.config
         extra = config.separation_extra or detect_extra()
@@ -207,6 +212,7 @@ class SeparateVoice:
             "--language", config.source_lang, "--ffmpeg", ffmpeg, "--model-dir", str(folder),
             "--voice-out", str(config.voice_path), "--background-out", str(config.background_path),
             *(["--cpu"] if extra == "cpu" else []),
+            *self.worker_args,
         ]
         try:
             result = subprocess.run(command, capture_output=True, text=True, errors="replace")

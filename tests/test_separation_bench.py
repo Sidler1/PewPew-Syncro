@@ -50,17 +50,25 @@ def separation(tmp_path, monkeypatch):
     write_clip(clips, media, "short", ja=SHORT_JA, de=None)
     write_clip(clips, media, "no-ja", ja=None, de=None)
     write_clip(clips, media, "not-fetched", ja=SHORT_JA, de=None, fetched=False)
-    seen = {"checked": [], "steps": [], "vad": []}
+    seen = {"checked": [], "steps": [], "vad": [], "worker_calls": []}
 
     class FakeSeparateVoice:
+        def __init__(self, worker_args=()):
+            self.worker_args = list(worker_args)
+
         def run(self, context):
             config = context.config
             name = clip_name(config.input_video)
             seen["steps"].append((name, config.separation_extra, config.output_dir))
+            seen["worker_calls"].append((name, self.worker_args, config.output_dir))
             if name in seen.get("fail", ()):
                 raise SeparationError(f"worker failed on {config.input_video}")
+            config.output_dir.mkdir(parents=True, exist_ok=True)  # as the real step does
+            background = background_of(name, CUES[name])
+            if self.worker_args and "parted_edit" in seen:  # the parted run differs from the one-part run
+                seen["parted_edit"](name, background)
             soundfile.write(str(config.voice_path), mix_of(name) * 0.5, RATE, subtype="FLOAT")
-            soundfile.write(str(config.background_path), background_of(name, CUES[name]), RATE, subtype="FLOAT")
+            soundfile.write(str(config.background_path), background, RATE, subtype="FLOAT")
             return replace(
                 context, artifacts={"voice": config.voice_path, "background": config.background_path},
                 separation_stats=STATS[name],
@@ -263,3 +271,183 @@ def test_the_separation_extra_is_accepted_with_the_mode_and_still_needs_an_episo
     with pytest.raises(SystemExit):
         bench.main(["--separation-extra", "cpu"])
     assert "need --episode" in capsys.readouterr().err
+
+
+# --- --seam-part-seconds: the same clips separated a second time in parts and compared ------------------------------
+
+SEAM_FLAGS = ["--seam-part-seconds", "8", "--seam-overlap-seconds", "2"]  # parts every 6 s: seams at 7, 13, 19, 25 s
+
+
+def seam_row(out, name):
+    """The row of `name` in the seam comparison table (after its heading line)."""
+    lines = out.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("seam comparison:"))
+    return next(line.split() for line in lines[start:] if line.startswith(name + " "))
+
+
+def test_without_the_flag_the_worker_runs_once_per_clip_and_nothing_seam_related_is_reported(separation, capsys, tmp_path):
+    code, out = run(separation, capsys)
+
+    report = report_of(tmp_path)
+    assert code == 0
+    assert [(name, args) for name, args, _ in separation["worker_calls"]] == [("long", []), ("short", [])]
+    assert all("seam" not in row for row in report["clips"].values())
+    assert not any(key.startswith("seam") for key in report["settings"])
+    assert "seam" not in out.replace("separation", "")
+    assert sorted(path.name for path in (tmp_path / "res" / "excerpts").iterdir()) == [
+        "long.background.wav", "long.mix.wav", "short.background.wav", "short.mix.wav",
+    ]
+
+
+def test_with_the_flag_the_worker_runs_a_second_time_per_clip_with_the_given_sizes(separation, capsys):
+    code, _ = run(separation, capsys, *SEAM_FLAGS)
+
+    calls = separation["worker_calls"]
+    assert code == 0
+    assert [(name, args) for name, args, _ in calls] == [
+        ("long", []), ("long", ["--part-seconds", "8", "--overlap-seconds", "2"]),
+        ("short", []), ("short", ["--part-seconds", "8", "--overlap-seconds", "2"]),
+    ]
+    assert calls[0][2] != calls[1][2]  # the parted run writes to a folder of its own
+
+
+def test_the_overlap_defaults_to_five_seconds(separation, capsys, tmp_path):
+    run(separation, capsys, "--seam-part-seconds", "20")
+
+    assert separation["worker_calls"][1][1] == ["--part-seconds", "20", "--overlap-seconds", "5"]
+    assert report_of(tmp_path)["settings"]["seam_overlap_seconds"] == 5.0
+
+
+def test_identical_outputs_give_zero_deltas_and_zero_seam_differences_and_the_json_holds_both_runs(
+    separation, capsys, tmp_path
+):
+    run(separation, capsys, *SEAM_FLAGS)
+
+    report = report_of(tmp_path)
+    assert report["settings"]["seam_part_seconds"] == 8.0 and report["settings"]["seam_overlap_seconds"] == 2.0
+    assert report["settings"]["seam_window_seconds"] == 2.5
+    long, short = report["clips"]["long"], report["clips"]["short"]
+    seam = long["seam"]
+    assert seam["one_part"] == {"voice_leakage": 0.5, "rms_ratio_db": pytest.approx(-20.0, abs=0.01), "music_effects_loss_db": -120.0}
+    assert seam["parted"]["voice_leakage"] == 0.5 and seam["parted"]["wall_seconds"] == 12.5
+    assert seam["delta"] == {"voice_leakage": 0.0, "rms_ratio_db": 0.0, "music_effects_loss_db": 0.0}
+    assert seam["seams_s"] == [7.0, 13.0, 19.0, 25.0]
+    assert seam["max_background_difference"] == [0.0, 0.0, 0.0, 0.0]
+    assert seam["max_background_difference_overall"] == 0.0
+    assert short["seam"]["seams_s"] == [7.0] and short["seam"]["max_background_difference"] == [0.0]
+    # the normal fields of the row are those of the one-part run, as without the flag
+    assert long["voice_leakage"] == seam["one_part"]["voice_leakage"] and long["wall_seconds"] == 12.5
+
+
+def test_a_difference_near_one_seam_is_found_there_only_and_changes_the_parted_metrics(separation, capsys, tmp_path):
+    def edit(name, background):
+        if name == "long":
+            background[round(19.5 * RATE), :] += 0.25  # 0.5 s after the seam at 19 s
+
+    separation["parted_edit"] = edit
+    run(separation, capsys, *SEAM_FLAGS)
+
+    seam = report_of(tmp_path)["clips"]["long"]["seam"]
+    assert seam["max_background_difference"] == pytest.approx([0.0, 0.0, 0.25, 0.0], abs=1e-6)
+    assert seam["max_background_difference_overall"] == pytest.approx(0.25, abs=1e-6)
+    assert seam["delta"]["rms_ratio_db"] == 0.0  # 19.5 s is outside the cues
+    assert seam["delta"]["music_effects_loss_db"] > 0  # the parted background no longer equals the mix there
+    assert seam["delta"]["music_effects_loss_db"] == pytest.approx(
+        seam["parted"]["music_effects_loss_db"] - seam["one_part"]["music_effects_loss_db"]
+    )
+
+
+def test_the_block_shows_both_runs_the_deltas_and_the_seams_only_with_the_flag(separation, capsys, tmp_path):
+    def edit(name, background):
+        if name == "long":
+            background[round(19.5 * RATE), :] += 0.25
+
+    separation["parted_edit"] = edit
+    code, out = run(separation, capsys, *SEAM_FLAGS)
+
+    assert code == 0
+    assert "seam comparison: each clip separated again in parts of 8 s with 2 s overlap" in out
+    header = next(line for line in out.splitlines() if line.startswith("clip ") and "leakage delta" in line)
+    for column in ("leakage 1p", "leakage parted", "leakage delta", "RMS dB delta", "loss dB delta", "seams", "max seam diff"):
+        assert column in header
+    row = seam_row(out, "long")
+    assert row[0] == "long" and row[1] == "0.500" and row[4] == "0.500" and row[7] == "+0.000"
+    assert row[-2:] == ["4", "0.2500"]
+    assert seam_row(out, "short")[-2:] == ["1", "0.0000"]
+    assert "seams long (position: max background difference): 7 s: 0.0000, 13 s: 0.0000, 19 s: 0.2500, 25 s: 0.0000" in out
+    assert json.loads(out.strip().splitlines()[-2]) == report_of(tmp_path)
+
+
+def test_the_seam_excerpt_is_twenty_seconds_of_the_parted_background_centred_on_the_first_seam(separation, capsys, tmp_path):
+    def edit(name, background):
+        background *= 0.5
+
+    separation["parted_edit"] = edit
+    run(separation, capsys, "--seam-part-seconds", "20", "--seam-overlap-seconds", "4", "--clips", "long")
+
+    folder = tmp_path / "res" / "excerpts"
+    seam = report_of(tmp_path)["clips"]["long"]["seam"]
+    excerpt, rate = soundfile.read(str(folder / "long.background_seam1.wav"), dtype="float32", always_2d=True)
+    parted = background_of("long", CUES["long"]) * 0.5
+    assert seam["seams_s"] == [18.0] and seam["excerpt_start_s"] == 8.0  # 18 s - 10 s
+    assert seam["excerpt"] == "excerpts/long.background_seam1.wav"
+    assert rate == RATE and len(excerpt) == 20 * RATE
+    assert np.array_equal(excerpt, parted[8 * RATE:28 * RATE])
+
+
+def test_the_seam_excerpt_is_clipped_to_the_clip_and_a_clip_without_a_seam_has_none(separation, capsys, tmp_path):
+    run(separation, capsys, *SEAM_FLAGS)  # the seam at 7 s: 10 s before it is before the clip start
+
+    folder = tmp_path / "res" / "excerpts"
+    long = report_of(tmp_path)["clips"]["long"]["seam"]
+    assert long["excerpt_start_s"] == 0.0
+    assert len(soundfile.read(str(folder / "long.background_seam1.wav"))[0]) == 20 * RATE
+    short = report_of(tmp_path)["clips"]["short"]["seam"]
+    assert short["excerpt_start_s"] == 0.0
+    assert len(soundfile.read(str(folder / "short.background_seam1.wav"))[0]) == 12 * RATE  # the whole clip
+
+
+def test_a_clip_that_fits_in_one_part_has_no_seam_no_excerpt_and_no_difference(separation, capsys, tmp_path):
+    run(separation, capsys, "--seam-part-seconds", "20", "--seam-overlap-seconds", "4")
+
+    short = report_of(tmp_path)["clips"]["short"]["seam"]
+    assert short["seams_s"] == [] and short["max_background_difference"] == []
+    assert short["max_background_difference_overall"] is None
+    assert "excerpt" not in short and not (tmp_path / "res" / "excerpts" / "short.background_seam1.wav").exists()
+    assert short["delta"] == {"voice_leakage": 0.0, "rms_ratio_db": 0.0, "music_effects_loss_db": 0.0}
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (["--seam-part-seconds", "10", "--seam-overlap-seconds", "5"], "longer than twice the overlap"),
+        (["--seam-part-seconds", "10", "--seam-overlap-seconds", "0"], "longer than twice the overlap"),
+        (["--seam-overlap-seconds", "2"], "needs --seam-part-seconds"),
+    ],
+)
+def test_unusable_seam_sizes_are_refused_before_any_work(separation, capsys, flags, message):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--separation", *flags])
+
+    assert stopped.value.code == 2 and message in capsys.readouterr().err
+    assert separation["worker_calls"] == [] and separation["checked"] == []
+
+
+def test_the_seam_flags_need_the_separation_mode(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--seam-part-seconds", "45"])
+
+    assert stopped.value.code == 2 and "need --separation" in capsys.readouterr().err
+
+
+def test_the_committed_script_passes_the_seam_flags_to_the_bench_by_default_and_is_valid_bash():
+    import subprocess
+    from pathlib import Path
+
+    script = Path(__file__).parent.parent / "scripts" / "bench-separation.sh"
+    text = script.read_text(encoding="utf-8")
+
+    assert 'SEAM_PART_SECONDS-45' in text  # parts of 45 s by default
+    assert '--seam-part-seconds "$seam_part_seconds"' in text and "--seam-overlap-seconds" in text
+    assert '"${seam_flags[@]}" --output' in text  # given to `pewpew-syncro-bench --separation`
+    assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0
