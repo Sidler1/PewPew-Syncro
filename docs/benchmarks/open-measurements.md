@@ -19,24 +19,26 @@ A new part has these fields: **id** (short slug, never changed), **what it measu
 
 | Part id | Measures | Status | Group | Files of `scripts/founder-measure.sh` |
 | --- | --- | --- | --- | --- |
-| [`separation-clips`](#separation-clips) | Voice separation quality, cost and seams on the clips | open | separation | `bench_separation_<date>.md` |
-| [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open | separation | same file as `separation-clips`, plus `bench_separation_<date>.json` (the episode JSON) |
-| [`regression-baseline`](#regression-baseline) | Both presets against Baseline Stage 1 after the ASR changes | open | regression | `bench_fast_best_<date>.md` |
-| [`vad-on-off-gpu`](#vad-on-off-gpu) | `--no-vad` against VAD on, on the two vocalization clips | open | backlog | `bench_vad-on_…`, `bench_vad-off_…` |
-| [`vad-merge-gap-gpu`](#vad-merge-gap-gpu) | Merge gap 0, 1 and 30 s on the `transformers` backend | open | backlog | `bench_vad-merge-gap-0_…`, `-1_…`, `-30_…` |
-| [`vad-pad-gpu`](#vad-pad-gpu) | VAD padding 200 ms against 30 ms | open | backlog | `bench_vad-pad-30-run1_…`, `vad-pad-200-run1_…`, `…-run2_…` |
-| [`asr-split-gaps-gpu`](#asr-split-gaps-gpu) | `--asr-split-at-gaps` on and off on the `transformers` backend | open | backlog | `bench_split-off-run1_…`, `split-on-run1_…`, `…-run2_…` |
-| [`translation-vram-gpu`](#translation-vram-gpu) | Ollama VRAM, chrF and runtime of `translategemma:12b` and `qwen3:8b` | open | backlog | `bench_translate-translategemma-12b_…`, `translate-qwen3-8b_…` |
-| [`translation-12b-quants`](#translation-12b-quants) | Two smaller 12b quants of `translategemma` | open | backlog | `bench_translate-12b-i1-IQ4_XS_…`, `translate-12b-i1-Q3_K_M_…` |
-| [`translation-context-gpu`](#translation-context-gpu) | Translation context 3 against 0 | open | backlog | `bench_context-3-best_…`, `context-0-best_…`, `context-3-fast_…`, `context-0-fast_…` |
-| [`translation-swap`](#translation-swap) | Translation model swapped between the presets | open | backlog | `bench_swap-best-4b_…`, `swap-fast-9b_…` |
-| [`asr-beams-batch1`](#asr-beams-batch1) | `best` with 5 beams at batch size 1 | open | backlog | `bench_beams5-batch1_…` |
-| [`batch-spread`](#batch-spread) | `--asr-batch-size 2` run, the spread between runs | open | backlog | `bench_fast_best-batch2_…` |
+| [`separation-clips`](#separation-clips) | Voice separation quality, cost and seams on the clips | done (clip run; [evaluation](separation-parts-eval.md)) | separation | `bench_separation_<date>.md` |
+| [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open (not run: no episode file; see [Next run](#next-run)) | separation | same file as `separation-clips`, plus `bench_separation_<date>.json` (the episode JSON) |
+| [`regression-baseline`](#regression-baseline) | Both presets against Baseline Stage 1 after the ASR changes | done | regression | `bench_fast_best_<date>.md` |
+| [`vad-on-off-gpu`](#vad-on-off-gpu) | `--no-vad` against VAD on, on the two vocalization clips | done | backlog | `bench_vad-on_…`, `bench_vad-off_…` |
+| [`vad-merge-gap-gpu`](#vad-merge-gap-gpu) | Merge gap 0, 1 and 30 s on the `transformers` backend | done | backlog | `bench_vad-merge-gap-0_…`, `-1_…`, `-30_…` |
+| [`vad-pad-gpu`](#vad-pad-gpu) | VAD padding 200 ms against 30 ms | done | backlog | `bench_vad-pad-30-run1_…`, `vad-pad-200-run1_…`, `…-run2_…` |
+| [`asr-split-gaps-gpu`](#asr-split-gaps-gpu) | `--asr-split-at-gaps` on and off on the `transformers` backend | open (both runs with the setting crashed; see [Next run](#next-run)) | backlog | `bench_split-off-run1_…`, `split-on-run1_…`, `…-run2_…` |
+| [`translation-vram-gpu`](#translation-vram-gpu) | Ollama VRAM, chrF and runtime of `translategemma:12b` and `qwen3:8b` | done | backlog | `bench_translate-translategemma-12b_…`, `translate-qwen3-8b_…` |
+| [`translation-12b-quants`](#translation-12b-quants) | Two smaller 12b quants of `translategemma` | done | backlog | `bench_translate-12b-i1-IQ4_XS_…`, `translate-12b-i1-Q3_K_M_…` |
+| [`translation-context-gpu`](#translation-context-gpu) | Translation context 3 against 0 | done | backlog | `bench_context-3-best_…`, `context-0-best_…`, `context-3-fast_…`, `context-0-fast_…` |
+| [`translation-swap`](#translation-swap) | Translation model swapped between the presets | done | backlog | `bench_swap-best-4b_…`, `swap-fast-9b_…` |
+| [`asr-beams-batch1`](#asr-beams-batch1) | `best` with 5 beams at batch size 1 | done | backlog | `bench_beams5-batch1_…` |
+| [`batch-spread`](#batch-spread) | `--asr-batch-size 2` run, the spread between runs | done | backlog | `bench_fast_best-batch2_…` |
 | [`episode-merge-gap-3`](#episode-merge-gap-3) | Episode ASR with merge gap 3 s | open, only on the founder's request | on hold | `bench_episode-merge-gap-3_<date>.md` and `.json` |
 
 Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs; the script runs them too, after the other groups (`--skip ID` leaves one out, `--only ID` runs just that one). `on hold` is never part of a default run: only with `--include-hold` or `--only`. `<date>` is `YYYYMMDD`; a file that exists is not overwritten (the script adds `_2`, `_3`). `separation-clips` and `separation-episode` are one invocation of `scripts/bench-separation.sh` (with `--episode FILE` when the episode is given), so they share its status.
 
-## Open parts
+## Parts
+
+Every part with its command, inputs and status. `done` parts are covered by the committed blocks named in their status line; `open` ones are not.
 
 ### `separation-clips`
 
@@ -49,7 +51,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
   - `docs/usage.md:303`: the sentence that the seams were not checked and wait for a founder run.
   - `docs/research/voice-separation-trial.md:367-371`: the criteria table.
   - New kept block `docs/benchmarks/bench_separation_<date>.md` ([bench.md:319](bench.md#separation-script)).
-- **Status.** open. The only earlier real runs are one CPU check (`docs/benchmarks/bench.md:321`, `humanity-balloons-1937`: leakage 0.755, 1064.9 s) and the old whole-file GPU trial, which is not this step.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_separation_20261207.md`](bench_separation_20261207.md), status `ok`, six clips, none skipped or failed; read in [separation-parts-eval.md](separation-parts-eval.md). The seams were measured with parts of 45 s, not 300 s. The listening verdict is **pending** (excerpts: [usage.md](../usage.md#voice-separation), [bench.md](bench.md#listening-pointers-pending)). Seams of the production size (300 s) are covered only by `separation-episode`.
 
 ### `separation-episode`
 
@@ -62,7 +64,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
   - `docs/benchmarks/bench.md:272` (the old trial figures as the only GPU values).
   - `docs/benchmarks/episode-asr-analysis.md:110` and `:178` (ASR counts of the episode) and `:170` (sorted windows on an episode).
   - The kept block `docs/benchmarks/bench_separation_<date>.md` (the same block as `separation-clips`, with the episode part).
-- **Status.** open. [`bench_separation-episode_20261206.md`](bench_separation-episode_20261206.md) is the old whole-file trial run (394.62 s, 0.97 GiB reserved, 10.26 GiB RSS, before the step separated in parts) and does not cover this part.
+- **Status.** open, **re-added**. The run of 2026-12-07 held no episode: [`bench_separation_20261207.md`](bench_separation_20261207.md) has no `Episode run:` section and no episode JSON, and the cause is not in any committed file (the script marks the part skipped when `--episode FILE` is missing). Nothing was measured for the 5 parts of 300 s. [`bench_separation-episode_20261206.md`](bench_separation-episode_20261206.md) is the old whole-file trial run (394.62 s, 0.97 GiB reserved, 10.26 GiB RSS, before the step separated in parts) and does not cover this part. The next run needs `--episode FILE` ([Next run](#next-run)).
 
 ### `regression-baseline`
 
@@ -70,7 +72,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --output benchmarks/results/regression.json` (the command of [presets.md](presets.md#run-on-the-gpu); `--output` gives `regression-fast.json` and `regression-best.json`).
 - **Inputs.** All six clips, **needs dbz** (the baseline has six clips; without it the totals do not compare), models fetched, Ollama with `qwen3.5:9b` and `translategemma:4b`. Compare with the baseline commit's settings: transformers backend, batch 4 (`best`) and 8 (`fast`), no allocator variable.
 - **Docs to update.** `docs/benchmarks/presets.md` (a line under [Baseline Stage 1](presets.md#baseline-stage-1) and the repeat-run note of `:152`), `docs/benchmarks/episode-asr-analysis.md:172` ("comes with the founder's next regular bench run"), the kept blocks `docs/benchmarks/bench_best_<date>.md` and `bench_fast_<date>.md` if it deviates, otherwise a single line "no regression".
-- **Status.** open. It is also the repeat run with the preset batch sizes that `batch-spread` needs.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best_20261207.md`](bench_fast_best_20261207.md), status `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `vad-on-off-gpu`
 
@@ -80,7 +82,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
   `uv run --extra rocm pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output benchmarks/results/vad-on.json` and the same with `--no-vad --output benchmarks/results/vad-off.json`.
 - **Inputs.** Both clips fetched, **needs dbz**, models, Ollama. Check that both clips are under `clips` and `settings.vad` is `true` and `false`.
 - **Docs to update.** `docs/benchmarks/bench.md:68` ("No GPU numbers exist yet"), `docs/usage.md:145` ("A GPU comparison of both modes is still to be run"), `docs/benchmarks/vad-sweep.md:297`, `docs/benchmarks/presets.md:168` (finding 1: "Next: the GPU comparison").
-- **Status.** open.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_vad-on_20261207.md`](bench_vad-on_20261207.md), [`bench_vad-off_20261207.md`](bench_vad-off_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `vad-merge-gap-gpu`
 
@@ -88,7 +90,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `for GAP in 0 1 30; do uv run --extra rocm pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s $GAP --output benchmarks/results/merge-gap-$GAP.json; done` ([vad-sweep.md:657-670](vad-sweep.md#confirm-on-a-gpu)). Keep 1 s only if CER and false-drop are not worse than with 0, decode time falls and timing stays good enough.
 - **Inputs.** All clips, **needs dbz**, the Whisper model; no Ollama (`--asr-only`).
 - **Docs to update.** `docs/benchmarks/vad-sweep.md:657-670` and the decision at `:640`, `docs/usage.md:126` ("the confirmation on a GPU is pending").
-- **Status.** open. The `--asr-redecode` half of that session needs an NVIDIA GPU, see [Not on the RX 9070](#not-on-the-rx-9070).
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_vad-merge-gap-0_20261207.md`](bench_vad-merge-gap-0_20261207.md), [`-1_`](bench_vad-merge-gap-1_20261207.md), [`-30_`](bench_vad-merge-gap-30_20261207.md), all `ok`. The `--asr-redecode` half still needs an NVIDIA GPU, see [Not on the RX 9070](#not-on-the-rx-9070). The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `vad-pad-gpu`
 
@@ -96,7 +98,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output benchmarks/results/vad-pad-30.json` and the same with `200` in both places, each twice (`docs/benchmarks/presets.md:153`). Judge it by the rule of [the decision](vad-sweep.md#decision-the-default-stays-vad_pad_ms--30); the CER over all clips, including those the bench `TOTAL` leaves out, is computed from the subtitle files.
 - **Inputs.** All clips, **needs dbz**, the Whisper models.
 - **Docs to update.** `docs/benchmarks/presets.md:153`, `docs/benchmarks/vad-sweep.md:979` ("a GPU run of 200 against 30 is pending") and the decision at `:964`.
-- **Status.** open. `Config.vad_pad_ms` stays 30 until then.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`pad-30 run1`](bench_vad-pad-30-run1_20261207.md), [`pad-200 run1`](bench_vad-pad-200-run1_20261207.md), [`pad-30 run2`](bench_vad-pad-30-run2_20261207.md), [`pad-200 run2`](bench_vad-pad-200-run2_20261207.md), all `ok`. `Config.vad_pad_ms` stays 30 until the numbers are judged by the decision rule.
 
 ### `asr-split-gaps-gpu`
 
@@ -104,7 +106,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** For the `transformers` backend (the only one on ROCm), two passes each: `uv run --extra rocm pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output benchmarks/results/split-off-transformers.json` and the same with `--asr-split-at-gaps --output benchmarks/results/split-on-transformers.json` ([vad-sweep.md:526-536](vad-sweep.md#with-splitting-at-silent-gaps)).
 - **Inputs.** All clips, the Whisper model. Risk: on the CPU the setting multiplied host memory (29.9 GiB when it was stopped, `docs/usage.md:134`); a GPU run was never made, so run it last and when nothing else is open on the machine.
 - **Docs to update.** `docs/benchmarks/vad-sweep.md:526` and the decision at `:516`, `docs/usage.md:132-134`.
-- **Status.** open.
+- **Status.** open, **re-added**. Of the four runs of 2026-12-07 only the two without the setting finished: [`split-off-run1`](bench_split-off-run1_20261207.md) and [`split-off-run2`](bench_split-off-run2_20261207.md), `ok`. Both runs with `--asr-split-at-gaps` have `status: CRASHED`: [`split-on-run1`](bench_split-on-run1_20261207.md) and [`split-on-run2`](bench_split-on-run2_20261207.md), in preset `best`, clip `humanity-balloons-1937`, step transcribe (`IndexError` in `_extract_token_timestamps` of the Whisper generation; details in [separation-parts-eval.md](separation-parts-eval.md#4-failures)). It crashed in both runs on the same clip, so a repeat is likely to crash the same way until the cause is fixed. The `on` half stays open and the part stays in the script ([Next run](#next-run)).
 
 ### `translation-vram-gpu`
 
@@ -112,7 +114,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `ollama pull translategemma:12b && ollama pull qwen3:8b`, then for each of the two: `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model "$model" --output "benchmarks/results/translate-${model//[:\/]/-}.json"` ([translation-models.md:75-97](translation-models.md#gpu-vram-pending)).
 - **Inputs.** The four clips with a `de.srt` (`dbz-goku-vs-vegeta` has none, no dbz step), Ollama.
 - **Docs to update.** `docs/benchmarks/translation-models.md:75-85` (the section "GPU VRAM (pending)" and the per-model table above it).
-- **Status.** open.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-translategemma-12b_20261207.md`](bench_translate-translategemma-12b_20261207.md), [`bench_translate-qwen3-8b_20261207.md`](bench_translate-qwen3-8b_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `translation-12b-quants`
 
@@ -120,7 +122,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS` and `...:i1-Q3_K_M`, then for each `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:<quant> --output benchmarks/results/translate-12b-<quant>.json` ([translation-models.md:87-97](translation-models.md#gpu-vram-pending)).
 - **Inputs.** `hf.co` must be reachable from the founder's machine; the four clips with a `de.srt`.
 - **Docs to update.** `docs/benchmarks/translation-models.md:63-65` ("They were not measured") and `:87-97`.
-- **Status.** open. `translategemma:12b` is not recommended today; run it only with `translation-vram-gpu`.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-12b-i1-IQ4_XS_20261207.md`](bench_translate-12b-i1-IQ4_XS_20261207.md), [`bench_translate-12b-i1-Q3_K_M_20261207.md`](bench_translate-12b-i1-Q3_K_M_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `translation-context-gpu`
 
@@ -128,7 +130,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** For each preset: `uv run --extra rocm pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output benchmarks/results/context-3-best.json` and the same with `--translation-context 0` (`docs/benchmarks/translation-context.md:13`), then `--preset fast`.
 - **Inputs.** The four clips with a `de.srt`, Ollama with both translation models.
 - **Docs to update.** `docs/benchmarks/translation-context.md:13` and the limits at `:105` ("no GPU was measured").
-- **Status.** open.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`context-3-best`](bench_context-3-best_20261207.md), [`context-0-best`](bench_context-0-best_20261207.md), [`context-3-fast`](bench_context-3-fast_20261207.md), [`context-0-fast`](bench_context-0-fast_20261207.md), all `ok`. The default stays 0 until the numbers are judged.
 
 ### `translation-swap`
 
@@ -136,7 +138,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b --output benchmarks/results/swap-best-4b.json` and `uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output benchmarks/results/swap-fast-9b.json` (`docs/benchmarks/presets.md:151`; finding 5 at `:176` asks to repeat once for the spread).
 - **Inputs.** All clips (the dbz copy step if the six-clip totals are to be compared with the baseline), Ollama with both models.
 - **Docs to update.** `docs/benchmarks/presets.md:151` and `:176`.
-- **Status.** open (frozen backlog).
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_swap-best-4b_20261207.md`](bench_swap-best-4b_20261207.md), [`bench_swap-fast-9b_20261207.md`](bench_swap-fast-9b_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `asr-beams-batch1`
 
@@ -144,7 +146,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output benchmarks/results/beams5-batch1.json` (`docs/benchmarks/presets.md:150`, finding 4 at `:175`).
 - **Inputs.** All clips, models, Ollama.
 - **Docs to update.** `docs/benchmarks/presets.md:141` (limits of the 8 GB verdict), `:150` and `:175`; `docs/usage.md:159`.
-- **Status.** open (frozen backlog).
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_beams5-batch1_20261207.md`](bench_beams5-batch1_20261207.md), `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `batch-spread`
 
@@ -152,7 +154,7 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output benchmarks/results/batch2.json`. The repeat at the preset batch sizes is `regression-baseline`, so it is not run again here (`docs/benchmarks/presets.md:152`).
 - **Inputs.** All clips, models, Ollama.
 - **Docs to update.** `docs/benchmarks/presets.md:152` and the [chosen batch sizes](presets.md#chosen-batch-sizes), `docs/usage.md:159` ("no size was run twice").
-- **Status.** open (frozen backlog); needs `regression-baseline` for the other half.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best-batch2_20261207.md`](bench_fast_best-batch2_20261207.md), `ok`; the other half of the spread is the run of `regression-baseline`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
 
 ### `episode-merge-gap-3`
 
@@ -162,12 +164,23 @@ Groups: `separation` is the work of Phase 2 and comes first; `regression` is the
 - **Docs to update.** `docs/benchmarks/episode-asr-analysis.md:186-194`.
 - **Status.** open, **on hold**: the runtime target is met (346.0 s against about 350 s), the analysis "neither runs nor requests that test", and new sweeps need an explicit founder request. It is listed so that it is not asked for twice; the script never runs it by default.
 
+## Next run
+
+The next collected run of `scripts/founder-measure.sh` has to cover only what is open: `separation-episode` (it needs `--episode FILE`) and the `on` half of `asr-split-gaps-gpu` (see its status; it probably fails again until the crash is fixed). The script still lists every part in its `PART_TABLE`, so a plain run repeats the `done` parts too; select the open ones:
+
+```bash
+scripts/founder-measure.sh --only separation-episode,asr-split-gaps-gpu --episode FILE
+```
+
+The `done` parts are not asked for again ([Done](#done)).
+
 ## Done
 
 Covered by a recorded founder run; listed with the block, not run again.
 
 | Topic | Evidence | Block |
 | --- | --- | --- |
+| Founder run `scripts/founder-measure.sh` of 2026-12-07 (commit `31c6130`) on the RX 9070: parts `separation-clips`, `regression-baseline`, `vad-on-off-gpu`, `vad-merge-gap-gpu`, `vad-pad-gpu`, `translation-vram-gpu`, `translation-12b-quants`, `translation-context-gpu`, `translation-swap`, `asr-beams-batch1`, `batch-spread`, and the `off` half of `asr-split-gaps-gpu` | [parts above](#parts), [separation-parts-eval.md](separation-parts-eval.md) | the blocks named in each part's status line, all listed in [bench.md](bench.md#kept-report-blocks) |
 | Whole episode through both presets, runtime and peak VRAM on the RX 9070 (2026-12-05, commit `7849865`): `fast` 178.3 s, `best` 346.0 s, peak VRAM 6.68 GiB, no offload, no allocator variable | [presets.md](presets.md#alpha-acceptance-run), [alpha-acceptance.md](../alpha-acceptance.md) | [bench_episode_20261205.md](bench_episode_20261205.md) |
 | Baseline Stage 1: both presets on six clips, CER, chrF, timing, VRAM | [presets.md](presets.md#baseline-stage-1) | [bench_best_20261205.md](bench_best_20261205.md), [bench_fast_20261205.md](bench_fast_20261205.md) |
 | No allocator default: both presets run without crash with no variable set | the alpha run (`env: none`), [usage.md](../usage.md#expandable-segments) | [bench_episode_20261205.md](bench_episode_20261205.md) |
