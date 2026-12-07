@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from pewpew_syncro.benchmarks.bench import max_seam_excerpt
 from pewpew_syncro.benchmarks.seam_excerpts import (
     cut_seam_excerpts,
     excerpt_start,
     main,
     write_excerpt,
 )
+from pewpew_syncro.benchmarks.separation_bench import max_seam_excerpt
 
 RATE = 100  # a low sample rate keeps the files small; sample N has the value N, so an excerpt shows where it starts
 

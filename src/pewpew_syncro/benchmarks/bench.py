@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import re
 import resource
 import sys
 import tempfile
@@ -25,13 +24,27 @@ from pathlib import Path
 from typing import Any
 
 from pewpew_syncro import skip
-from pewpew_syncro.benchmarks import separation_metrics
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
+from pewpew_syncro.benchmarks.report_common import (
+    BLOCK_END,
+    BLOCK_START,
+    ClipInput,
+    Crash,
+    _commit_lines,
+    display_path,
+    format_table,
+    redact_paths,
+)
+from pewpew_syncro.benchmarks.separation_bench import (
+    EXCERPT_DIR,
+    build_separation_report,
+    render_separation_report,
+    separate_clip,
+)
 from pewpew_syncro.benchmarks.sysinfo import collect_system_info
 from pewpew_syncro.benchmarks.vocal import (
     ANNOTATION_NAME,
-    Annotated,
     VocalScore,
     parse_annotation,
     score_reference,
@@ -40,9 +53,9 @@ from pewpew_syncro.benchmarks.vocal import (
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_EXTRAS, SEPARATION_MODELS, Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
-from pewpew_syncro.separation import SeparateVoice, SeparationError, check_separation, detect_extra
-from pewpew_syncro.separation_seams import check_part_sizes, seam_positions
-from pewpew_syncro.separation_worker import OVERLAP_SECONDS, PART_SECONDS, extract_track
+from pewpew_syncro.separation import check_separation
+from pewpew_syncro.separation_seams import check_part_sizes
+from pewpew_syncro.separation_worker import OVERLAP_SECONDS
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, SeparationStats, Step, TranslateStats
@@ -53,7 +66,6 @@ from pewpew_syncro.tools import _base_url, _get_json, _normalize_model, check_ff
 from pewpew_syncro.vocalization import SPEECH
 
 RESULTS_DIR = BENCHMARKS_DIR / "results"
-REPO_ROOT = BENCHMARKS_DIR.parent
 GLOSSARY_NAME = "glossary.txt"
 OWN_VIDEO_SUFFIXES = (".mp4", ".mkv", ".webm")
 GIB = 2**30
@@ -74,16 +86,6 @@ OLLAMA_SOURCE = "ollama /api/ps size_vram (maximum seen while polling during the
 OLLAMA_PARTS = ("size", "size_vram", "cpu")
 POLL_INTERVAL_S = 0.5
 EPISODE_S = 24 * 60
-BLOCK_START = "===== PEWPEW BENCH REPORT ====="
-BLOCK_END = "===== END REPORT ====="
-EXCERPT_SECONDS = 20.0  # length of the listening excerpts of --separation
-EXCERPT_DIR = "excerpts"
-SEAM_WINDOW_S = 2.5  # the background of the two runs is compared this far either side of each seam
-SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db", "leakage_floor", "voice_rms_in_cues_db")
-SEPARATION_STAT_KEYS = (
-    "wall_seconds", "extract_seconds", "model_seconds", "mix_seconds",
-    "peak_vram_reserved_gib", "peak_vram_allocated_gib", "peak_rss_gib",
-)
 EPISODE_PRESETS = ("fast", "best")  # of --episode without --preset
 REFERENCE_KEYS = ("cer", "chrf", "timing", "unmatched_cues", "vocalization")  # sections of an episode lack them
 NOT_COMPARABLE_NOTE = "* CER not comparable (unreliable reference, see docs/benchmarks/clips.md): left out of the TOTAL CER"
@@ -124,17 +126,6 @@ class StepResult:
     @property
     def offload(self) -> bool:
         return self.cpu_bytes > 0
-
-
-@dataclass(frozen=True)
-class ClipInput:
-    name: str
-    video: Path
-    ja: list[Segment]
-    de: list[Segment]
-    glossary: Path | None = None
-    annotation: list[Annotated] = field(default_factory=list)
-    cer_comparable: bool = True
 
 
 @dataclass
@@ -902,17 +893,6 @@ def _is_episode(report: dict[str, Any]) -> bool:
     return report.get("mode") == "episode"
 
 
-def format_table(header: list[str], rows: list[list[str]]) -> str:
-    """Aligned text table; the first column is left-aligned, the others right-aligned."""
-    table = [header, *rows]
-    widths = [max(len(row[i]) for row in table) for i in range(len(header))]
-    lines = [
-        "  ".join(cell.ljust(w) if i == 0 else cell.rjust(w) for i, (cell, w) in enumerate(zip(row, widths)))
-        for row in table
-    ]
-    return "\n".join(lines)
-
-
 def _pair(timing: dict, mean_key: str, max_key: str) -> str:
     if timing["mean_start"] is None:
         return "n/a"
@@ -1133,16 +1113,6 @@ def format_report(report: dict[str, Any]) -> str:
 
 
 @dataclass
-class Crash:
-    """An unexpected error: where it happened and its traceback."""
-
-    preset: str
-    clip: str
-    step: str
-    trace: str
-
-
-@dataclass
 class PresetRun:
     config: Config
     results: list[ClipResult] = field(default_factory=list)
@@ -1265,37 +1235,6 @@ def _vad_line(settings: dict[str, Any]) -> str:
     merge = f", merge gap {gap:g} s" if gap else ""
     shortest = f", min speech {settings['vad_min_speech_ms']} ms"
     return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true){merge}{shortest}"
-
-
-def display_path(path: Path | str) -> str:
-    """A path as the report shows it: relative to the repository root, else with the home folder as `~`, else as is."""
-    given = Path(path)
-    if not given.is_absolute():
-        return str(path)
-    for root, mark in ((REPO_ROOT, ""), (Path.home(), "~")):
-        try:
-            rest = given.relative_to(root).as_posix()
-        except ValueError:
-            continue
-        if not mark:
-            return rest
-        return mark if rest == "." else f"{mark}/{rest}"
-    return str(path)
-
-
-def redact_paths(text: str) -> str:
-    """`text` with the absolute repository prefix removed and the home prefix written as `~`."""
-    for root, mark in ((REPO_ROOT, ""), (Path.home(), "~")):
-        prefix = root.as_posix().rstrip("/")
-        if prefix:
-            text = re.sub(re.escape(prefix) + r"/", f"{mark}/" if mark else "", text)
-            text = re.sub(re.escape(prefix) + r"(?![\w.\-/])", mark or ".", text)
-    return text
-
-
-def _commit_lines(system: dict[str, str]) -> list[str]:
-    modified = system.get("modified")
-    return [f"commit: {system.get('commit') or 'unknown'}", *([f"modified: {modified}"] if modified else [])]
 
 
 def render_report(
@@ -1673,374 +1612,6 @@ def _vad_only(args: argparse.Namespace, configs: list[Config]) -> int:
     files = _write_results([report], args.output, now, notes)
     print(render_vad_report(report, files, notes, crash), flush=True)
     return 1 if crash or failed or not results else 0
-
-
-def excerpt_offset(cues: list[tuple[float, float]], duration: float) -> float:
-    """Start of the listening excerpt: the start of the first cue (0 without cues), kept so that it fits the clip."""
-    first = cues[0][0] if cues else 0.0
-    return max(0.0, min(first, duration - EXCERPT_SECONDS))
-
-
-def write_excerpts(folder: Path, name: str, offset: float, rate: int, stems: dict[str, Any]) -> dict[str, str]:
-    """Write `EXCERPT_SECONDS` (or what the clip has left) from `offset` of each signal as `<folder>/<name>.<kind>.wav`.
-
-    Returns the file names of the kinds relative to the folder's parent, which holds the result file.
-    """
-    import soundfile
-
-    folder.mkdir(parents=True, exist_ok=True)
-    first, last = round(offset * rate), round((offset + EXCERPT_SECONDS) * rate)
-    written = {}
-    for kind, signal in stems.items():
-        path = folder / f"{name}.{kind}.wav"
-        soundfile.write(str(path), signal[first:last], rate, subtype="FLOAT")
-        written[kind] = f"{folder.name}/{path.name}"
-    return written
-
-
-def _stem_metrics(
-    background: Any, voice: Any, mix: Any, rate: int, cues: list[tuple[float, float]], duration: float
-) -> dict[str, Any]:
-    """The metrics of one pair of stems; leakage and its floor on the whole background stem, one VAD run for both.
-
-    `leakage_floor` is the same judge outside the cues, `voice_rms_in_cues_db` the voice stem against the mix inside them.
-    """
-    outside = separation_metrics.complement_intervals(cues, duration)
-    spans = separation_metrics.silero_speech_spans(background, rate)
-
-    def judge(signal: Any, sample_rate: int) -> list[tuple[float, float]]:
-        return spans
-
-    return {
-        "voice_leakage": separation_metrics.voice_leakage(background, rate, cues, vad=judge),
-        "rms_ratio_db": separation_metrics.rms_ratio_db(background, mix, rate, cues),
-        "music_effects_loss_db": separation_metrics.music_effects_loss_db(mix, background, rate, outside),
-        "leakage_floor": separation_metrics.leakage_floor(background, rate, cues, vad=judge),
-        "voice_rms_in_cues_db": separation_metrics.voice_rms_in_cues_db(voice, mix, rate, cues),
-    }
-
-
-def seam_excerpt_offset(seam: float, duration: float) -> float:
-    """Start of the 20 s excerpt centred on `seam`, kept inside the clip."""
-    return max(0.0, min(seam - EXCERPT_SECONDS / 2, duration - EXCERPT_SECONDS))
-
-
-def max_seam_index(seam_diffs: list[float | None]) -> int | None:
-    """Index of the seam with the largest background difference (the first of equal ones); None if none is known."""
-    known = [(diff, index) for index, diff in enumerate(seam_diffs) if diff is not None]
-    if not known:
-        return None
-    largest = max(diff for diff, _ in known)
-    return min(index for diff, index in known if diff == largest)
-
-
-def max_seam_excerpt(
-    seams_s: list[float], seam_diffs: list[float | None], duration_s: float, length_s: float = EXCERPT_SECONDS
-) -> float | None:
-    """Start of the excerpt centred on the seam with the largest background difference, kept inside the clip.
-
-    None without seams or when the largest difference is at the first seam (the `background_seam1` excerpt covers
-    it). The start is computed like that of `seam_excerpt_offset`.
-    """
-    index = max_seam_index(seam_diffs[: len(seams_s)])
-    if index is None or index == 0:
-        return None
-    return max(0.0, min(seams_s[index] - length_s / 2, duration_s - length_s))
-
-
-def _seam_comparison(
-    one_part: Any, parted: Any, voices: tuple[Any, Any], mix: Any, rate: int, cues: list[tuple[float, float]],
-    duration: float, part_seconds: float, overlap_seconds: float, parted_stats: dict[str, Any],
-) -> dict[str, Any]:
-    """The fields of a clip's `seam` block: both runs' metrics, their deltas and the background difference at the seams.
-
-    `voices` are the voice stems of the one-part and of the parted run.
-    """
-    baseline = _stem_metrics(one_part, voices[0], mix, rate, cues, duration)
-    split = _stem_metrics(parted, voices[1], mix, rate, cues, duration)
-    seams = seam_positions(duration, part_seconds, overlap_seconds)
-    differences = separation_metrics.max_seam_difference(one_part, parted, rate, seams, SEAM_WINDOW_S)
-    return {
-        "part_seconds": part_seconds,
-        "overlap_seconds": overlap_seconds,
-        "one_part": baseline,
-        "parted": {**split, "wall_seconds": parted_stats.get("wall_seconds")},
-        "delta": separation_metrics.metric_deltas(split, baseline, SEPARATION_METRICS),
-        "seams_s": seams,
-        "max_background_difference": differences,
-        "max_background_difference_overall": separation_metrics.overall_seam_difference(differences),
-    }
-
-
-def separate_clip(
-    clip: ClipInput, config: Config, excerpt_folder: Path, seam: tuple[float, float] | None = None
-) -> dict[str, Any]:
-    """Run the separation step on one clip and score the stems against the cues of its ja.srt.
-
-    The step is the one of the pipeline (its worker process, parts and stats); the mix is the same extracted track
-    the worker separates, so both are aligned with the video. Leakage is measured on the whole background stem
-    and counted inside the cues; the RMS ratio inside the cues, the loss outside them.
-    With `seam` = (part seconds, overlap seconds) the worker runs a second time with those parts and the clip's row gets
-    a `seam` block comparing that run with the normal one, and a 20 s excerpt of the parted background at the first seam (and one at
-    the seam with the largest background difference, unless that is the first).
-    """
-    import soundfile
-
-    def read_stem(context: PipelineContext, rate: int, kind: str) -> Any:
-        stem, stem_rate = soundfile.read(str(context.artifacts[kind]), dtype="float32", always_2d=True)
-        if stem_rate != rate:
-            raise SeparationError(f"The {kind} stem has {stem_rate} Hz, the extracted track {rate} Hz.")
-        return stem
-
-    parted = parted_voice = parted_stats = None
-    with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
-        clip_config = dataclasses.replace(config, input_video=clip.video, output_dir=Path(scratch))
-        context = SeparateVoice().run(PipelineContext(clip_config))
-        mix_path = Path(scratch) / "mix.wav"
-        extract_track(check_ffmpeg(), clip.video, mix_path, config.source_lang)
-        mix, rate = soundfile.read(str(mix_path), dtype="float32", always_2d=True)
-        background, voice = read_stem(context, rate, "background"), read_stem(context, rate, "voice")
-        if seam:
-            parted_config = dataclasses.replace(clip_config, output_dir=Path(scratch) / "parted")
-            parted_step = SeparateVoice(["--part-seconds", f"{seam[0]:g}", "--overlap-seconds", f"{seam[1]:g}"])
-            parted_context = parted_step.run(PipelineContext(parted_config))
-            parted, parted_voice = read_stem(parted_context, rate, "background"), read_stem(parted_context, rate, "voice")
-            parted_stats = dataclasses.asdict(parted_context.separation_stats) if parted_context.separation_stats else {}
-    duration = len(mix) / rate
-    cues = separation_metrics.merge_intervals(((cue.start, cue.end) for cue in clip.ja), duration)
-    offset = excerpt_offset(cues, duration)
-    stats = dataclasses.asdict(context.separation_stats) if context.separation_stats else {}
-    row = {
-        "audio_seconds": round(duration, 3),
-        "cues": len(cues),
-        "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
-        **_stem_metrics(background, voice, mix, rate, cues, duration),
-        **{key: stats.get(key) for key in SEPARATION_STAT_KEYS},
-        "excerpt_start_s": round(offset, 3),
-        "excerpts": write_excerpts(excerpt_folder, clip.name, offset, rate, {"mix": mix, "background": background}),
-    }
-    if parted is not None:
-        row["seam"] = _seam_comparison(
-            background, parted, (voice, parted_voice), mix, rate, cues, duration, *seam, parted_stats
-        )
-        if row["seam"]["seams_s"]:
-            first = seam_excerpt_offset(row["seam"]["seams_s"][0], duration)
-            row["seam"]["excerpt_start_s"] = round(first, 3)
-            row["seam"]["excerpt"] = write_excerpts(
-                excerpt_folder, clip.name, first, rate, {"background_seam1": parted}
-            )["background_seam1"]
-            largest = max_seam_index(row["seam"]["max_background_difference"])
-            peak = max_seam_excerpt(row["seam"]["seams_s"], row["seam"]["max_background_difference"], duration)
-            row["seam"]["max_seam_index"] = None if largest is None else largest + 1  # 1-based like background_seamN
-            row["seam"]["max_seam_s"] = None if largest is None else row["seam"]["seams_s"][largest]
-            row["seam"]["max_excerpt_start_s"] = None if peak is None else round(peak, 3)
-            if peak is not None:
-                row["seam"]["max_excerpt"] = write_excerpts(
-                    excerpt_folder, clip.name, peak, rate, {"background_seam_max": parted}
-                )["background_seam_max"]
-    return row
-
-
-def _mean(values: list[float | None]) -> float | None:
-    known = [value for value in values if value is not None]
-    return sum(known) / len(known) if known else None
-
-
-def _max(values: list[float | None]) -> float | None:
-    known = [value for value in values if value is not None]
-    return max(known) if known else None
-
-
-def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
-    """The TOTAL row: the metrics are means over the clips, audio and runtime sums, the peaks maxima."""
-    if not clips:
-        return None
-    rows = list(clips.values())
-    wall = [row["wall_seconds"] for row in rows]
-    return {
-        "clips": len(rows),
-        "audio_seconds": sum(row["audio_seconds"] for row in rows),
-        "cues": sum(row["cues"] for row in rows),
-        **{key: _mean([row[key] for row in rows]) for key in SEPARATION_METRICS},
-        "wall_seconds": None if None in wall else sum(wall),
-        "peak_vram_reserved_gib": _max([row["peak_vram_reserved_gib"] for row in rows]),
-        "peak_vram_allocated_gib": _max([row["peak_vram_allocated_gib"] for row in rows]),
-        "peak_rss_gib": _max([row["peak_rss_gib"] for row in rows]),
-    }
-
-
-def build_separation_report(
-    config: Config,
-    results: dict[str, dict[str, Any]],
-    skipped: dict[str, str],
-    failed: dict[str, str],
-    timestamp: datetime,
-    system: dict[str, str],
-    seam: tuple[float, float] | None = None,
-) -> dict[str, Any]:
-    """The result of a separation run; the excerpt paths in it are relative to the folder of the result file.
-
-    `seam` = (part seconds, overlap seconds) of the comparison run adds its settings; without it no key is added.
-    """
-    return {
-        "timestamp": timestamp.isoformat(timespec="seconds"),
-        "mode": "separation",
-        "settings": {
-            "separation_extra": config.separation_extra or detect_extra(),
-            **({} if config.separation_model == DEFAULT_SEPARATION_MODEL else {"separation_model": config.separation_model}),
-            "language": config.source_lang,
-            "part_seconds": PART_SECONDS,
-            "overlap_seconds": OVERLAP_SECONDS,
-            "excerpt_seconds": EXCERPT_SECONDS,
-            **({} if seam is None else {
-                "seam_part_seconds": seam[0], "seam_overlap_seconds": seam[1], "seam_window_seconds": SEAM_WINDOW_S,
-            }),
-        },
-        "system": system,
-        "clips": results,
-        "total": separation_total(results),
-        "skipped": skipped,
-        "failed": failed,
-    }
-
-
-def _seam_lines(report: dict[str, Any]) -> list[str]:
-    """The seam comparison of a run with --seam-part-seconds: a table of both runs and their deltas, the seams."""
-    settings = report["settings"]
-
-    def cell(value: float | None, digits: int, sign: bool = False) -> str:
-        return "n/a" if value is None else f"{value:{'+' if sign else ''}.{digits}f}"
-
-    first_three = (("voice_leakage", 3), ("rms_ratio_db", 1), ("music_effects_loss_db", 1))
-    floor_and_voice = (("leakage_floor", 3), ("voice_rms_in_cues_db", 1))
-    rows, seam_lines, max_lines = [], [], []
-    for name, clip in report["clips"].items():
-        seam = clip["seam"]
-        one, split, delta = seam["one_part"], seam["parted"], seam["delta"]
-        rows.append([
-            name,
-            *(cell(one[key], digits) for key, digits in first_three),
-            *(cell(split[key], digits) for key, digits in first_three),
-            *(cell(delta[key], digits, True) for key, digits in first_three),
-            *(cell(one[key], digits) for key, digits in floor_and_voice),
-            *(cell(split[key], digits) for key, digits in floor_and_voice),
-            *(cell(delta[key], digits, True) for key, digits in floor_and_voice),
-            str(len(seam["seams_s"])), cell(seam["max_background_difference_overall"], 4),
-        ])
-        pairs = ", ".join(
-            f"{position:g} s: {difference:.4f}"
-            for position, difference in zip(seam["seams_s"], seam["max_background_difference"], strict=True)
-        )
-        seam_lines.append(f"seams {name} (position: max background difference): {pairs or 'none, the clip fits in one part'}")
-        if seam.get("max_seam_index") is not None:
-            where = f"seam {seam['max_seam_index']} at {seam['max_seam_s']:g} s"
-            if seam.get("max_excerpt_start_s") is None:
-                max_lines.append(f"seam_max excerpt {name}: the largest difference is at the first seam, seam1 covers it; no seam_max file")
-            else:
-                max_lines.append(
-                    f"seam_max excerpt {name}: the largest difference is at {where}, "
-                    f"{EXCERPT_DIR}/{name}.background_seam_max.wav from {seam['max_excerpt_start_s']:g} s"
-                )
-    header = [
-        "clip", "leakage 1p", "RMS dB 1p", "loss dB 1p", "leakage parted", "RMS dB parted", "loss dB parted",
-        "leakage delta", "RMS dB delta", "loss dB delta",
-        "leak_floor 1p", "voice_dB 1p", "leak_floor parted", "voice_dB parted", "leak_floor delta", "voice_dB delta",
-        "seams", "max seam diff",
-    ]
-    return [
-        "",
-        (
-            f"seam comparison: each clip separated again in parts of {settings['seam_part_seconds']:g} s with "
-            f"{settings['seam_overlap_seconds']:g} s overlap (parted) against the normal run (1p: parts of "
-            f"{settings['part_seconds']:g} s, so one part for shorter clips)"
-        ),
-        format_table(header, rows), "",
-        (
-            "delta: parted minus 1p; leak_floor and voice_dB as in the table above; max seam diff: largest absolute sample difference of the two background stems "
-            f"within {settings['seam_window_seconds']:g} s either side of a seam (full scale = 1.0)"
-        ),
-        *seam_lines,
-        (
-            f"seam excerpt: {settings['excerpt_seconds']:g} s of the parted background centred on the first seam as "
-            f"{EXCERPT_DIR}/<clip>.background_seam1.wav"
-        ),
-        (
-            "seam_max excerpt: the same, centred on the seam with the largest difference as "
-            f"{EXCERPT_DIR}/<clip>.background_seam_max.wav, written only when that seam is not the first"
-        ),
-        *max_lines,
-    ]
-
-
-def _separation_model_name(settings: dict[str, Any]) -> str:
-    """The model of a separation report; reports without a `separation_model` setting are BandIt Plus runs."""
-    return "Bandit v2 multi" if settings.get("separation_model") == "bandit-v2-multi" else "BandIt Plus"
-
-
-def render_separation_report(
-    report: dict[str, Any], files: list[Path] = (), notes: list[str] = (), crash: Crash | None = None
-) -> str:
-    """The one block a separation run ends with: machine, result table, skipped and failed clips, JSON."""
-    system, settings = report["system"], report["settings"]
-
-    def info(key: str) -> str:
-        return system.get(key) or "unknown"
-
-    def cell(value: float | None, digits: int) -> str:
-        return "n/a" if value is None else f"{value:.{digits}f}"
-
-    sections = {**report["clips"], **({"TOTAL": report["total"]} if report["total"] else {})}
-    rows = [
-        [
-            name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
-            cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
-            cell(values["leakage_floor"], 3), cell(values["voice_rms_in_cues_db"], 1), cell(values["wall_seconds"], 1),
-            cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
-        ]
-        for name, values in sections.items()
-    ]
-    status = "CRASHED" if crash else "completed with failed clips" if report["failed"] else "ok"
-    lines = [
-        BLOCK_START,
-        f"status: {status}",
-        f"mode: separation quality ({_separation_model_name(settings)} worker of the pipeline step; metrics with Silero VAD on the CPU)",
-        f"separation: extra {settings['separation_extra']}, parts of {settings['part_seconds']:g} s "
-        f"with {settings['overlap_seconds']:g} s overlap, language {settings['language']}",
-        *_commit_lines(system),
-        f"date: {info('date')}",
-        f"GPU: {info('gpu')}, VRAM {info('vram_total')}",
-        f"CPU: {info('cpu_model')}, cores {info('cpu_cores')}, RAM {info('ram_total')}",
-        f"OS: {info('os')}",
-    ]
-    if rows:
-        header = [
-            "clip", "audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
-            "wall s", "peak VRAM GiB", "peak RSS GiB",
-        ]
-        lines += [
-            "", format_table(header, rows), "",
-            "leakage: share of the cue time with VAD speech in the background stem (0 = none left)",
-            "RMS in cues: background relative to the mix inside the cues in dB (the voice removed lowers it)",
-            f"loss out of cues: energy of mix - background relative to the mix outside the cues in dB "
-            f"({separation_metrics.DB_FLOOR:g} = floor, nothing lost; 0 = all lost)",
-            "leak_floor: share of the time outside the cues with VAD speech in the background stem (the judge's false alarms)",
-            "voice_dB: voice stem relative to the mix inside the cues in dB (very negative = the voice stem is near silent)",
-            "TOTAL: the metrics are means over the clips, audio s and wall s sums, the peaks maxima; n/a = not measured",
-            f"excerpts: {settings['excerpt_seconds']:g} s of mix and background per clip from the start of its first cue "
-            f"(kept inside the clip) as {EXCERPT_DIR}/<clip>.mix.wav and <clip>.background.wav next to the result file",
-        ]
-    if any("seam" in row for row in report["clips"].values()):
-        lines += _seam_lines(report)
-    problems = [f"skipped {clip}: {why}" for clip, why in report["skipped"].items()]
-    problems += [f"failed {clip}: {why}" for clip, why in report["failed"].items()]
-    if problems:
-        lines += ["", *problems]
-    if crash:
-        lines += ["", f"CRASH in clip {crash.clip}; results above are partial.", crash.trace.rstrip()]
-    lines += ["", *notes, *(f"Results: {display_path(path)}" for path in files), "", "result JSON (one line):"]
-    lines.append(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
-    lines.append(BLOCK_END)
-    return "\n".join(lines)
 
 
 def _separation_only(args: argparse.Namespace, config: Config) -> int:

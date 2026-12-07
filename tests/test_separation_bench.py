@@ -9,7 +9,7 @@ import pytest
 import soundfile
 from test_bench import write_clip
 
-from pewpew_syncro.benchmarks import bench, separation_metrics
+from pewpew_syncro.benchmarks import bench, separation_bench, separation_metrics
 from pewpew_syncro.separation import SeparationError
 from pewpew_syncro.steps.base import SeparationStats
 
@@ -87,9 +87,9 @@ def separation(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bench, "CLIPS_DIR", clips)
     monkeypatch.setattr(bench, "check_separation", lambda config: seen["checked"].append(config.separation_extra))
-    monkeypatch.setattr(bench, "check_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr(bench, "SeparateVoice", FakeSeparateVoice)
-    monkeypatch.setattr(bench, "extract_track", extract)
+    monkeypatch.setattr(separation_bench, "check_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(separation_bench, "SeparateVoice", FakeSeparateVoice)
+    monkeypatch.setattr(separation_bench, "extract_track", extract)
     monkeypatch.setattr(separation_metrics, "silero_speech_spans", vad)
     monkeypatch.chdir(tmp_path)
     seen["media"] = media
@@ -241,7 +241,7 @@ def test_an_unexpected_error_ends_the_run_with_a_crash_block(separation, capsys,
         def run(self, context):
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(bench, "SeparateVoice", Broken)
+    monkeypatch.setattr(separation_bench, "SeparateVoice", Broken)
     code, out = run(separation, capsys)
     assert code == 1
     assert "status: CRASHED" in out and "boom" in out
@@ -610,6 +610,6 @@ def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_two_
     row = report_of(tmp_path)["clips"]["long"]
     assert [key for key in row if key not in ("leakage_floor", "voice_rms_in_cues_db")] == [
         "audio_seconds", "cues", "cue_seconds", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
-        *bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
+        *separation_bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
     ]
     assert "seam" not in row
