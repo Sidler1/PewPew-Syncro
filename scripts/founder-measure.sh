@@ -7,7 +7,9 @@
 # It runs every open part of docs/benchmarks/open-measurements.md (the list is PART_TABLE below, one place) by calling the
 # existing scripts/bench-separation.sh and the existing pewpew-syncro-bench / pewpew-syncro-fetch-* commands. There is no
 # measurement code in this script.
-#   --episode FILE   the whole episode for separation-episode (and episode-merge-gap-3, which is on hold)
+#   --episode FILE   the whole episode for separation-episode (and episode-merge-gap-3, which is on hold). separation-episode
+#                    runs scripts/bench-separation.sh --episode-only --episode FILE: no clip bench, unless separation-clips
+#                    is selected too, which runs once on its own without --episode.
 #   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet
 #   --only IDS       run only these parts (also a part that is on hold)
 #   --skip IDS       leave these parts out
@@ -42,15 +44,16 @@ log() { echo "$*" >&2; }
 # group  separation, regression or backlog run by default; hold only with --include-hold or --only.
 # needs  - (nothing), dbz (the local-only clip), episode (--episode FILE)
 # save   block (the report block, saved as bench_<mode>_<date>.md), block+json (also the --output JSON),
-#        none (a preparation step: pull, fetch), shared:<id> (measured by the command of that part)
-# mode   the <mode> of the file name; - for none and shared
+#        none (a preparation step: pull, fetch)
+# mode   the <mode> of the file name; - for none
 # command  words split at spaces. A first word pewpew-* runs as `uv run [--extra X] ...`, other words run as they are.
 #        {OUT} is the --output file (benchmarks/results/founder-measure/<time>/<mode>.json), {EPISODE} the --episode
-#        file, {EPISODE_ARGS} is `--episode FILE` when the episode is given and separation-episode runs, else nothing.
+#        file. separation-clips and separation-episode are two invocations of scripts/bench-separation.sh, each with its
+#        own status and files: the clips one without --episode, the episode one with --episode-only (no clip bench).
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
-  "separation-clips|separation|-|block|separation|scripts/bench-separation.sh {EPISODE_ARGS}"
-  "separation-episode|separation|episode|shared:separation-clips|-|-"
+  "separation-clips|separation|-|block|separation|scripts/bench-separation.sh"
+  "separation-episode|separation|episode|block+json|separation-episode|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
   "regression-baseline|regression|dbz|block|fast_best|pewpew-syncro-bench --preset fast best --output {OUT}"
   "vad-on-off-gpu|backlog|dbz|none|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
   "vad-on-off-gpu|backlog|dbz|block|vad-on|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output {OUT}"
@@ -266,19 +269,6 @@ set_result() { # set_result ID STATUS DETAIL [EXIT_CODE ERROR_LINE]
     fi
   done
 }
-result_of() { # result_of ID FIELD(status|detail|code|last)
-  local i
-  for i in "${!part_ids[@]}"; do
-    if [[ "${part_ids[i]}" == "$1" ]]; then
-      case "$2" in
-        status) echo "${part_status[i]}" ;;
-        code) echo "${part_code[i]}" ;;
-        last) echo "${part_last[i]}" ;;
-        *) echo "${part_detail[i]}" ;;
-      esac
-    fi
-  done
-}
 
 step=0
 run_status=0
@@ -410,11 +400,6 @@ build_words() { # build_words COMMAND OUTFILE : words of the command in the arra
     case "$token" in
       "{OUT}") words+=("$2") ;;
       "{EPISODE}") words+=("$episode") ;;
-      "{EPISODE_ARGS}")
-        if [[ -n "$episode" ]] && selected separation-episode; then
-          words+=(--episode "$episode")
-        fi
-        ;;
       *) words+=("$token") ;;
     esac
   done
@@ -444,9 +429,6 @@ run_part() { # run_part ID
   for line in "${PART_TABLE[@]}"; do
     IFS='|' read -r lid _ needs save mode cmd <<<"$line"
     [[ "$lid" == "$id" ]] || continue
-    case "$save" in
-      shared:*) return ;; # measured by the command of another part, whose result it takes over at the end
-    esac
     if [[ "$prepared" == 0 ]]; then
       continue # a preparation step of this part failed: its measurements cannot run
     fi
@@ -466,8 +448,8 @@ run_part() { # run_part ID
     runs=$((runs + 1))
     run_command "$mode" "${words[@]}"
     local block_file="$out_dir/$mode.block" json_file=""
-    if [[ "$id" == separation-clips ]]; then
-      # scripts/bench-separation.sh saves the one block (clips, and the episode run appended) and names it.
+    if [[ "$id" == separation-clips || "$id" == separation-episode ]]; then
+      # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
       local saved_as
       saved_as="$(sed -n 's/^The block is also saved as //p' "$run_out" | head -n 1)"
       if [[ -n "$saved_as" && -f "$saved_as" ]]; then cp "$saved_as" "$block_file"; else marked_block "$run_out" >"$block_file"; fi
@@ -509,19 +491,6 @@ any_part=0
 for id in "${part_ids[@]}"; do
   if selected "$id"; then
     any_part=1
-    # separation-episode shares the separation-clips command; make sure it runs when only the episode part is selected
-    if [[ "$id" == separation-episode ]]; then
-      if selected separation-clips; then continue; fi
-      if [[ -z "$episode" ]]; then
-        set_result "$id" skipped "needs the episode file: run the script again with --episode FILE"
-        continue
-      fi
-      run_part separation-clips
-      set_result separation-episode "$(result_of separation-clips status)" "$(result_of separation-clips detail) (the run of separation-clips)" \
-        "$(result_of separation-clips code)" "$(result_of separation-clips last)"
-      set_result separation-clips off ""
-      continue
-    fi
     log "== Part $id"
     run_part "$id"
   fi
@@ -529,15 +498,6 @@ done
 set +f
 if [[ "$any_part" == 0 ]]; then
   log "No part selected."
-fi
-# separation-episode takes over the result of the one run that measured both
-if selected separation-episode && selected separation-clips; then
-  if [[ -z "$episode" ]]; then
-    set_result separation-episode skipped "needs the episode file: run the script again with --episode FILE"
-  else
-    set_result separation-episode "$(result_of separation-clips status)" "$(result_of separation-clips detail) (the same run as separation-clips)" \
-      "$(result_of separation-clips code)" "$(result_of separation-clips last)"
-  fi
 fi
 
 # ---- the run summary file and the prominent lines ---------------------------------------------------------------------
