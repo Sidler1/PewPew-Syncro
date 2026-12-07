@@ -210,10 +210,13 @@ class FakeWhisper:
 
     def __call__(self, inputs, batch_size, **kwargs):
         self.generate_calls.append(kwargs["generate_kwargs"])
-        return [
-            {"chunks": [{"text": self.texts[len(item["raw"])], "timestamp": (0.0, 1.0)}] if len(item["raw"]) in self.texts else []}
-            for item in inputs
-        ]
+        results = []
+        for item in inputs:
+            # Like the real pipeline, take "raw" and "sampling_rate" out of the caller's dict.
+            length = len(item.pop("raw"))
+            item.pop("sampling_rate")
+            results.append({"chunks": [{"text": self.texts[length], "timestamp": (0.0, 1.0)}] if length in self.texts else []})
+        return results
 
 
 SECONDS = asr.SAMPLE_RATE  # samples per second: a window of n seconds tells its text apart in FakeWhisper
@@ -250,6 +253,22 @@ def test_transformers_drops_a_rescued_window_below_the_rescue_limits_and_keeps_a
     assert sorted(text for text, *_ in scored) == [" confident", " edge", " noisy", " unsure"]
     # The prompt is start, language, task, no timestamps; the end token and the no-speech token come from the vocabulary.
     assert scored[0][1:] == ([1, 2, 3, 4], 5, 6)
+
+
+def test_a_rescued_window_is_scored_on_its_own_audio_after_the_pipeline_took_raw_out_of_its_input(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    features_seen = []
+
+    def score_window(model, features, prompt, text_ids, eos_id, no_speech_id):
+        features_seen.append(features)  # FakeWhisper's feature extractor gives the length of the audio it got
+        return asr.WindowScore(-0.1, 0.0)
+
+    monkeypatch.setattr(asr, "score_window", score_window)
+    whisper = FakeWhisper({2 * SECONDS: " a", 3 * SECONDS: " b"})
+    spans = [(0.0, 2.0), (5.0, 8.0)]
+    rescued = asr._transcribe(whisper, [0.0] * SECONDS * 10, spans, Config(input_video=Path("a.mp4")), rescue=True)
+    assert [s.text for s in rescued] == ["a", "b"]
+    assert sorted(features_seen) == [2 * SECONDS, 3 * SECONDS]
 
 
 def test_transformers_decodes_rescued_windows_with_the_normal_generate_guards(monkeypatch):
