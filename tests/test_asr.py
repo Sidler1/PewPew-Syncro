@@ -1465,9 +1465,21 @@ def test_word_timestamps_leave_the_encoder_attention_out_and_change_nothing_else
 
 
 def test_load_asr_keeps_the_encoder_attention_out_of_word_timestamps(monkeypatch):
-    model, features, kwargs = load_tiny_whisper(monkeypatch)
+    """The encoder of the long-form path _load_asr sets up is never asked for its attention."""
+    asked = []
+
+    def spy(model):
+        forward = model.model.encoder.forward
+
+        def encoder(*args, **kwargs):
+            asked.append(kwargs.get("output_attentions"))
+            return forward(*args, **kwargs)
+
+        model.model.encoder.forward = encoder
+
+    model, features, kwargs = load_tiny_whisper(monkeypatch, configure=spy)
     result = word_timestamp_generate(model, features, kwargs)
-    assert not result.get("encoder_attentions")
+    assert asked and not any(asked)  # the base passes True here
     assert result["token_timestamps"].shape[0] == 2
 
 
