@@ -1708,6 +1708,29 @@ def seam_excerpt_offset(seam: float, duration: float) -> float:
     return max(0.0, min(seam - EXCERPT_SECONDS / 2, duration - EXCERPT_SECONDS))
 
 
+def max_seam_index(seam_diffs: list[float | None]) -> int | None:
+    """Index of the seam with the largest background difference (the first of equal ones); None if none is known."""
+    known = [(diff, index) for index, diff in enumerate(seam_diffs) if diff is not None]
+    if not known:
+        return None
+    largest = max(diff for diff, _ in known)
+    return min(index for diff, index in known if diff == largest)
+
+
+def max_seam_excerpt(
+    seams_s: list[float], seam_diffs: list[float | None], duration_s: float, length_s: float = EXCERPT_SECONDS
+) -> float | None:
+    """Start of the excerpt centred on the seam with the largest background difference, kept inside the clip.
+
+    None without seams or when the largest difference is at the first seam (the `background_seam1` excerpt covers
+    it). The start is computed like that of `seam_excerpt_offset`.
+    """
+    index = max_seam_index(seam_diffs[: len(seams_s)])
+    if index is None or index == 0:
+        return None
+    return max(0.0, min(seams_s[index] - length_s / 2, duration_s - length_s))
+
+
 def _seam_comparison(
     one_part: Any, parted: Any, mix: Any, rate: int, cues: list[tuple[float, float]], duration: float,
     part_seconds: float, overlap_seconds: float, parted_stats: dict[str, Any],
@@ -1738,7 +1761,8 @@ def separate_clip(
     the worker separates, so both are aligned with the video. Leakage is measured on the whole background stem
     and counted inside the cues; the RMS ratio inside the cues, the loss outside them.
     With `seam` = (part seconds, overlap seconds) the worker runs a second time with those parts and the clip's row gets
-    a `seam` block comparing that run with the normal one, and a 20 s excerpt of the parted background at the first seam.
+    a `seam` block comparing that run with the normal one, and a 20 s excerpt of the parted background at the first seam (and one at
+    the seam with the largest background difference, unless that is the first).
     """
     import soundfile
 
@@ -1783,6 +1807,15 @@ def separate_clip(
             row["seam"]["excerpt"] = write_excerpts(
                 excerpt_folder, clip.name, first, rate, {"background_seam1": parted}
             )["background_seam1"]
+            largest = max_seam_index(row["seam"]["max_background_difference"])
+            peak = max_seam_excerpt(row["seam"]["seams_s"], row["seam"]["max_background_difference"], duration)
+            row["seam"]["max_seam_index"] = None if largest is None else largest + 1  # 1-based like background_seamN
+            row["seam"]["max_seam_s"] = None if largest is None else row["seam"]["seams_s"][largest]
+            row["seam"]["max_excerpt_start_s"] = None if peak is None else round(peak, 3)
+            if peak is not None:
+                row["seam"]["max_excerpt"] = write_excerpts(
+                    excerpt_folder, clip.name, peak, rate, {"background_seam_max": parted}
+                )["background_seam_max"]
     return row
 
 
@@ -1855,7 +1888,7 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
     def cell(value: float | None, digits: int, sign: bool = False) -> str:
         return "n/a" if value is None else f"{value:{'+' if sign else ''}.{digits}f}"
 
-    rows, seam_lines = [], []
+    rows, seam_lines, max_lines = [], [], []
     for name, clip in report["clips"].items():
         seam = clip["seam"]
         one, split, delta = seam["one_part"], seam["parted"], seam["delta"]
@@ -1871,6 +1904,15 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
             for position, difference in zip(seam["seams_s"], seam["max_background_difference"], strict=True)
         )
         seam_lines.append(f"seams {name} (position: max background difference): {pairs or 'none, the clip fits in one part'}")
+        if seam.get("max_seam_index") is not None:
+            where = f"seam {seam['max_seam_index']} at {seam['max_seam_s']:g} s"
+            if seam.get("max_excerpt_start_s") is None:
+                max_lines.append(f"seam_max excerpt {name}: the largest difference is at the first seam, seam1 covers it; no seam_max file")
+            else:
+                max_lines.append(
+                    f"seam_max excerpt {name}: the largest difference is at {where}, "
+                    f"{EXCERPT_DIR}/{name}.background_seam_max.wav from {seam['max_excerpt_start_s']:g} s"
+                )
     header = [
         "clip", "leakage 1p", "RMS dB 1p", "loss dB 1p", "leakage parted", "RMS dB parted", "loss dB parted",
         "leakage delta", "RMS dB delta", "loss dB delta", "seams", "max seam diff",
@@ -1892,6 +1934,11 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
             f"seam excerpt: {settings['excerpt_seconds']:g} s of the parted background centred on the first seam as "
             f"{EXCERPT_DIR}/<clip>.background_seam1.wav"
         ),
+        (
+            "seam_max excerpt: the same, centred on the seam with the largest difference as "
+            f"{EXCERPT_DIR}/<clip>.background_seam_max.wav, written only when that seam is not the first"
+        ),
+        *max_lines,
     ]
 
 
