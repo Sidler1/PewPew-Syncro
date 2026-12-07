@@ -167,3 +167,39 @@ def music_effects_loss_db(mix: Any, background: Any, sample_rate: int, intervals
     if not wanted.size:
         return None
     return _db(float(np.sum((wanted - reference) ** 2)), float(np.sum(wanted**2)))
+
+
+def max_seam_difference(
+    first: Any, second: Any, sample_rate: int, seams_s: Iterable[float], window_s: float = 2.5
+) -> list[float]:
+    """Per seam, the largest absolute sample difference between two signals within `window_s` seconds either side.
+
+    Meant for the background stem of a one-part run and of a parted run, with the seam times of
+    `separation_seams.seam_positions`. Stereo: the largest over all channels. The signals are compared over their
+    common length and each window is clipped to it; a seam whose window holds no samples gives 0.0 (nothing differs
+    there). No seams give an empty list.
+    """
+    if window_s < 0:
+        raise ValueError("the window must not be negative")
+    first, second = _aligned(first, second)
+    difference = np.abs(first - second)
+    results: list[float] = []
+    for seam in seams_s:
+        start = max(0, round((seam - window_s) * sample_rate))
+        end = min(len(difference), round((seam + window_s) * sample_rate) + 1)  # the sample at the window's end counts
+        results.append(float(difference[start:end].max()) if end > start else 0.0)
+    return results
+
+
+def overall_seam_difference(differences: Sequence[float]) -> float | None:
+    """The largest of the per-seam differences; None when there is no seam."""
+    return max(differences) if differences else None
+
+
+def metric_deltas(
+    parted: dict[str, float | None], one_part: dict[str, float | None], keys: Iterable[str]
+) -> dict[str, float | None]:
+    """Per metric `key`, the value of the parted run minus the one-part run; None when either value is None."""
+    return {
+        key: None if parted[key] is None or one_part[key] is None else parted[key] - one_part[key] for key in keys
+    }
