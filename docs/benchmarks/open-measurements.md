@@ -112,18 +112,18 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 ### `translation-vram-gpu`
 
 - **Measures.** The peak `size_vram` that Ollama reports, chrF and runtime on the GPU for the translation models that have no GPU number yet, `translategemma:12b` and `qwen3:8b`. The two preset models already have theirs from the [GPU results](presets.md#results-gpu) and the baseline (`qwen3.5:9b` 5.22 GiB, `translategemma:4b` 2.68 GiB, `docs/benchmarks/presets.md:127`), so they are not run again.
-- **Command.** `ollama pull translategemma:12b && ollama pull qwen3:8b`, then for each of the two: `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model "$model" --output "benchmarks/results/translate-${model//[:\/]/-}.json"` ([translation-models.md:75-97](translation-models.md#gpu-vram-pending)).
+- **Command.** `ollama pull translategemma:12b && ollama pull qwen3:8b`, then for each of the two: `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model "$model" --output "benchmarks/results/translate-${model//[:\/]/-}.json"` ([translation-models.md](translation-models.md#measured-on-gpu)).
 - **Inputs.** The four clips with a `de.srt` (`dbz-goku-vs-vegeta` has none, no dbz step), Ollama.
 - **Docs to update.** `docs/benchmarks/translation-models.md:75-85` (the section "GPU VRAM (pending)" and the per-model table above it).
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-translategemma-12b_20261207.md`](bench_translate-translategemma-12b_20261207.md), [`bench_translate-qwen3-8b_20261207.md`](bench_translate-qwen3-8b_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-translategemma-12b_20261207.md`](bench_translate-translategemma-12b_20261207.md), [`bench_translate-qwen3-8b_20261207.md`](bench_translate-qwen3-8b_20261207.md), both `ok`. Figures read into [translation-models.md](translation-models.md#measured-on-gpu), [usage.md](../usage.md#larger-translation-model), [install-rocm.md](../install-rocm.md) and [install-cuda.md](../install-cuda.md). Result: `translategemma:12b` peaks at 7.50 GiB with no offload, so it fits the 8 GiB bar (0.50 GiB left; the CPU-era "does not fit" came from adding a KV estimate to Ollama's `size`); chrF 53.8 against 57.3 for `qwen3.5:9b`. `qwen3:8b`: 5.20 GiB, chrF 51.4. Decision: no default changes; the 12b stays opt-in, `qwen3:8b` is not recommended ([decision](translation-models.md#decision-model-choice)).
 
 ### `translation-12b-quants`
 
 - **Measures.** Peak VRAM and chrF of two smaller community quants of `translategemma:12b` (`i1-IQ4_XS` 6.55 GB, `i1-Q3_K_M` 6.01 GB), to see whether the 12b can fit 8 GiB.
-- **Command.** `ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS` and `...:i1-Q3_K_M`, then for each `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:<quant> --output benchmarks/results/translate-12b-<quant>.json` ([translation-models.md:87-97](translation-models.md#gpu-vram-pending)).
+- **Command.** `ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS` and `...:i1-Q3_K_M`, then for each `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:<quant> --output benchmarks/results/translate-12b-<quant>.json` ([translation-models.md](translation-models.md#smaller-12b-quants-gpu)).
 - **Inputs.** `hf.co` must be reachable from the founder's machine; the four clips with a `de.srt`.
 - **Docs to update.** `docs/benchmarks/translation-models.md:63-65` ("They were not measured") and `:87-97`.
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-12b-i1-IQ4_XS_20261207.md`](bench_translate-12b-i1-IQ4_XS_20261207.md), [`bench_translate-12b-i1-Q3_K_M_20261207.md`](bench_translate-12b-i1-Q3_K_M_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_translate-12b-i1-IQ4_XS_20261207.md`](bench_translate-12b-i1-IQ4_XS_20261207.md), [`bench_translate-12b-i1-Q3_K_M_20261207.md`](bench_translate-12b-i1-Q3_K_M_20261207.md), both `ok`. Figures read into [translation-models.md](translation-models.md#smaller-12b-quants-gpu). `i1-IQ4_XS`: 6.69 GiB, chrF 52.4; `i1-Q3_K_M`: 6.18 GiB, chrF 53.2; the default 12b tag already fits at 7.50 GiB (chrF 53.8). Decision: no quant is adopted (none beats a preset model; both need an `hf.co` pull); no default changes.
 
 ### `translation-context-gpu`
 
@@ -131,7 +131,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** For each preset: `uv run --extra rocm pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output benchmarks/results/context-3-best.json` and the same with `--translation-context 0` (`docs/benchmarks/translation-context.md:13`), then `--preset fast`.
 - **Inputs.** The four clips with a `de.srt`, Ollama with both translation models.
 - **Docs to update.** `docs/benchmarks/translation-context.md:13` and the limits at `:105` ("no GPU was measured").
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`context-3-best`](bench_context-3-best_20261207.md), [`context-0-best`](bench_context-0-best_20261207.md), [`context-3-fast`](bench_context-3-fast_20261207.md), [`context-0-fast`](bench_context-0-fast_20261207.md), all `ok`. The default stays 0 until the numbers are judged.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`context-3-best`](bench_context-3-best_20261207.md), [`context-0-best`](bench_context-0-best_20261207.md), [`context-3-fast`](bench_context-3-fast_20261207.md), [`context-0-fast`](bench_context-0-fast_20261207.md), all `ok`. Figures read into [translation-context.md](translation-context.md#gpu-run) and [usage.md](../usage.md#translation-context). Decision: the default stays 0 for both presets (context 3 gives chrF 56.2 against 57.3 for `best` and 51.5 against 51.8 for `fast`; runtime unchanged).
 
 ### `translation-swap`
 
@@ -139,7 +139,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b --output benchmarks/results/swap-best-4b.json` and `uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output benchmarks/results/swap-fast-9b.json` (`docs/benchmarks/presets.md:151`; finding 5 at `:176` asks to repeat once for the spread).
 - **Inputs.** All clips (the dbz copy step if the six-clip totals are to be compared with the baseline), Ollama with both models.
 - **Docs to update.** `docs/benchmarks/presets.md:151` and `:176`.
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_swap-best-4b_20261207.md`](bench_swap-best-4b_20261207.md), [`bench_swap-fast-9b_20261207.md`](bench_swap-fast-9b_20261207.md), both `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Blocks: [`bench_swap-best-4b_20261207.md`](bench_swap-best-4b_20261207.md), [`bench_swap-fast-9b_20261207.md`](bench_swap-fast-9b_20261207.md), both `ok`. Figures read into [presets.md](presets.md#translation-model-swap). Of the 3.9 chrF gap of `best` over `fast`, 2.5 to 2.9 come from the translation model and 1.0 to 1.4 from the ASR model; the spread of the preset setups between two runs is 0.1 and 0.8. Decision: no preset changes.
 
 ### `asr-beams-batch1`
 

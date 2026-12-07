@@ -65,7 +65,7 @@ ffmpeg -i video.mkv -map 0 -c copy -metadata:s:2 language=jpn tagged.mkv
 | `best` (default) | `openai/whisper-large-v3` | 1 | 4 | `qwen3.5:9b` |
 | `fast` | `openai/whisper-large-v3-turbo` | 1 | 8 | `translategemma:4b` |
 
-A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` swaps the speech model (about 1.6x faster, slightly worse) and uses the smaller `translategemma:4b`, which translates about 3 times faster on the CPU but scores lower in chrF. Both translation models fit an 8 GB card with their KV cache. The earlier default `translategemma:12b` does not (see [Larger translation model](#larger-translation-model)).
+A setting given on the command line replaces the value of the preset; the others keep it. For example `--preset fast --asr-beams 5` uses the `fast` model with 5 beams. The web interface offers the same two presets ([web.md](web.md)); measured quality and runtime are in [benchmarks/presets.md](benchmarks/presets.md). `fast` swaps the speech model (about 1.6x faster, slightly worse) and uses the smaller `translategemma:4b`, which translates about 3 times faster on the CPU but scores lower in chrF. Both translation models fit an 8 GB card with their KV cache. The earlier default `translategemma:12b` fits by only 0.5 GiB (7.50 GiB measured) and translates worse than `qwen3.5:9b` (see [Larger translation model](#larger-translation-model)).
 
 ### ASR backend
 
@@ -207,11 +207,11 @@ uv run --extra rocm pewpew-syncro video.mkv --translation-model qwen3:14b
 
 In both modes only the lines of the request are numbered and translated.
 
-It is off because in the measurements of 2026-12-03 3 lines in `translated` mode scored a lower total chrF than off (`best` 54.61 against 55.90, `fast` 51.40 against 51.90), and with them `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). 3 lines in `source` mode (2026-12-05) did not beat off either (`best` 55.58 against 55.90, `fast` 51.87 against 51.90), and `best` made the same error with them. Off does not reach the 56.82 of `best` with the earlier code, which numbered the preceding Japanese lines along with each batch; that is not the `source` mode. Set N above 0 to measure again, for example on a GPU: [benchmarks/translation-context.md](benchmarks/translation-context.md).
+It is off because in the measurements of 2026-12-03 3 lines in `translated` mode scored a lower total chrF than off (`best` 54.61 against 55.90, `fast` 51.40 against 51.90), and with them `best` made a visible error on `humanity-balloons-1937` ("Augenschmuck" for a blind person). 3 lines in `source` mode (2026-12-05) did not beat off either (`best` 55.58 against 55.90, `fast` 51.87 against 51.90), and `best` made the same error with them. The GPU run of 2026-12-07 (3 lines in `translated` mode) gave the same result: `best` 56.2 against 57.3 off, `fast` 51.5 against 51.8, at the same runtime. Off does not reach the 56.82 of `best` with the earlier code, which numbered the preceding Japanese lines along with each batch; that is not the `source` mode. Set N above 0 to measure again: [benchmarks/translation-context.md](benchmarks/translation-context.md#gpu-run).
 
 ### Larger translation model
 
-`translategemma:12b` is opt-in for cards with more than 8 GB. Its weights are 8.1 GB (Ollama reports 7.51 GiB loaded) and the KV cache at the configured context of 4096 tokens comes on top (estimated 0.6 to 1.5 GiB), so it does not fit 8 GB. Pull it and select it with `--translation-model`, which replaces the model of either preset:
+`translategemma:12b` is opt-in. Its weights are 8.1 GB, and the GPU run of 2026-12-07 measured 7.50 GiB of VRAM for it in the translate step at the configured context of 4096 tokens, with no CPU offload, so it fits the 8 GiB bar with 0.5 GiB to spare (on a 15.9 GiB card; a real 8 GB card is not measured, and other programs on the card can push it into CPU offload, see below). It is not a preset because `qwen3.5:9b` translates better (chrF 57.3 against 53.8) with 5.22 GiB, and `translategemma:4b` needs 2.68 GiB for 2.0 chrF less. Pull it and select it with `--translation-model`, which replaces the model of either preset:
 
 ```bash
 ollama pull translategemma:12b
