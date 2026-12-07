@@ -1,0 +1,259 @@
+"""The listening sheet of a founder measurement run: one row per separation excerpt, to fill in by listening.
+
+`python -m pewpew_syncro.benchmarks.listening_sheet [--out-dir DIR] [--date YYYYMMDD] RESULT.json ...` reads the result JSONs
+of the separation parts that ran (`result.json` of `scripts/bench-separation.sh` for the clips, `episode.json` for the episode
+run; `scripts/founder-measure.sh` passes the ones of its run) and writes `DIR/listening-sheet_<date>[_N].md`
+(default DIR `docs/benchmarks`). It reads no audio and changes no metric: the numbers are those in the JSONs. Standard
+library only, so it runs in any environment of the project.
+
+Rows are sorted by clip, then kind (mix, background, seam 1, seam 2 ..., seam max), then model, so the runs of different
+models on the same excerpt stand next to each other. Home, cache, data and repository path prefixes are replaced by
+`<home>`, `<cache>`, `<data>` and `<repo>`, as `scripts/founder-measure.sh` does for the report blocks, and a file name that
+exists is not overwritten (`_2`, `_3` ... as for `bench_<mode>_<date>.md`).
+
+Standard output is one line: `listening sheet: PATH (N rows)`, or, when nothing was written,
+`no separation part ran, no listening sheet` (no result file given) or `no separation excerpts in the given result files, no
+listening sheet`. Files that cannot be used are named on standard error. The exit code is 0 unless the sheet could not be
+written (then 1 and the error on standard error).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+DEFAULT_OUT_DIR = Path("docs") / "benchmarks"
+DEFAULT_MODEL = "bandit-plus"  # a separation result without a `separation_model` setting is a default-model run
+ABSENT = "absent"
+NO_PART = "no separation part ran, no listening sheet"
+NO_ROWS = "no separation excerpts in the given result files, no listening sheet"
+COLUMNS = (
+    "clip or episode", "model", "kind", "excerpt", "voice_leakage", "leakage_floor", "voice_dB",
+    "speech audible in background (yes/no)", "artefacts 1–5", "seam audible (yes/no)",
+)
+_SEAM_FILE = re.compile(r"\.background_seam(\d+)\.wav$")
+
+
+@dataclass(frozen=True)
+class Row:
+    """One excerpt: what it is, where it lies and the three metrics of the stem it was cut from."""
+
+    clip: str
+    model: str
+    kind: str
+    path: str
+    voice_leakage: float | None
+    leakage_floor: float | None
+    voice_db: float | None
+
+
+def redact_prefixes(env: Mapping[str, str] | None = None, cwd: str | None = None) -> list[tuple[str, str]]:
+    """The (prefix, placeholder) pairs in the order `scripts/founder-measure.sh` applies them."""
+    env = os.environ if env is None else env
+    home = env.get("HOME", "")
+    pairs = [
+        (env.get("PWD", ""), "<repo>"),
+        (cwd if cwd is not None else os.getcwd(), "<repo>"),
+        (env.get("XDG_CACHE_HOME") or (f"{home}/.cache" if home else ""), "<cache>"),
+        (env.get("UV_CACHE_DIR", ""), "<cache>"),
+        (env.get("XDG_DATA_HOME") or (f"{home}/.local/share" if home else ""), "<data>"),
+        (home, "<home>"),
+    ]
+    return [(prefix.rstrip("/"), placeholder) for prefix, placeholder in pairs if prefix.rstrip("/")]
+
+
+def redact(text: str, env: Mapping[str, str] | None = None, cwd: str | None = None) -> str:
+    """`text` with the home, cache, data and repository prefixes (and any other `/home/<x>`, `/Users/<x>`) replaced."""
+    for prefix, placeholder in redact_prefixes(env, cwd):
+        text = text.replace(prefix, placeholder)
+    return re.sub(r"/(?:home|Users)/[^/\s\"']*", "<home>", text)
+
+
+def _number(value: Any) -> float | None:
+    """A metric of the JSON as a float; None for a missing, null, non-numeric or non-finite value."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _metrics(source: Any) -> tuple[float | None, float | None, float | None]:
+    source = source if isinstance(source, dict) else {}
+    return _number(source.get("voice_leakage")), _number(source.get("leakage_floor")), _number(source.get("voice_rms_in_cues_db"))
+
+
+def _model(report: dict[str, Any]) -> str:
+    settings = report.get("settings")
+    model = settings.get("separation_model") if isinstance(settings, dict) else None
+    return model if isinstance(model, str) and model else DEFAULT_MODEL
+
+
+def _excerpt_path(folder: Path, relative: Any) -> str | None:
+    return (folder / relative).as_posix() if isinstance(relative, str) and relative else None
+
+
+def _clip_rows(folder: Path, model: str, name: str, clip: dict[str, Any]) -> list[Row]:
+    """The mix and background excerpts of a clip and, with a seam comparison, its seam excerpts (parted run's metrics)."""
+    rows: list[Row] = []
+    excerpts = clip.get("excerpts") if isinstance(clip.get("excerpts"), dict) else {}
+    for kind in ("mix", "background"):
+        path = _excerpt_path(folder, excerpts.get(kind))
+        if path:
+            rows.append(Row(name, model, kind, path, *(_metrics(clip) if kind == "background" else (None, None, None))))
+    seam = clip.get("seam") if isinstance(clip.get("seam"), dict) else {}
+    parted = _metrics(seam.get("parted"))
+    path = _excerpt_path(folder, seam.get("excerpt"))
+    if path:
+        rows.append(Row(name, model, "seam 1", path, *parted))
+    path = _excerpt_path(folder, seam.get("max_excerpt"))
+    if path:
+        rows.append(Row(name, model, "seam max", path, *parted))
+    return rows
+
+
+def _episode_rows(folder: Path, model: str, name: str, clip: dict[str, Any]) -> list[Row]:
+    """The seam excerpts that `scripts/bench-separation.sh` cut from the episode's background stem (whole-stem metrics)."""
+    metrics = _metrics(clip.get("separation_quality"))
+    excerpts = folder / "excerpts"
+    found = sorted(excerpts.glob(f"{name}.background_seam*.wav")) if excerpts.is_dir() else []
+    rows = []
+    for file in found:
+        match = _SEAM_FILE.search(file.name)
+        if match:
+            rows.append(Row(name, model, f"seam {int(match.group(1))}", file.as_posix(), *metrics))
+    return rows
+
+
+def rows_of(result_file: Path) -> list[Row]:
+    """The rows of one result JSON (a clip separation run or an episode run); ValueError when it is neither."""
+    try:
+        report = json.loads(result_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        raise ValueError(f"cannot read it ({type(err).__name__})") from err
+    if not isinstance(report, dict) or report.get("mode") not in ("separation", "episode"):
+        raise ValueError("not a separation or episode result")
+    clips = report.get("clips") if isinstance(report.get("clips"), dict) else {}
+    model, folder = _model(report), result_file.parent
+    build = _clip_rows if report["mode"] == "separation" else _episode_rows
+    return [row for name, clip in clips.items() if isinstance(clip, dict) for row in build(folder, model, str(name), clip)]
+
+
+def _kind_key(kind: str) -> tuple[int, int]:
+    if kind == "mix":
+        return (0, 0)
+    if kind == "background":
+        return (1, 0)
+    if kind == "seam max":
+        return (3, 0)
+    digits = re.search(r"\d+", kind)
+    return (2, int(digits.group()) if digits else 0)
+
+
+def sort_rows(rows: Iterable[Row]) -> list[Row]:
+    """By clip, kind (mix, background, seam 1, 2 ..., seam max), then model: models of one excerpt are adjacent."""
+    return sorted(rows, key=lambda row: (row.clip, _kind_key(row.kind), row.model, row.path))
+
+
+def _cell(value: str) -> str:
+    return value.replace("|", "\\|").replace("\n", " ")
+
+
+def _fixed(value: float | None, digits: int) -> str:
+    return ABSENT if value is None else f"{value:.{digits}f}"
+
+
+def render(rows: list[Row], env: Mapping[str, str] | None = None, cwd: str | None = None) -> str:
+    """The markdown of the sheet; every cell is redacted."""
+    lines = [
+        "# Listening sheet",
+        "",
+        "Listen to each excerpt (20 s) and fill in the three empty columns of its row. Nothing needs typing in a terminal:",
+        "open this file in any text editor, write into the table cells and save it under the same name.",
+        "Then send it back: paste the filled table into the chat or commit the saved file as it is.",
+        "",
+        "- **speech audible in background (yes/no):** can you still hear a voice or words in the excerpt?",
+        "- **artefacts 1–5:** 1 = clean, 5 = very disturbing (swirls, pumping, holes where the music or effects should be).",
+        "- **seam audible (yes/no):** for the `seam` rows only: do you hear a jump or change where two parts meet, in the middle?",
+        "",
+        "Rows of one excerpt for different models stand next to each other. The metrics are those of the result files:",
+        "`voice_leakage` and `leakage_floor` (share of time with speech in the background stem, 0 = none, inside and outside the",
+        "cues) and `voice_dB` (voice stem against the mix inside the cues). `absent` = the result file has no value, always for",
+        "`mix` rows (the mix is not a stem). `seam` rows of the clips show the metrics of the run in parts, the `seam` rows of an",
+        "episode those of the whole background stem against the episode's own ASR transcript.",
+        "",
+        "| " + " | ".join(COLUMNS) + " |",
+        "|" + "|".join("---" for _ in COLUMNS) + "|",
+    ]
+    for row in rows:
+        cells = (
+            row.clip, row.model, row.kind, f"`{row.path}`", _fixed(row.voice_leakage, 3), _fixed(row.leakage_floor, 3),
+            _fixed(row.voice_db, 1),
+        )
+        lines.append("| " + " | ".join(_cell(redact(cell, env, cwd)) for cell in cells) + " |  |  |  |")
+    return "\n".join(lines) + "\n"
+
+
+def claim_path(out_dir: Path, stamp: str) -> Path:
+    """`listening-sheet_<date>.md`, or with `_2`, `_3` ... the first name no file has yet."""
+    base = f"listening-sheet_{stamp}"
+    target, number = out_dir / f"{base}.md", 1
+    while target.exists():
+        number += 1
+        target = out_dir / f"{base}_{number}.md"
+    return target
+
+
+def write_sheet(
+    results: Iterable[Path], out_dir: Path = DEFAULT_OUT_DIR, stamp: str | None = None,
+    env: Mapping[str, str] | None = None, cwd: str | None = None,
+) -> tuple[Path | None, int, str, list[str]]:
+    """Write the sheet of the result files: (path or None, row count, the one-line state, notes on unusable files)."""
+    stamp = stamp or date.today().strftime("%Y%m%d")
+    files = list(results)
+    rows: list[Row] = []
+    notes: list[str] = []
+    for file in files:
+        try:
+            rows.extend(rows_of(file))
+        except ValueError as err:
+            notes.append(f"{file}: {err}")
+    if not files:
+        return None, 0, NO_PART, notes
+    if not rows:
+        return None, 0, NO_ROWS, notes
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = claim_path(out_dir, stamp)
+    target.write_text(render(sort_rows(rows), env, cwd), encoding="utf-8")
+    shown = redact(target.as_posix(), env, cwd)
+    return target, len(rows), f"listening sheet: {shown} ({len(rows)} rows)", notes
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("results", nargs="*", type=Path, help="result JSONs of the separation parts that ran")
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="folder of the sheet (default docs/benchmarks)")
+    parser.add_argument("--date", help="YYYYMMDD of the file name (default: today)")
+    args = parser.parse_args(argv)
+    if args.date is not None and not re.fullmatch(r"\d{8}", args.date):
+        parser.error("--date must be YYYYMMDD")
+    try:
+        _path, _count, state, notes = write_sheet(args.results, args.out_dir, args.date)
+    except OSError as err:
+        print(f"error: the listening sheet could not be written: {redact(str(err))}", file=sys.stderr)
+        return 1
+    for note in notes:
+        print(f"note: ignored {redact(note)}", file=sys.stderr)
+    print(state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

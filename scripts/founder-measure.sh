@@ -31,6 +31,10 @@
 #   APP_EXTRA         extra of the app environment (default: rocm for rocm, cuda for cuda, none for cpu; rocm-gfx110x on RX 7000)
 #   SKIP_SETUP=1      do not run uv sync, the fetch commands and ollama pull (everything is installed and downloaded)
 #   FOUNDER_MEASURE_DATE  the YYYYMMDD of the file names (default: today)
+# When a separation part ran, it also writes docs/benchmarks/listening-sheet_<date>.md (same date, suffix and redaction rules): one
+# row per listening excerpt of the result JSONs of this run (src/pewpew_syncro/benchmarks/listening_sheet.py), to fill in by
+# listening. The summary names it, or says `no separation part ran, no listening sheet`; a helper error is named there and does not
+# fail the script.
 # It sets no allocator or other environment tuning. Docs: docs/benchmarks/open-measurements.md, docs/benchmarks/bench.md
 set -uo pipefail
 
@@ -320,6 +324,7 @@ redact() { sed -f "$redact_script" "$1"; }
 setup_failures=()
 written=()      # files written to docs/benchmarks
 saved_blocks=() # the same blocks, for the combined output
+sheet_inputs=() # the result JSONs of the separation parts that ran, for the listening sheet
 part_status=()  # per part id: ok, failed, skipped, off
 part_detail=()
 part_code=()    # per part id: the exit code of the first failed command (failed parts only)
@@ -543,6 +548,12 @@ run_part() { # run_part ID
       if grep -q 'Result JSON: .*episode\.json' "$run_out"; then
         json_file="$(sed -n 's/^ *Result JSON: \(.*episode\.json\)$/\1/p' "$run_out" | head -n 1)"
       fi
+      # The result JSONs of this run, for the listening sheet (a clip run prints `Result JSON: .../result.json`, an
+      # --episode-only run only the episode one).
+      local clips_json
+      clips_json="$(sed -n 's/^Result JSON: \(.*result\.json\)$/\1/p' "$run_out" | head -n 1)"
+      [[ -z "$clips_json" || ! -f "$clips_json" ]] || sheet_inputs+=("$clips_json")
+      [[ -z "$json_file" || ! -f "$json_file" ]] || sheet_inputs+=("$json_file")
     else
       marked_block "$run_out" >"$block_file"
       [[ "$save" == block+json ]] && json_file="$out_file"
@@ -632,6 +643,36 @@ write_summary() { # writes docs/benchmarks/bench_run-summary_<date>[_N].md (reda
 }
 write_summary
 
+# ---- the listening sheet ----------------------------------------------------------------------------------------------
+# One row per separation excerpt of the parts that ran (src/pewpew_syncro/benchmarks/listening_sheet.py, standard library
+# only), saved as docs/benchmarks/listening-sheet_<date>[_N].md with the same path redaction. A helper error never fails the
+# script: it is named in the summary.
+sheet_line=""
+write_listening_sheet() { # sets sheet_line (the summary line) and lists the sheet in `written`
+  local err="$out_dir/listening-sheet.err" out status path
+  if [[ "${#sheet_inputs[@]}" -eq 0 ]]; then # no result file: nothing to read, the helper is not started
+    sheet_line="no separation part ran, no listening sheet"
+    return
+  fi
+  # shellcheck disable=SC2068 # the result file names hold no spaces; an empty list adds no argument
+  out="$(uv run ${app_flags[@]+"${app_flags[@]}"} python -m pewpew_syncro.benchmarks.listening_sheet \
+    --out-dir "$KEPT_DIR" --date "$date_stamp" ${sheet_inputs[@]+"${sheet_inputs[@]}"} 2>"$err")"
+  status=$?
+  out="$(printf '%s' "$out" | sed -f "$redact_script" | head -n 1)"
+  if [[ "$status" -ne 0 || -z "$out" ]]; then
+    local line
+    line="$(error_line "$status" "$err" /dev/null)"
+    sheet_line="listening sheet FAILED (exit $status): $line"
+    return
+  fi
+  sheet_line="$out"
+  path="$(printf '%s' "$out" | sed -n 's/^listening sheet: \(.*\) ([0-9]* rows)$/\1/p')"
+  if [[ -n "$path" ]]; then
+    written+=("$path (listening sheet, not a report block)")
+  fi
+}
+write_listening_sheet
+
 left_out_counts() { # left_out_counts : "backlog 9, done 2, hold 1" for the parts a default run left out, empty if none
   local kind i n text=""
   for kind in backlog done hold; do
@@ -717,6 +758,8 @@ if [[ "${#setup_failures[@]}" -gt 0 ]]; then
   echo "Setup steps that failed (the parts ran all the same):"
   printf '  %s\n' "${setup_failures[@]}"
 fi
+echo "== Listening sheet"
+echo "  $sheet_line"
 echo
 if [[ "${#written[@]}" -gt 0 ]]; then
   echo "Files written (docs/benchmarks, not committed):"

@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -91,8 +92,11 @@ fi
 
 FAKE_SEPARATION = """#!/usr/bin/env bash
 echo "separation $*" >>"$CALLS"
-run_dir="benchmarks/results/separation/20261231T000000Z"
-mkdir -p "$run_dir"
+mode=clips
+[[ " $* " == *" --episode-only "* ]] && mode=episode
+[[ " $* " == *" --separation-model bandit-v2-multi "* ]] && mode=bandit-v2
+run_dir="benchmarks/results/separation/20261231T000000Z-$mode"
+mkdir -p "$run_dir/excerpts"
 {
   echo "===== PEWPEW BENCH REPORT ====="
   echo "status: ok"
@@ -100,16 +104,24 @@ mkdir -p "$run_dir"
   echo "separation args: $*"
   echo "===== END REPORT ====="
 } >"$run_dir/report-block.txt"
-echo "{\\"episode\\": true}" >"$run_dir/episode.json"
+model_setting=""
+[[ "$mode" == bandit-v2 ]] && model_setting=', "separation_model": "bandit-v2-multi"'
+if [[ "$mode" != episode ]]; then
+  echo '{"mode": "separation", "settings": {"language": "ja"'"$model_setting"'}, "clips": {"clip-a": {' \\
+    '"voice_leakage": 0.1, "leakage_floor": 0.02, "voice_rms_in_cues_db": -3.5,' \\
+    '"excerpts": {"mix": "excerpts/clip-a.mix.wav", "background": "excerpts/clip-a.background.wav"}}}}' >"$run_dir/result.json"
+fi
+if [[ " $* " == *" --episode "* ]]; then
+  echo '{"mode": "episode", "settings": {"language": "ja"'"$model_setting"'}, "clips": {"episode": {' \\
+    '"separation_quality": {"voice_leakage": 0.2, "leakage_floor": 0.04, "voice_rms_in_cues_db": -4.0}}}}' >"$run_dir/episode.json"
+  : >"$run_dir/excerpts/episode.background_seam1.wav"
+fi
 echo "The block is also saved as $run_dir/report-block.txt"
 cat "$run_dir/report-block.txt"
-echo "Result JSON: $run_dir/result.json"
+[[ "$mode" == episode ]] || echo "Result JSON: $run_dir/result.json"
 if [[ " $* " == *" --episode "* ]]; then
   echo "  Result JSON: $run_dir/episode.json"
 fi
-mode=clips
-[[ " $* " == *" --episode-only "* ]] && mode=episode
-[[ " $* " == *" --separation-model bandit-v2-multi "* ]] && mode=bandit-v2
 if [[ -n "$FAKE_SEPARATION_EXIT" && ( -z "$FAKE_SEPARATION_FAIL_ON" || "$FAKE_SEPARATION_FAIL_ON" == "$mode" ) ]]; then
   echo "Error: the $mode run exited with 1 (a step failed or the run crashed)" >&2
   exit "$FAKE_SEPARATION_EXIT"
@@ -130,6 +142,7 @@ def sanitized_path(directory: Path) -> str:
         found = shutil.which(name)
         assert found, f"{name} is needed by the script"
         (tools / name).symlink_to(found)
+    (tools / "python").symlink_to(sys.executable)  # for `uv run python -m ...`; the helpers it runs are standard library only
     path = f"{directory / 'bin'}{os.pathsep}{tools}"
     for missing in ("ffmpeg", "ffprobe", "git"):
         assert shutil.which(missing, path=path) is None
@@ -177,6 +190,7 @@ def run_script(tmp_path: Path, *args: str, dbz: bool = True, dbz_bytes: bytes = 
         "CALLS": str(calls),
         "SEPARATION_EXTRA": "rocm",
         "FOUNDER_MEASURE_DATE": DATE,
+        "PYTHONPATH": str(ROOT / "src"),
         **env,
     }
     return subprocess.run(
@@ -925,3 +939,75 @@ def test_the_help_names_the_backlog_flag(tmp_path):
     done = run_script(tmp_path, "--help")
 
     assert done.returncode == 0 and "--include-backlog" in done.stdout
+
+
+SHEET = f"listening-sheet_{DATE}.md"
+SHEET_PARTS = "separation-clips,separation-clips-bandit-v2,separation-episode"
+
+
+def sheet_rows(tmp_path: Path) -> list[list[str]]:
+    text = (tmp_path / "repo" / "docs" / "benchmarks" / SHEET).read_text(encoding="utf-8")
+    table = [line for line in text.splitlines() if line.startswith("| ")][1:]  # without the header row
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in table]
+
+
+def test_a_separation_run_writes_the_listening_sheet_and_the_summary_names_it(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", SHEET_PARTS)
+
+    assert done.returncode == 0, done.stderr
+    assert SHEET in kept(tmp_path)
+    assert f"listening sheet: docs/benchmarks/{SHEET} (5 rows)" in done.stdout
+    summary = done.stdout[done.stdout.index("== Listening sheet"):]
+    assert summary.index("== Listening sheet") < summary.index("Files written")
+    assert f"docs/benchmarks/{SHEET} (listening sheet, not a report block)" in summary
+    # two models of the clip: the mix and background excerpts of both side by side, then the episode's seam excerpt
+    assert [(row[0], row[1], row[2]) for row in sheet_rows(tmp_path)] == [
+        ("clip-a", "bandit-plus", "mix"),
+        ("clip-a", "bandit-v2-multi", "mix"),
+        ("clip-a", "bandit-plus", "background"),
+        ("clip-a", "bandit-v2-multi", "background"),
+        ("episode", "bandit-plus", "seam 1"),
+    ]
+    background = sheet_rows(tmp_path)[2]
+    assert background[4:7] == ["0.100", "0.020", "-3.5"] and background[7:] == ["", "", ""]
+
+
+def test_only_the_result_files_of_the_parts_that_ran_are_on_the_sheet(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-episode")
+
+    assert done.returncode == 0, done.stderr
+    assert [row[:3] for row in sheet_rows(tmp_path)] == [["episode", "bandit-plus", "seam 1"]]
+    assert f"listening sheet: docs/benchmarks/{SHEET} (1 rows)" in done.stdout
+
+
+def test_without_a_separation_part_no_sheet_is_written_and_the_summary_says_so(tmp_path):
+    done = run_script(tmp_path, "--only", "batch-spread")
+
+    assert done.returncode == 0, done.stderr
+    assert "== Listening sheet\n  no separation part ran, no listening sheet" in done.stdout
+    assert SHEET not in kept(tmp_path)
+    assert not [call for call in calls_of(tmp_path, "uv") if "listening_sheet" in call]  # the helper is not even started
+
+
+def test_a_failed_separation_run_still_lists_the_excerpts_of_the_result_file_it_wrote(tmp_path):
+    done = run_script(tmp_path, "--only", "separation-clips", FAKE_SEPARATION_EXIT="1")
+
+    assert done.returncode == 1  # the part failed; the sheet does not change that
+    assert [row[:3] for row in sheet_rows(tmp_path)] == [["clip-a", "bandit-plus", "mix"], ["clip-a", "bandit-plus", "background"]]
+
+
+def test_a_helper_error_is_reported_in_the_summary_and_does_not_fail_the_script(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-episode", PYTHONPATH=str(tmp_path / "nowhere"))
+
+    assert done.returncode == 0, done.stderr
+    assert re.search(r"^  listening sheet FAILED \(exit [1-9]\d*\): .*listening_sheet", done.stdout, re.MULTILINE)
+    assert SHEET not in kept(tmp_path)
+    assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
+
+
+def test_the_listening_sheet_holds_no_home_or_repository_path(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", SHEET_PARTS)
+
+    assert done.returncode == 0, done.stderr
+    text = (tmp_path / "repo" / "docs" / "benchmarks" / SHEET).read_text(encoding="utf-8")
+    assert "alice" not in text and str(tmp_path) not in text

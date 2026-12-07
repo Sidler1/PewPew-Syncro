@@ -416,6 +416,24 @@ scripts/founder-measure.sh --include-hold --episode FILE             # also the 
 - **Skipped and failed parts.** Right before the combined block the script prints one prominent line per skipped part, `separation-episode NOT RUN: needs the episode file: run the script again with --episode FILE` for example, and one per failed part, `<part> FAILED (exit N): <last error line>`. It also writes `docs/benchmarks/bench_run-summary_<date>.md` (same date, `_2` suffix and path redaction as the report files): a table with every part, its status (`ok`, `skipped`, `failed`, `not run`), the reason or detail, the exit code and the last error line of a failed part. Commit it with the other files.
 - **Tests.** `tests/test_founder_measure_script.py` runs the script with fake `uv`, bench, fetch and `ollama` commands and a fake `bench-separation.sh` on a `PATH` without `ffmpeg`, `ffprobe` and `git`; no GPU and no network.
 
+### Listening sheet
+
+When at least one separation part ran (`separation-clips`, `separation-clips-bandit-v2` or `separation-episode`), `scripts/founder-measure.sh` also writes `docs/benchmarks/listening-sheet_<date>.md` (same `<date>`, `_2`, `_3` suffix and path redaction as the report files). It is made by `python -m pewpew_syncro.benchmarks.listening_sheet` (`src/pewpew_syncro/benchmarks/listening_sheet.py`, standard library only; `--out-dir`, `--date` and the result files as arguments) from the `result.json` of the clip runs and the `episode.json` of the episode run that `scripts/bench-separation.sh` printed, only for the parts that ran. The excerpts are the ones of [Separation quality](#separation-quality): `<name>.mix.wav`, `<name>.background.wav`, `<name>.background_seam<N>.wav` and `<name>.background_seam_max.wav`. No GPU run, no metric and no extra founder run: the sheet is a by-product of the run that is collected anyway.
+
+The summary of the script has a `== Listening sheet` section with one of four lines: `listening sheet: docs/benchmarks/listening-sheet_<date>.md (N rows)`; `no separation part ran, no listening sheet` (the helper is not started); `no separation excerpts in the given result files, no listening sheet`; `listening sheet FAILED (exit N): <last error line>` (the exit status of the script and the status of the parts stay as they were). The sheet is also listed under "Files written".
+
+**Columns.** `| clip or episode | model | kind | excerpt | voice_leakage | leakage_floor | voice_dB | speech audible in background (yes/no) | artefacts 1–5 | seam audible (yes/no) |`
+
+- `clip or episode`, `model`, `kind` (`mix`, `background`, `seam 1`, `seam 2` …, `seam max`) and `excerpt` (the WAV path, relative to the repository) say what to listen to.
+- `voice_leakage`, `leakage_floor` and `voice_dB` are the values of the result files, for orientation only (see [Separation quality](#separation-quality)). Background rows carry the metrics of the clip's own run. The seam rows of a clip carry those of the run in parts, because their excerpts are cut from the parted background; the seam rows of an episode carry those of the whole background stem. A `mix` row has no metric (the mix is not a stem), and a value that is missing, NaN or not a number in the result file is also shown as `absent`; the header of the sheet explains it.
+- The last three columns are empty: speech audible in the background (yes/no), artefacts from 1 (clean) to 5 (very disturbing), and, on `seam` rows only, whether a jump can be heard where two parts meet (yes/no).
+
+**Pairing by model.** The model of a row is `settings.separation_model` of its result file (default `bandit-plus`). Rows are sorted by clip, then kind (mix, background, seam 1 to 10, seam max), then model, so the same excerpt of two models (for example `bandit-plus` and `bandit-v2-multi` from `separation-clips-bandit-v2`) stands in adjacent rows and is heard one after the other.
+
+**Redaction.** Every cell and the path printed on stdout go through the same replacement as the report files (`<repo>`, `<cache>`, `<data>`, `<home>`, and any other `/home/NAME` or `/Users/NAME`), so no account name reaches the sheet; the excerpt paths in the sheet are therefore not local absolute paths.
+
+**Filling in and where the verdict goes.** The founder opens the file in a text editor, fills in the three columns and saves it under the same name; nothing is typed in a terminal. The filled-in sheet is the verdict, committed as it is (or its table pasted into the chat, for an agent to commit). It then feeds [separation-parts-eval.md, section 5](separation-parts-eval.md#5-listening-verdict) and [voice-separation-trial.md](../research/voice-separation-trial.md#founder-listening-rating); until it is filled in, the verdict stays pending ([listening pointers](#listening-pointers-pending)). Tests: `tests/test_listening_sheet.py` and the listening-sheet tests in `tests/test_founder_measure_script.py`.
+
 ## Output
 
 ### Report block
