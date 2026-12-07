@@ -27,6 +27,9 @@ _AUDIO_STREAM = re.compile(r"^ *Stream #0:(\d+)(?:\[\w+\])?(?:\(([^)]*)\))?: Aud
 _CHANNELS = re.compile(r"\d+ Hz, (\d+ channels|[^ ,]+)")
 _PTS_TIME = re.compile(r"pts_time:(-?\d+(?:\.\d+)?)")
 
+# Title of the track that holds the background stem in the output .mkv.
+BACKGROUND_TITLE = "Background (no voice)"
+
 # ISO 639-1 -> ISO 639-2/B, the codes Matroska stores.
 _ISO_639_2 = {
     "de": "ger", "en": "eng", "es": "spa", "fr": "fre", "it": "ita", "ja": "jpn",
@@ -168,6 +171,23 @@ def mux_subtitles_args(
     ]
 
 
+def add_background_args(ffmpeg: str, video: Path, wav: Path, language: str, out: Path, audio_count: int) -> list[str]:
+    """Arguments that copy all streams of `video` and add `wav` as one more audio track, FLAC 24-bit, not default.
+
+    `audio_count` is the number of audio streams of `video`; the new one gets that output index.
+    """
+    new = f"a:{audio_count}"
+    return [
+        ffmpeg, "-y", "-i", str(video), "-i", str(wav),
+        "-map", "0", "-map", "1:a:0", "-c", "copy",
+        f"-c:{new}", "flac", f"-sample_fmt:{new}", "s32", f"-bits_per_raw_sample:{new}", "24",
+        f"-metadata:s:{new}", f"title={BACKGROUND_TITLE}",
+        f"-metadata:s:{new}", f"language={iso_639_2(language)}",
+        f"-disposition:{new}", "0",
+        "-f", "matroska", str(out),
+    ]
+
+
 def stderr_tail(stderr: str, lines: int = STDERR_TAIL_LINES) -> str:
     return "\n".join(stderr.strip().splitlines()[-lines:])
 
@@ -228,3 +248,34 @@ class MuxSubtitles:
             )
         )
         return replace(context, output_video=out)
+
+
+class AddBackgroundTrack:
+    """Add the background stem to the output .mkv as an extra audio track (FLAC 24-bit, not default).
+
+    Runs after the separation. Without a background stem it does nothing. A failed remux only logs a warning:
+    the .mkv stays as it was and the stems stay on disk.
+    """
+
+    name = "add_background_track"
+
+    def run(self, context: PipelineContext) -> PipelineContext:
+        wav = context.artifacts.get("background")
+        video = context.output_video
+        if wav is None or video is None:
+            return context
+        temp = video.with_name(f"{video.name}.background.tmp")
+        try:
+            if not wav.is_file():
+                raise FfmpegError(f"The background stem {wav} does not exist.")
+            ffmpeg = check_ffmpeg()
+            count = len(audio_streams(probe_listing(ffmpeg, video)))
+            run_ffmpeg(add_background_args(ffmpeg, video, wav, context.config.source_lang, temp, count))
+            temp.replace(video)
+        except (FfmpegError, OSError) as err:
+            temp.unlink(missing_ok=True)
+            log.warning(
+                "Could not add the background track to %s; the file keeps its tracks and the stems stay on disk: %s",
+                video, err,
+            )
+        return context

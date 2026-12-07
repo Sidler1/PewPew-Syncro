@@ -8,7 +8,7 @@ uv run --extra rocm pewpew-syncro video.mkv     # RDNA3: --extra rocm-gfx110x, N
 
 Always pass the extra (`rocm`, `rocm-gfx110x` or `cuda`; see the [GPU table](install-rocm.md#2-uv-and-the-python-packages)): a plain `uv run` re-syncs the environment without it and swaps torch. If that happened and torch or triton is broken, recreate the environment with `rm -rf .venv && uv sync --extra <extra>`. The examples below use `rocm`; replace it with your extra.
 
-The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt`, `mux_subtitles`. Without a series, `translate` unloads the translation model from Ollama when it ends. With `--series` a seventh step, `suggest`, runs right after `translate`: the model stays loaded between the two and `suggest` unloads it when it ends; if the translation fails, it is unloaded at once. Before the first step it checks ffmpeg and Ollama. With [`--separate-voice`](#voice-separation) one more step, `separate_voice`, runs last, after `mux_subtitles`.
+The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, `write_source_srt`, `translate`, `write_srt`, `mux_subtitles`. Without a series, `translate` unloads the translation model from Ollama when it ends. With `--series` a seventh step, `suggest`, runs right after `translate`: the model stays loaded between the two and `suggest` unloads it when it ends; if the translation fails, it is unloaded at once. Before the first step it checks ffmpeg and Ollama. With [`--separate-voice`](#voice-separation) two more steps run last, after `mux_subtitles`: `separate_voice` and `add_background_track`.
 
 ## Options
 
@@ -294,7 +294,7 @@ The recognised segments (`Segment.kind`, `PipelineContext.segments`) keep their 
 
 ## Voice separation
 
-`--separate-voice` (`Config.separate_voice`, **off by default**) splits the audio track of the source language into two stems with BandIt Plus: the voice (the speech) and the background (music and effects mixed). The stems are written next to the subtitles, see [Outputs](#outputs). The step is the last one, after the video is muxed, so a failure of the separation leaves the subtitles and the `.mkv` written.
+`--separate-voice` (`Config.separate_voice`, **off by default**) splits the audio track of the source language into two stems with BandIt Plus: the voice (the speech) and the background (music and effects mixed). The stems are written next to the subtitles, see [Outputs](#outputs). The step runs after the video is muxed, so a failure of the separation leaves the subtitles and the `.mkv` written. A second step, `add_background_track`, then adds the background to the `.mkv` as an extra audio track, see [Outputs](#outputs).
 
 **ASR and VAD are not changed.** They still run on the original mix (`video.wav`); the stems are made separately, from the same audio track as chosen by [Audio track](#audio-track). The stems do not change the subtitles. The web interface offers it as an opt-in checkbox, see [web.md](web.md#use).
 
@@ -350,11 +350,32 @@ For `video.mkv` and the defaults, in `output/`:
 | `video.wav` | 16 kHz mono audio used for recognition |
 | `video.ja.srt` | Japanese transcript (at most 2 lines of 16 characters, read at 7 characters per second), without vocalizations and skip ranges, named after `--source-lang`; written before the translation, so it is there even if that fails |
 | `video.de.srt` | Translated subtitles (at most 2 lines of 42 characters, read at 17 characters per second) |
-| `video.de.mkv` | The source streams, copied, plus the new subtitles as a track tagged with the target language |
+| `video.de.mkv` | The source streams, copied, plus the new subtitles as a track tagged with the target language; with `--separate-voice` also the [background track](#background-track) |
 | `video.ja.voice.wav` | Only with [`--separate-voice`](#voice-separation): the speech stem of the source-language audio track, named after `--source-lang` |
 | `video.ja.background.wav` | Only with `--separate-voice`: music and effects of that track mixed (32-bit float WAV) |
 
 The tool prints the paths of the `.srt` and the `.mkv` when it finishes, and with `--separate-voice` also `Voice stem: ...` and `Background stem: ...`.
+
+### Background track
+
+With `--separate-voice` (in the web interface: **Separate voice**) the `.mkv` gets one more audio track with the background stem, so the dub-free music and effects can be played with the video without extra files. The step `add_background_track` adds it right after the separation; the WAV stems stay next to the `.mkv` unchanged.
+
+| Property | Value |
+| --- | --- |
+| Codec | FLAC, 24-bit |
+| Title | `Background (no voice)` |
+| Language | the source language, as the other tracks are tagged (`jpn` for `ja`) |
+| Default | no, so normal playback is unchanged: the original audio stays the default track |
+| Position | after the existing audio tracks, so with one original track it is the second audio track |
+
+All other streams (video, audio, subtitles, attachments) are copied as they were, with their default flags. The `.mkv` is rewritten through a temporary file next to it that replaces it only when ffmpeg succeeded. If the remux fails (ffmpeg error, missing stem), the temporary file is removed, the subtitle `.mkv` is kept as it was, a warning `Could not add the background track to ...` is logged with the reason, and the run goes on: the stems are still written and the job still counts as done. Without `--separate-voice`, or when the separation fails, nothing is remuxed.
+
+To listen to it, switch the audio track in the player:
+
+- **mpv:** press `#` to cycle through the audio tracks, or start with `--aid=2` (the second audio track, for a file with one original track).
+- **VLC:** menu **Audio > Audio Track**, then pick `Background (no voice)`.
+
+The track holds the separated background only, as good as the separation model made it; the separation quality has not been rated yet.
 
 The `.mkv` keeps every video, audio and subtitle track of the source and its attachments (such as the fonts of ASS subtitles), copied without re-encoding. The new track is the first subtitle track and the only one flagged as default; other flags such as `forced` stay. Matroska cannot hold every subtitle format:
 

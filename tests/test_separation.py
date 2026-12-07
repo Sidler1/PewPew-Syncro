@@ -140,10 +140,13 @@ def test_off_keeps_the_steps_and_checks_of_the_pipeline():
     assert check_names(config) == ["check_ffmpeg", "check_asr_model", "check_ollama", "free_ollama_vram"]
 
 
-def test_on_adds_the_step_last_and_checks_the_extra_before_the_asr_model():
+def test_on_adds_the_steps_last_and_checks_the_extra_before_the_asr_model():
     config = Config(input_video=Path("clip.mp4"), separate_voice=True)
 
-    assert [step.name for step in default_pipeline(config).steps] == [*DEFAULT_STEPS, "separate_voice"]
+    # The background stem is remuxed into the .mkv by a step of its own right after the separation.
+    assert [step.name for step in default_pipeline(config).steps] == [
+        *DEFAULT_STEPS, "separate_voice", "add_background_track",
+    ]
     names = check_names(config)
     assert names.index("check_separation") < names.index("check_asr_model")
 
