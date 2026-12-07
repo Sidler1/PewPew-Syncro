@@ -414,6 +414,30 @@ It sets no allocator variable or other environment tuning. At the end it prints 
 
 **Checked so far (2026-12-06, agent sandbox, CPU only):** `bash -n`, and the four steps with `SEPARATION_EXTRA=cpu scripts/bench-separation.sh --clips humanity-balloons-1937` (an i5-14600KF, `separation-cpu`; environments already installed, clip and weights already present, so the downloads were not exercised there). It exited with 0 and printed the block, the excerpt folder and the result path, and wrote both excerpt files. `humanity-balloons-1937` (150.0 s, 27 cues): `leakage` 0.755, `RMS in cues dB` -1.6, `loss out of cues dB` -28.9, 1064.9 s wall, peak RAM 2.22 GiB. This is one noisy 1930s clip on the CPU: it shows that the mode runs, not how well the model separates. The high leakage and the small RMS drop mean that Silero still finds speech in the background stem and the background is nearly as loud as the mix in the cues, but nobody has listened to the excerpts, and the clip's narrow-band noise may count as speech for Silero, so do not read it as a verdict on BandIt Plus. The block of this run is not kept. The first GPU run of the clip part is the [kept block](bench_separation_20261207.md) of 2026-12-07; the episode part has not been run.
 
+## Cue events
+
+The cue-events mode is a separate command, `pewpew-syncro-cue-events` (also `python -m pewpew_syncro.benchmarks.cue_events`), not an option of `pewpew-syncro-bench`. It answers one question about the annotated clips (those with a `vocalizations.tsv`): for the cues that the first VAD pass loses, is the sound speech that Silero misses, or singing, music or noise? It runs on the CPU, with no ASR, translation, GPU or Ollama, and changes no setting of the pipeline.
+
+- **Lost cue:** an annotated cue that overlaps none of the windows the pipeline decodes (Silero with the default `Config`, then [merged](../usage.md#merging-spans)).
+- **Label:** FireRedVAD's audio-event model (AED) runs on the whole 16 kHz track of the mix, and with `--stems DIR` holding `<clip>.voice.wav` also on the voice stem. A label (`speech`, `singing`, `music`) applies to a cue when its spans cover at least 50% of it; `none` when no label does. The report also gives the largest Silero speech probability inside each cue.
+- **Output:** a markdown table per clip and a summary table (lost speech and vocalization cues, labelled speech or other, on the mix and on the stem). Notes use `<media>/…` and `<stems>/…` instead of local paths. The annotation is the [unchecked machine draft](vocalizations.md#sources-of-the-current-annotation), so so are the kinds in the table.
+
+**Optional extra.** FireRedVAD is not part of the default install. Install the extra with `uv sync --extra cue-events` (on a GPU install add it to the extra you use, for example `uv sync --extra rocm --extra cue-events`); without it the command prints this hint and exits with 2. The package ships no weights: the two AED files (about 2.4 MB) are downloaded from Hugging Face (`huggingface.co`, with redirects to a `hf.co` CDN host) on first use, pinned to a fixed revision and SHA-256 checked, and kept in `$XDG_CACHE_HOME/pewpew-syncro/fireredvad-aed`. To fetch them ahead of time: `uv run pewpew-syncro-fetch-models --cue-events --only-cue-events`.
+
+```bash
+uv run pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936
+uv run --extra cue-events pewpew-syncro-cue-events --output benchmarks/results/cue-events.md
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--media DIR` | Folder of the fetched clips (default `benchmarks/media`) |
+| `--clips NAME ...` | Only these clips (default: every clip with a `vocalizations.tsv`) |
+| `--stems DIR` | Folder with a voice stem `<clip>.voice.wav` per clip, for the stem column (default none: the column shows `n/a`; the stems of [`scripts/check-lines.sh`](vocalizations.md#files) lie in `benchmarks/results/check-lines/stems/`) |
+| `--output FILE` | Also write the report to this file |
+
+The local-only clip `dbz-goku-vs-vegeta` is analysed only when its video is in its folder ([clips.md](clips.md)); otherwise a note says so and the run goes on with the others. A run takes seconds on the CPU. The [result and its reading](vocalizations.md#lost-cues-by-audio-event) are on the vocalization page.
+
 ## Founder measurement script
 
 [`scripts/founder-measure.sh`](../../scripts/founder-measure.sh) is the one command for the measurements that are still open on the founder's RX 9070. The list is [open-measurements.md](open-measurements.md); the script has the same part ids in its `PART_TABLE` (part id, group, status, what it needs, file mode, command), the one place where a part is mapped to a command. It contains no measurement code: it calls [`scripts/bench-separation.sh`](#separation-script) and the existing `pewpew-syncro-bench` modes, `pewpew-syncro-fetch-clips`, `pewpew-syncro-fetch-models` and `ollama pull`, and needs only `uv`, `bash` and the basic tools (no system `ffmpeg` or `ffprobe`, no `git`).
