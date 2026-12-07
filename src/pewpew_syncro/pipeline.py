@@ -11,7 +11,7 @@ from pewpew_syncro.config import Config
 from pewpew_syncro.separation import SeparateVoice, check_separation
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import PipelineContext, Step
-from pewpew_syncro.steps.ffmpeg import ExtractAudio, MuxSubtitles
+from pewpew_syncro.steps.ffmpeg import AddBackgroundTrack, ExtractAudio, MuxSubtitles
 from pewpew_syncro.steps.sections import detect_chapters, detect_recurring
 from pewpew_syncro.steps.subtitles import WriteSourceSrt, WriteSrt
 from pewpew_syncro.steps.suggest import Suggest
@@ -85,7 +85,8 @@ def default_pipeline(config: Config) -> Pipeline:
     With a series, name and term suggestions are collected right after the translation, while the model is
     still loaded.
 
-    With `separate_voice`, the voice and background stems follow as the last step, and the check that the
+    With `separate_voice`, the voice and background stems follow as the last steps (the background is
+    remuxed into the .mkv as an extra track), and the check that the
     separation is installed runs before everything else; ASR and VAD still use the original mix.
     """
     suggest = config.series_id is not None
@@ -100,6 +101,6 @@ def default_pipeline(config: Config) -> Pipeline:
         partial(free_ollama_vram, config.ollama_host, config.translation_model),
     ]
     if config.separate_voice:
-        steps.append(SeparateVoice())
+        steps += [SeparateVoice(), AddBackgroundTrack()]
         checks.insert(1, partial(check_separation, config))
     return Pipeline(steps, detectors=[detect_chapters, detect_recurring], checks=checks)
