@@ -1,5 +1,6 @@
 """The opt-in VAD rescue pass: span selection, stricter guards, flag-off identity, first pass unchanged, stats."""
 
+import math
 import sys
 import types
 from dataclasses import replace
@@ -180,24 +181,145 @@ def test_the_loop_path_applies_the_rescue_guard_to_the_segments_of_a_span(monkey
     assert (seen["log_prob_threshold"], seen["no_speech_threshold"]) == (-1.0, 0.6)
 
 
-def test_transformers_decodes_rescued_windows_with_the_tighter_generate_guards(monkeypatch):
+class FakeTokenizer:
+    """A vocabulary with the prompt tokens, no `<|nocaptions|>` (it maps to unknown, as in large-v3) and text as its own ids."""
+
+    unk_token, unk_token_id = "<|endoftext|>", 5  # as in Whisper's tokenizer, the end token is also the unknown one
+
+    def convert_tokens_to_ids(self, token):
+        ids = {"<|startoftranscript|>": 1, "<|ja|>": 2, "<|transcribe|>": 3, "<|notimestamps|>": 4, "<|endoftext|>": 5, "<|nospeech|>": 6}
+        return ids.get(token, self.unk_token_id)
+
+    def encode(self, text, add_special_tokens):
+        assert not add_special_tokens
+        return [text]
+
+
+class FakeWhisper:
+    """A transformers ASR pipeline: `texts` maps the length of a window's audio to the text it decodes to."""
+
+    tokenizer = FakeTokenizer()
+    model = object()
+
+    def __init__(self, texts):
+        self.texts = texts
+        self.generate_calls = []
+
+    def feature_extractor(self, raw, sampling_rate, return_tensors):
+        return types.SimpleNamespace(input_features=len(raw))
+
+    def __call__(self, inputs, batch_size, **kwargs):
+        self.generate_calls.append(kwargs["generate_kwargs"])
+        return [
+            {"chunks": [{"text": self.texts[len(item["raw"])], "timestamp": (0.0, 1.0)}] if len(item["raw"]) in self.texts else []}
+            for item in inputs
+        ]
+
+
+SECONDS = asr.SAMPLE_RATE  # samples per second: a window of n seconds tells its text apart in FakeWhisper
+
+
+def fake_scores(monkeypatch, scores):
+    """Replace the teacher-forced scoring: `scores` maps a decoded text to its WindowScore; returns the scored texts."""
+    scored = []
+
+    def score_window(model, features, prompt, text_ids, eos_id, no_speech_id):
+        scored.append((text_ids[0], prompt, eos_id, no_speech_id))
+        return scores[text_ids[0]]
+
+    monkeypatch.setattr(asr, "score_window", score_window)
+    return scored
+
+
+def test_transformers_drops_a_rescued_window_below_the_rescue_limits_and_keeps_a_confident_one(monkeypatch):
     fake_torch(monkeypatch, available=False)
-    calls = []
+    scored = fake_scores(
+        monkeypatch,
+        {
+            " confident": asr.WindowScore(-0.5, 0.1),
+            " unsure": asr.WindowScore(-0.8, 0.1),  # passes the normal -1.0, not -0.7
+            " noisy": asr.WindowScore(-0.3, 0.4),  # passes the normal 0.6, not 0.3
+            " edge": asr.WindowScore(-0.7, 0.3),  # exactly at both limits
+        },
+    )
+    whisper = FakeWhisper({1 * SECONDS: " confident", 2 * SECONDS: " unsure", 3 * SECONDS: " noisy", 4 * SECONDS: " edge"})
+    audio = [0.0] * SECONDS * 20
+    spans = [(0.0, 1.0), (2.0, 4.0), (5.0, 8.0), (10.0, 14.0)]
+    rescued = asr._transcribe(whisper, audio, spans, Config(input_video=Path("a.mp4")), rescue=True)
+    assert [s.text for s in rescued] == ["confident", "edge"]
+    assert sorted(text for text, *_ in scored) == [" confident", " edge", " noisy", " unsure"]
+    # The prompt is start, language, task, no timestamps; the end token and the no-speech token come from the vocabulary.
+    assert scored[0][1:] == ([1, 2, 3, 4], 5, 6)
 
-    def whisper(inputs, batch_size, **kwargs):
-        calls.append(kwargs["generate_kwargs"])
-        return [{"chunks": []} for _ in inputs]
 
+def test_transformers_decodes_rescued_windows_with_the_normal_generate_guards(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    fake_scores(monkeypatch, {" x": asr.WindowScore(-0.1, 0.0)})
+    whisper = FakeWhisper({SECONDS: " x"})
     config = Config(input_video=Path("a.mp4"))
-    audio = [0.0] * asr.SAMPLE_RATE * 10
-    asr._transcribe(whisper, audio, [(1.0, 3.0)], config)
-    asr._transcribe(whisper, audio, [(1.0, 3.0)], config, rescue=True)
-    normal, rescued = calls
-    assert (normal["logprob_threshold"], normal["no_speech_threshold"]) == (-1.0, 0.6)
-    assert (rescued["logprob_threshold"], rescued["no_speech_threshold"]) == (-0.7, 0.3)
-    assert {k: v for k, v in rescued.items() if k not in asr.RESCUE_GUARDS} == {
-        k: v for k, v in normal.items() if k not in asr.RESCUE_GUARDS
-    }
+    asr._transcribe(whisper, [0.0] * SECONDS * 4, [(1.0, 2.0)], config, rescue=True)
+    assert whisper.generate_calls == [asr.generate_kwargs(config)]
+    assert whisper.generate_calls[0]["logprob_threshold"] == -1.0 and whisper.generate_calls[0]["no_speech_threshold"] == 0.6
+
+
+def test_transformers_scores_nothing_without_the_rescue_flag(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    scored = fake_scores(monkeypatch, {})
+    whisper = FakeWhisper({SECONDS: " x"})
+    result = asr._transcribe(whisper, [0.0] * SECONDS * 4, [(1.0, 2.0)], Config(input_video=Path("a.mp4")))
+    assert [s.text for s in result] == ["x"]
+    assert scored == []
+
+
+def test_transformers_keeps_a_rescued_window_it_cannot_build_a_prompt_for(monkeypatch, caplog):
+    fake_torch(monkeypatch, available=False)
+    scored = fake_scores(monkeypatch, {})
+    whisper = FakeWhisper({SECONDS: " x"})
+    config = Config(input_video=Path("a.mp4"), source_lang="xx")  # <|xx|> is not in the vocabulary
+    assert [s.text for s in asr._transcribe(whisper, [0.0] * SECONDS * 4, [(1.0, 2.0)], config, rescue=True)] == ["x"]
+    assert scored == [] and "cannot be scored" in caplog.text
+
+
+def test_transformers_stats_count_the_rescued_spans_and_only_the_kept_segments(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+    fake_scores(monkeypatch, {" kept": asr.WindowScore(-0.2, 0.0), " dropped": asr.WindowScore(-0.9, 0.0)})
+    whisper = FakeWhisper({2 * SECONDS: " kept", 3 * SECONDS: " dropped", 10 * SECONDS: " first"})
+    monkeypatch.setattr(asr, "_read_audio", lambda path: [0.0] * SECONDS * 60)
+    monkeypatch.setattr(asr, "_speech_spans", lambda audio, config: [(10.0, 20.0)] if config.vad_threshold == 0.5 else [(10.0, 20.0), (25.0, 27.0), (30.0, 33.0)])
+    monkeypatch.setattr(asr, "_load_asr", lambda config, device: whisper)
+    monkeypatch.setattr(asr, "_seed_sampling", lambda ctranslate2: None)
+    monkeypatch.setattr(asr, "select_device", lambda requested: "cpu")
+    monkeypatch.setattr(asr, "release_gpu_memory", lambda: None)
+    config = Config(input_video=Path("a.mp4"), vad_merge_gap_s=0, vad_rescue_threshold=0.3)
+    result = asr.Transcribe().run(PipelineContext(config=config, audio_path=Path("a.wav")))
+    assert [(s.start, s.text) for s in result.segments] == [(10.0, "first"), (25.0, "kept")]
+    assert (result.asr_stats.rescued_spans, result.asr_stats.rescued_segments) == (2, 1)
+
+
+def test_score_window_is_the_mean_log_probability_of_the_text_and_the_end_token_and_the_no_speech_probability():
+    torch = pytest.importorskip("torch")
+
+    def logits_of(*rows):  # a row of probabilities as logits: the softmax gives the probabilities back
+        return torch.tensor([[[math.log(p) for p in row] for row in rows]])
+
+    class Model:
+        device, dtype = torch.device("cpu"), torch.float32
+
+        def __init__(self):
+            self.seen = None
+
+        def __call__(self, input_features, decoder_input_ids):
+            self.seen = decoder_input_ids.tolist()
+            # Vocabulary of 4 ids; the prompt is [0, 1], the text [2], the end token 3; four inputs: 0, 1, 2 (and none for 3).
+            # Row 0 follows the first prompt token: id 3 is the no-speech token here. Row 1 predicts the text, row 2 the end.
+            return types.SimpleNamespace(logits=logits_of([0.1, 0.1, 0.1, 0.7], [0.1, 0.2, 0.6, 0.1], [0.05, 0.05, 0.1, 0.8]))
+
+    model = Model()
+    score = asr.score_window(model, torch.zeros(1, 2, 3), prompt=[0, 1], text_ids=[2], eos_id=3, no_speech_id=3)
+    assert model.seen == [[0, 1, 2]]  # the end token is a target, not an input
+    assert score.avg_logprob == pytest.approx((math.log(0.6) + math.log(0.8)) / 2)
+    assert score.no_speech_prob == pytest.approx(0.7)
+    assert asr.score_window(model, torch.zeros(1, 2, 3), [0, 1], [2], 3, None).no_speech_prob == 0.0
 
 
 def test_the_rescue_guards_are_tighter_than_the_normal_ones():
