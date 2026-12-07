@@ -1425,3 +1425,51 @@ def test_only_empty_windows_return_no_segments_without_calling_the_pipeline(monk
 
     config = Config(input_video=Path("a.mp4"), asr_split_at_gaps=True)
     assert asr._transcribe(whisper, [0.0] * asr.SAMPLE_RATE, [(1.0, 1.0)], config) == []
+
+
+def word_timestamp_generate(model, features, kwargs):
+    """generate as the pipeline calls it for word timestamps, returning the dict with everything it keeps."""
+    torch = pytest.importorskip("torch")
+    model.generation_config.alignment_heads = [[0, 0]]
+    options = {**word_timestamp_kwargs(kwargs), "return_segments": False, "return_dict_in_generate": True}
+    torch.manual_seed(0)  # the temperature fallback samples
+    with torch.inference_mode():
+        return model.generate(features, num_frames=torch.tensor([3000, 1500]), **options)
+
+
+def test_word_timestamps_keep_the_encoder_attention_of_every_layer_and_head():
+    """The cause of the high VRAM peak: generate returns layers x heads x 1500 x 1500 fp16 values per window.
+
+    The tiny model shows the formula; with it, large-v3 (32 layers, 20 heads) holds 2.7 GiB per window.
+    """
+    model, features = tiny_whisper()
+    config = model.config
+    result = word_timestamp_generate(model, features, {"max_new_tokens": 8, "language": "ja", "task": "transcribe"})
+    kept = sum(t.numel() * t.element_size() for t in result["encoder_attentions"])
+    per_window = config.encoder_layers * config.encoder_attention_heads * 1500 * 1500 * 2
+    assert kept == 2 * per_window
+    assert 32 * 20 * 1500 * 1500 * 2 / 2**30 == pytest.approx(2.68, abs=0.01)
+
+
+def test_word_timestamps_leave_the_encoder_attention_out_and_change_nothing_else(monkeypatch):
+    torch = pytest.importorskip("torch")
+    model, features = tiny_whisper()
+    kwargs = {"max_new_tokens": 8, "language": "ja", "task": "transcribe"}
+    before = word_timestamp_generate(model, features, kwargs)
+    asr._skip_encoder_attentions(model)
+    after = word_timestamp_generate(model, features, kwargs)
+    assert before["encoder_attentions"] and not after.get("encoder_attentions")
+    assert len(after["cross_attentions"]) == len(before["cross_attentions"])  # the timestamps need these
+    assert torch.equal(after["sequences"], before["sequences"])
+    assert torch.equal(after["token_timestamps"], before["token_timestamps"])
+
+
+def test_load_asr_keeps_the_encoder_attention_out_of_word_timestamps(monkeypatch):
+    model, features, kwargs = load_tiny_whisper(monkeypatch)
+    result = word_timestamp_generate(model, features, kwargs)
+    assert not result.get("encoder_attentions")
+    assert result["token_timestamps"].shape[0] == 2
+
+
+def test_a_model_without_an_encoder_is_left_as_it_is():
+    asr._skip_encoder_attentions(types.SimpleNamespace())

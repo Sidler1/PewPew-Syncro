@@ -436,9 +436,31 @@ def _load_asr(config: Config, device: str) -> Any:
     asr.model.generate = _integer_ids(asr.model.generate)
     if hasattr(asr.model, "_extract_token_timestamps"):  # only used with word timestamps
         asr.model._extract_token_timestamps = _guard_token_timestamps(asr.model._extract_token_timestamps)
+        _skip_encoder_attentions(asr.model)
     if hasattr(asr.model, "_need_fallback"):  # without it the decoding is not counted
         _count_decoding(asr)
     return asr
+
+
+def _skip_encoder_attentions(model: Any) -> None:
+    """Keep the encoder from returning its self-attention weights, which word timestamps never read.
+
+    Word timestamps make `generate` run with `output_attentions`, so the encoder returns the attention of
+    every layer and head over all 1500 frames: layers x heads x 1500 x 1500 x 2 bytes per window, 2.7 GiB
+    for large-v3 in fp16, and the attention falls back from sdpa to the eager kernel. The timestamps come
+    from the cross attention of the decoder alone, which stays. Only the encoder is called without
+    `output_attentions`; the decoder, the ids and the timestamps are unchanged.
+    """
+    encoder = getattr(getattr(model, "model", None), "encoder", None)
+    if encoder is None:
+        return
+    forward = encoder.forward
+
+    def without_attentions(*args: Any, **kwargs: Any) -> Any:
+        kwargs["output_attentions"] = False
+        return forward(*args, **kwargs)
+
+    encoder.forward = without_attentions
 
 
 def _guard_token_timestamps(extract: Any) -> Any:
