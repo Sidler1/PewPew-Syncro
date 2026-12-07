@@ -10,6 +10,8 @@
 #   APP_EXTRA         extra of the app environment the bench itself runs in. Default: rocm for rocm, cuda for cuda,
 #                     none for cpu. Set it to rocm-gfx110x on an RX 7000 card.
 #   SKIP_FETCH=1      do not run pewpew-syncro-fetch-clips (the clips are already in benchmarks/media)
+#   SEAM_PART_SECONDS length of the parts of the second, seam-comparison run (default 45; 0 turns the comparison off);
+#                     SEAM_OVERLAP_SECONDS is their overlap (default 5)
 # It sets no allocator or other environment tuning. Docs: docs/benchmarks/bench.md#separation-quality
 set -euo pipefail
 
@@ -30,6 +32,12 @@ esac
 app_flags=()
 if [[ -n "$app_extra" ]]; then
   app_flags=(--extra "$app_extra")
+fi
+
+seam_part_seconds="${SEAM_PART_SECONDS-45}"
+seam_flags=()
+if [[ -n "$seam_part_seconds" && "$seam_part_seconds" != "0" ]]; then
+  seam_flags=(--seam-part-seconds "$seam_part_seconds" --seam-overlap-seconds "${SEAM_OVERLAP_SECONDS:-5}")
 fi
 
 # uv warns when a VIRTUAL_ENV of the shell differs from the project environment; the script names both itself.
@@ -73,7 +81,7 @@ fi
 echo "== 4/4 pewpew-syncro-bench --separation (the step fetches and verifies its weights first)" >&2
 status=0
 uv run "${app_flags[@]}" pewpew-syncro-bench --separation --separation-extra "$separation_extra" \
-  --output "$run_dir/result.json" "$@" >"$block" || status=$?
+  "${seam_flags[@]}" --output "$run_dir/result.json" "$@" >"$block" || status=$?
 
 cat <<EOF
 
@@ -88,7 +96,9 @@ cat <<EOF
 Listening excerpts (20 s per clip, mix and background, same offset):
   $run_dir/excerpts/<clip>.mix.wav
   $run_dir/excerpts/<clip>.background.wav
-Result JSON: $run_dir/result.json
+${seam_flags[0]:+Seam excerpt (20 s of the parted background centred on the first seam):
+  $run_dir/excerpts/<clip>.background_seam1.wav
+}Result JSON: $run_dir/result.json
 EOF
 if [[ "$status" -ne 0 ]]; then
   echo "The bench exited with $status: a clip failed, no clip ran or the run crashed; see the block above." >&2
