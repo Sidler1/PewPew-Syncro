@@ -198,6 +198,8 @@ Listening excerpts (20 s per clip, mix and background, same offset):
   $run_dir/excerpts/<clip>.background.wav
 ${seam_flags[0]:+Seam excerpt (20 s of the parted background centred on the first seam):
   $run_dir/excerpts/<clip>.background_seam1.wav
+Seam_max excerpt (the same, centred on the seam with the largest background difference; only when that is not the first seam):
+  $run_dir/excerpts/<clip>.background_seam_max.wav
 }Result JSON: $run_dir/result.json
 EOF
 if [[ -n "$episode" ]]; then

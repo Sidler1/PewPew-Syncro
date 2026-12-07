@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from pewpew_syncro.benchmarks.bench import max_seam_excerpt
 from pewpew_syncro.benchmarks.seam_excerpts import (
     cut_seam_excerpts,
     excerpt_start,
@@ -28,6 +29,30 @@ def write_stem(path, seconds, *, channels=1, subtype="FLOAT"):
 )
 def test_the_excerpt_is_centred_on_the_seam_and_kept_inside_the_track(seam, duration, start):
     assert excerpt_start(seam, duration) == pytest.approx(start)
+
+
+@pytest.mark.parametrize(
+    ("seams", "diffs", "duration", "start"),
+    [
+        ([42.5, 82.5], [0.1, 0.35], 90.0, 70.0),  # centred would be 72.5; clipped so that 20 s end at the clip end
+        ([42.5, 82.5], [0.1, 0.35], 100.0, 72.5),  # the seam is centred
+        ([42.5, 82.5, 122.5], [0.1, 0.05, 0.35], 600.0, 112.5),
+        ([42.5, 82.5], [0.2, 0.2], 100.0, None),  # equal: the first seam, which seam1 covers
+        ([5.0, 82.5], [0.1, 0.35], 100.0, 72.5),
+        ([42.5, 8.0], [0.1, 0.35], 100.0, 0.0),  # never before the clip start
+    ],
+)
+def test_the_max_seam_excerpt_is_centred_on_the_seam_with_the_largest_difference(seams, diffs, duration, start):
+    assert max_seam_excerpt(seams, diffs, duration) == start
+
+
+def test_the_max_seam_excerpt_is_none_when_the_largest_difference_is_at_the_first_seam():
+    assert max_seam_excerpt([42.5, 82.5], [0.35, 0.1], 100.0) is None
+
+
+@pytest.mark.parametrize("seams", [[], [42.5]])
+def test_the_max_seam_excerpt_is_none_without_a_second_seam(seams):
+    assert max_seam_excerpt(seams, [0.3] * len(seams), 100.0) is None
 
 
 def test_an_excerpt_has_the_length_and_the_float_samples_of_the_stem(tmp_path):
