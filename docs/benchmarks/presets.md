@@ -165,11 +165,11 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1
 ```
 
-| `best` setting | CER | chrF | ASR runtime (s) | Peak VRAM ASR (GiB) |
+| Preset | CER | chrF | ASR runtime (s) | Peak VRAM ASR (GiB) |
 | --- | --- | --- | --- | --- |
-| 5 beams, batch 1 | 0.340 | 53.3 | 106.3 | 6.21 |
-| 1 beam, batch 4 (preset), [no-regression block](bench_fast_best_20261207.md) | 0.345 | 53.3 | 80.0 (cold run) | 6.65 |
-| 1 beam, batch 4 (preset), warm ASR-only blocks | 0.345 | n/a | 50.7 to 65.3 | 6.34 to 6.66 |
+| `best`, 5 beams, batch 1 | 0.340 | 53.3 | 106.3 | 6.21 |
+| `best`, 1 beam, batch 4 (preset), [no-regression block](bench_fast_best_20261207.md) | 0.345 | 53.3 | 80.0 (cold run) | 6.65 |
+| `best`, 1 beam, batch 4 (preset), warm ASR-only blocks | 0.345 | n/a | 50.7 to 65.3 | 6.34 to 6.66 |
 
 The warm row is the five six-clip ASR-only blocks listed in the [no-regression check](#no-regression-check-2026-12-07); they have no translation, so no chrF.
 
@@ -196,12 +196,24 @@ uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.
 
 chrF per clip (the CER is the preset's in both rows, so the ASR output is the same):
 
-| ASR / translation | humanity-balloons-1937 | mr-thank-you-1936 | sisters-gion-1936 | sisters-gion-quiet-1936 |
-| --- | --- | --- | --- | --- |
-| `best` / `qwen3.5:9b` | 42.7 | 46.3 | 47.6 | 36.9 |
-| `best` / `translategemma:4b` | 39.8 | 35.3 | 44.9 | 41.8 |
-| `fast` / `translategemma:4b` | 38.6 | 36.5 | 45.1 | 37.4 |
-| `fast` / `qwen3.5:9b` | 40.8 | 41.5 | 48.1 | 40.2 |
+| Clip | Preset | Translation model | chrF |
+| --- | --- | --- | --- |
+| humanity-balloons-1937 | best | `qwen3.5:9b` | 42.7 |
+| humanity-balloons-1937 | best | `translategemma:4b` | 39.8 |
+| humanity-balloons-1937 | fast | `translategemma:4b` | 38.6 |
+| humanity-balloons-1937 | fast | `qwen3.5:9b` | 40.8 |
+| mr-thank-you-1936 | best | `qwen3.5:9b` | 46.3 |
+| mr-thank-you-1936 | best | `translategemma:4b` | 35.3 |
+| mr-thank-you-1936 | fast | `translategemma:4b` | 36.5 |
+| mr-thank-you-1936 | fast | `qwen3.5:9b` | 41.5 |
+| sisters-gion-1936 | best | `qwen3.5:9b` | 47.6 |
+| sisters-gion-1936 | best | `translategemma:4b` | 44.9 |
+| sisters-gion-1936 | fast | `translategemma:4b` | 45.1 |
+| sisters-gion-1936 | fast | `qwen3.5:9b` | 48.1 |
+| sisters-gion-quiet-1936 | best | `qwen3.5:9b` | 36.9 |
+| sisters-gion-quiet-1936 | best | `translategemma:4b` | 41.8 |
+| sisters-gion-quiet-1936 | fast | `translategemma:4b` | 37.4 |
+| sisters-gion-quiet-1936 | fast | `qwen3.5:9b` | 40.2 |
 
 - **Where the gap comes from.** The `TOTAL` chrF gap of `best` over `fast` is 3.9 (53.3 against 49.4). Changing only the translation model is worth +2.9 (with the `best` ASR) and +2.5 (with the `fast` ASR); changing only the ASR model is worth +1.0 (with `translategemma:4b`) and +1.4 (with `qwen3.5:9b`). So about two thirds of the gap (64 to 74%) are the translation model and a third the ASR.
 - **Per clip it is not uniform.** The translation model gains +2.7 to +11.0 on three clips and loses 4.9 on `sisters-gion-quiet-1936` (with the `best` ASR); the ASR model moves a clip between -1.2 and +4.4 with `translategemma:4b`. In this run `best` is 0.5 below `fast` on `sisters-gion-quiet-1936` (the clip with the unreliable reference), where the earlier run had `best` ahead on all four clips.
