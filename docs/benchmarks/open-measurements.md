@@ -20,6 +20,7 @@ A new part has these fields: **id** (short slug, never changed), **what it measu
 | Part id | Measures | Status | Group | Files of `scripts/founder-measure.sh` |
 | --- | --- | --- | --- | --- |
 | [`separation-clips`](#separation-clips) | Voice separation quality, cost and seams on the clips | done (clip run; [evaluation](separation-parts-eval.md)) | separation | `bench_separation_<date>.md` |
+| [`separation-clips-bandit-v2`](#separation-clips-bandit-v2) | Voice separation quality, cost and seams of the opt-in `bandit-v2-multi` on the same six clips, next to BandIt Plus | open (not run; see [Next run](#next-run)) | separation | `bench_separation-bandit-v2_<date>.md` |
 | [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open (not run: no episode file; see [Next run](#next-run)) | separation | `bench_separation-episode_<date>.md` and `bench_separation-episode_<date>.json` (the episode JSON); the clip file `bench_separation_<date>.md` is not written by this part |
 | [`regression-baseline`](#regression-baseline) | Both presets against Baseline Stage 1 after the ASR changes | done | regression | `bench_fast_best_<date>.md` |
 | [`vad-on-off-gpu`](#vad-on-off-gpu) | `--no-vad` against VAD on, on the two vocalization clips | done | backlog | `bench_vad-on_…`, `bench_vad-off_…` |
@@ -34,7 +35,7 @@ A new part has these fields: **id** (short slug, never changed), **what it measu
 | [`batch-spread`](#batch-spread) | `--asr-batch-size 2` run, the spread between runs | done | backlog | `bench_fast_best-batch2_…` |
 | [`episode-merge-gap-3`](#episode-merge-gap-3) | Episode ASR with merge gap 3 s | open, only on the founder's request | on hold | `bench_episode-merge-gap-3_<date>.md` and `.json` |
 
-Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs; the script runs them too, after the other groups (`--skip ID` leaves one out, `--only ID` runs just that one). `on hold` is never part of a default run: only with `--include-hold` or `--only`. `<date>` is `YYYYMMDD`; a file that exists is not overwritten (the script adds `_2`, `_3`). `separation-clips` and `separation-episode` are two invocations of `scripts/bench-separation.sh`, each with its own status, exit code, summary entry and saved files: the clips one without `--episode`, the episode one with `--episode-only --episode FILE` (setup and episode step, no clip bench). If only `separation-episode` is selected, no clip bench runs; if both are, the clip bench runs once.
+Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs; the script runs them too, after the other groups (`--skip ID` leaves one out, `--only ID` runs just that one). `on hold` is never part of a default run: only with `--include-hold` or `--only`. `<date>` is `YYYYMMDD`; a file that exists is not overwritten (the script adds `_2`, `_3`). `separation-clips`, `separation-clips-bandit-v2` and `separation-episode` are three invocations of `scripts/bench-separation.sh`, each with its own status, exit code, summary entry and saved files: the clips one without `--episode`, the same clips with `--separation-model bandit-v2-multi`, and the episode one with `--episode-only --episode FILE` (setup and episode step, no clip bench). If only `separation-episode` is selected, no clip bench runs; if both are, the clip bench runs once.
 
 ## Parts
 
@@ -52,6 +53,19 @@ Every part with its command, inputs and status. `done` parts are covered by the 
   - `docs/research/voice-separation-trial.md:367-371`: the criteria table.
   - New kept block `docs/benchmarks/bench_separation_<date>.md` ([bench.md:319](bench.md#separation-script)).
 - **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_separation_20261207.md`](bench_separation_20261207.md), status `ok`, six clips, none skipped or failed; read in [separation-parts-eval.md](separation-parts-eval.md). The seams were measured with parts of 45 s, not 300 s. The listening verdict is **pending** (excerpts: [usage.md](../usage.md#voice-separation), [bench.md](bench.md#listening-pointers-pending)). Seams of the production size (300 s) are covered only by `separation-episode`.
+
+### `separation-clips-bandit-v2`
+
+- **Measures.** The opt-in model `bandit-v2-multi` (Bandit v2 `multi`, CC BY-SA 4.0 weights, see the [feasibility and licence check](../research/voice-separation-trial.md#bandit-v2-multi-feasibility-and-licence)) on the same six clips as `separation-clips`, so it can be read next to BandIt Plus: `voice_leakage`, `rms_ratio_db`, `music_effects_loss_db` and the other [separation metrics](bench.md#separation-quality), the worker's runtime and phases, peak VRAM and RAM, the [seam comparison](bench.md#seam-comparison) and the 20 s excerpts. The block names the model in its `mode:` line. The reference is [`bench_separation_20261207.md`](bench_separation_20261207.md) (BandIt Plus: leakage 0.755, 0.758, 0.920 and 0.789 on the four high-leakage clips, 0.97 GiB VRAM).
+- **Command.** `scripts/bench-separation.sh --separation-model bandit-v2-multi`, which `scripts/founder-measure.sh` runs as its own invocation with its own status and its own file (it also runs `pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation` in its setup: 447 MB from `zenodo.org` and a 2 kB config from `raw.githubusercontent.com`; `SKIP_SETUP=1` leaves the fetch out, then the weights must be in the cache). The script passes the option to `pewpew-syncro-bench --separation --separation-extra rocm --seam-part-seconds 45 --seam-overlap-seconds 5 --separation-model bandit-v2-multi --output benchmarks/results/separation/<UTC time>/result.json`. With nothing else pending it runs only this part: `scripts/founder-measure.sh --only separation-clips-bandit-v2 --dbz Vegeta-Vs-Goku.mp4`.
+- **Inputs.** The six clips of `separation-clips`, so **needs dbz**: copy `Vegeta-Vs-Goku.mp4` into `benchmarks/clips/dbz-goku-vs-vegeta/` (the shared-inputs step above; `--dbz FILE` does it and checks the sha256), otherwise the part is skipped with that reason and the totals would not compare. The public clips and the `.venv-separation` environment are set up by the script; the Bandit v2 weights by its setup.
+- **Expectation (to check, not a result).** The four clips that BandIt Plus left with high leakage (`humanity-balloons-1937`, `mr-thank-you-1936`, `sisters-gion-1936`, `sisters-gion-quiet-1936`) fall **below 0.5** with `bandit-v2-multi`; the peak VRAM is **about 1 GiB** (BandIt Plus: 0.97 GiB reserved). Silero is the judge and may flag noise on the 1930s clips, so a value that stays high is not proof of audible speech; if it stays high the model is no better on this metric and `bandit-plus` stays the default.
+- **Docs to update.**
+  - `docs/usage.md` (Voice separation, "Bandit v2 `multi` (opt-in)": replace "not yet measured on the GPU" with the figures and the runtime next to BandIt Plus).
+  - `docs/benchmarks/bench.md` (the `--separation-model` row and the [separation script](bench.md#separation-script) section).
+  - `docs/research/voice-separation-trial.md` ([Bandit v2 `multi`](../research/voice-separation-trial.md#bandit-v2-multi-feasibility-and-licence): the GPU figures, the licence decision).
+  - New kept block `docs/benchmarks/bench_separation-bandit-v2_<date>.md` ([bench.md](bench.md#kept-report-blocks)).
+- **Status.** open. Not run on the GPU: the option, the fetch and the script part are built and tested with fakes only; nothing waits for this run (the default stays BandIt Plus).
 
 ### `separation-episode`
 
@@ -167,10 +181,10 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 
 ## Next run
 
-The next collected run of `scripts/founder-measure.sh` has to cover only what is open: `separation-episode` (it needs `--episode FILE`) and the `on` half of `asr-split-gaps-gpu` (see its status; it probably fails again until the crash is fixed). The script still lists every part in its `PART_TABLE`, so a plain run repeats the `done` parts too; select the open ones:
+The next collected run of `scripts/founder-measure.sh` has to cover only what is open: `separation-clips-bandit-v2` (it needs the dbz clip, `--dbz FILE` if it is not in place), `separation-episode` (it needs `--episode FILE`) and the `on` half of `asr-split-gaps-gpu` (see its status; it probably fails again until the crash is fixed). The script still lists every part in its `PART_TABLE`, so a plain run repeats the `done` parts too; select the open ones:
 
 ```bash
-scripts/founder-measure.sh --only separation-episode,asr-split-gaps-gpu --episode FILE
+scripts/founder-measure.sh --only separation-clips-bandit-v2,separation-episode,asr-split-gaps-gpu --episode FILE --dbz Vegeta-Vs-Goku.mp4
 ```
 
 With this selection `separation-episode` runs as `scripts/bench-separation.sh --episode-only --episode FILE`: the clip bench does not run again. The `done` parts are not asked for again ([Done](#done)).
