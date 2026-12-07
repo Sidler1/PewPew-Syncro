@@ -9,6 +9,7 @@ defaults (parts of 300 s, 5 s overlap: a seam every 295 s, 2.5 s into the overla
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -59,6 +60,7 @@ if [[ -n "$episode" ]]; then
   echo "step table: separate_voice worker 1.0 s peak VRAM 1.0 GiB"
   stem="$(basename "$episode")"
   stem="${stem%.*}"
+  [[ -z "$FAKE_EPISODE_JSON" ]] || printf '%s' "$FAKE_EPISODE_JSON" >"$output" # the result JSON, when the test gives one
   [[ "${#presets[@]}" -gt 0 ]] || presets=(fast best) # like the real bench: without --preset an episode runs both
   for preset in "${presets[@]}"; do
     mkdir -p "${output%.json}-$preset"
@@ -238,6 +240,26 @@ def test_the_two_seam_excerpts_are_cut_at_the_seams_of_the_default_parts_and_lis
         assert (tmp_path / "repo" / path).is_file()
     assert str(tmp_path) not in done.stdout  # no absolute path in what the founder pastes
     assert not [line for line in (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines() if "ff" in line.split()[0]]
+
+
+def test_the_second_excerpt_is_cut_at_the_worst_background_seam_of_the_episode_json_and_the_note_names_it(tmp_path):
+    seams = [{"seam_s": 0.0, "disagreement_db": db, "max_abs_diff": 0.1} for db in (-30.0, -40.0, -20.0, -35.0)]
+    report = json.dumps({"total": {"separation": {"seams": {"voice": [], "background": seams}}}})
+
+    done = run_script(tmp_path, "--episode", "episode.mkv", duration=1200.0, FAKE_EPISODE_JSON=report)
+
+    assert done.returncode == 0, done.stderr
+    assert [path.name for path in excerpt_files(tmp_path)] == ["episode.background_seam1.wav", "episode.background_seam3.wav"]
+    assert "(seam 3 at 887.500 s, excerpt from 877.500 s)" in done.stdout
+    assert "Note: The second seam excerpt is at seam 3, the seam with the largest background disagreement of the parts (-20.0 dB" in done.stdout
+
+
+def test_an_episode_json_without_seam_figures_keeps_the_second_seam_and_adds_no_note(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", duration=1200.0, FAKE_EPISODE_JSON='{"total": {}}')
+
+    assert done.returncode == 0, done.stderr
+    assert [path.name for path in excerpt_files(tmp_path)] == ["episode.background_seam1.wav", "episode.background_seam2.wav"]
+    assert "largest background disagreement" not in done.stdout
 
 
 def test_an_episode_with_one_seam_gets_one_excerpt_and_a_note(tmp_path):

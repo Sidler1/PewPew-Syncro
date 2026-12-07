@@ -1,13 +1,17 @@
-"""Listening excerpts of a background stem around its first part seams; used by scripts/bench-separation.sh.
+"""Listening excerpts of a background stem around its part seams; used by scripts/bench-separation.sh.
 
-`python -m pewpew_syncro.benchmarks.seam_excerpts STEM OUTDIR NAME` reads the length of the stem from its WAV header
-(`separation_worker.wav_seconds`), takes the seam positions from `separation_seams.seam_positions` with the worker's
-own part and overlap defaults and cuts a 20 s excerpt centred on each of the first two seams, as
-`OUTDIR/NAME.background_seam<N>.wav`. The excerpt is sliced in Python from the WAV, with the stem's own sample format,
-so neither ffmpeg nor ffprobe is needed. It prints tab-separated lines the script turns into its listing and notes:
+`python -m pewpew_syncro.benchmarks.seam_excerpts STEM OUTDIR NAME [--report EPISODE.json]` reads the length of the stem
+from its WAV header (`separation_worker.wav_seconds`), takes the seam positions from `separation_seams.seam_positions`
+with the worker's own part and overlap defaults and cuts a 20 s excerpt centred on the first seam and on a second seam,
+as `OUTDIR/NAME.background_seam<N>.wav` (N = the 1-based number of the seam). The second seam is the second one, or, when
+the episode result JSON of `--report` has the per-seam figures of the background stem (`total.separation.seams.background`,
+one per seam), the seam with the largest `disagreement_db` after the first (equal values: the earliest). The excerpt is
+sliced in Python from the WAV, with the stem's own sample format, so neither ffmpeg nor ffprobe is needed. It prints
+tab-separated lines the script turns into its listing and notes:
 
     info  <stem seconds>  <number of seams>  <part seconds>  <overlap seconds>
     cut   <number>  <seam seconds>  <excerpt start seconds>  <excerpt path>
+    worst <seam number of the second excerpt>  <its disagreement in dB>     (only when the figures chose it)
     error <message>
 
 The exit code is 0 when the stem could be read, whatever the number of seams, and 1 after an `error` line.
@@ -16,6 +20,7 @@ The exit code is 0 when the stem could be read, whatever the number of seams, an
 from __future__ import annotations
 
 import argparse
+import json
 import struct
 import sys
 from pathlib import Path
@@ -82,16 +87,50 @@ def write_excerpt(source: Path, target: Path, start: float, length: float = EXCE
     target.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
 
 
-def cut_seam_excerpts(stem: Path, out_dir: Path, name: str) -> tuple[float, list[float], list[tuple[int, float, float, Path]]]:
-    """Cut the excerpts of the first two seams of `stem`.
+def usable_background_seams(seams: list[float], background: object) -> list[dict[str, float]] | None:
+    """The background seam figures of the run (`SeparationStats.seams["background"]`) when they fit the seams of `seams`.
 
-    Returns the length of the stem in seconds, all its seam positions and, per excerpt, its number, the seam, the start
-    of the excerpt and its path.
+    Usable means a list with one dict per seam, in order, each with a number under `disagreement_db`; anything else
+    (no figures, an older run, other part sizes than the defaults) gives None.
+    """
+    if not isinstance(background, list) or len(background) != len(seams):
+        return None
+    for entry in background:
+        value = entry.get("disagreement_db") if isinstance(entry, dict) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+    return background
+
+
+def choose_seams(seams: list[float], background: object = None) -> list[int]:
+    """The 0-based indexes of the seams whose excerpts are cut, in order.
+
+    The first excerpt is always the first seam. The second is the seam with the largest background `disagreement_db`
+    (equal values: the earliest) among the others, so it never repeats the first; without usable figures it is the
+    second seam, as before.
+    """
+    chosen = list(range(min(len(seams), EXCERPT_COUNT)))
+    figures = usable_background_seams(seams, background)
+    if figures is not None and len(seams) >= 2:  # EXCERPT_COUNT is 2: the first seam and one more
+        worst = max(range(1, len(seams)), key=lambda index: figures[index]["disagreement_db"])  # the first of equals
+        chosen = [0, worst]
+    return chosen
+
+
+def cut_seam_excerpts(
+    stem: Path, out_dir: Path, name: str, background: object = None
+) -> tuple[float, list[float], list[tuple[int, float, float, Path]]]:
+    """Cut the excerpts of the first seam of `stem` and of its worst background seam (the second seam without figures).
+
+    `background` is the list of per-seam figures of the background stem (see `choose_seams`). Returns the length of the
+    stem in seconds, all its seam positions and, per excerpt, the number of its seam (1-based, also in the file name
+    `<name>.background_seam<N>.wav`), the seam, the start of the excerpt and its path.
     """
     duration = wav_seconds(stem)
     seams = seam_positions(duration, PART_SECONDS, OVERLAP_SECONDS)
     cuts: list[tuple[int, float, float, Path]] = []
-    for number, seam in enumerate(seams[:EXCERPT_COUNT], 1):
+    for index in choose_seams(seams, background):
+        number, seam = index + 1, seams[index]
         start = excerpt_start(seam, duration)
         target = out_dir / f"{name}.background_seam{number}.wav"
         write_excerpt(stem, target, start)
@@ -99,20 +138,35 @@ def cut_seam_excerpts(stem: Path, out_dir: Path, name: str) -> tuple[float, list
     return duration, seams, cuts
 
 
+def read_background_seams(report: Path) -> object:
+    """The background seam figures of the episode result JSON (`total.separation.seams.background`); None if unreadable."""
+    try:
+        return json.loads(report.read_text(encoding="utf-8"))["total"]["separation"]["seams"]["background"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("stem", type=Path, help="the background stem (WAV)")
     parser.add_argument("out_dir", type=Path, help="folder of the excerpts")
     parser.add_argument("name", help="name the excerpt files start with")
+    parser.add_argument(
+        "--report", type=Path, help="result JSON of the episode run: its background seam figures choose the second seam"
+    )
     args = parser.parse_args(argv)
+    background = None if args.report is None else read_background_seams(args.report)
     try:
-        duration, seams, cuts = cut_seam_excerpts(args.stem, args.out_dir, args.name)
+        duration, seams, cuts = cut_seam_excerpts(args.stem, args.out_dir, args.name, background)
     except (SeparationError, OSError, ValueError) as err:
         print(f"error\t{err}")
         return 1
     print(f"info\t{duration:.3f}\t{len(seams)}\t{PART_SECONDS:g}\t{OVERLAP_SECONDS:g}")
     for number, seam, start, target in cuts:
         print(f"cut\t{number}\t{seam:.3f}\t{start:.3f}\t{target}")
+    figures = usable_background_seams(seams, background)
+    if figures is not None and len(cuts) == EXCERPT_COUNT:
+        print(f"worst\t{cuts[-1][0]}\t{figures[cuts[-1][0] - 1]['disagreement_db']:.1f}")
     return 0
 
 

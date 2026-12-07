@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 import soundfile as sf
@@ -103,6 +105,133 @@ def test_a_stem_with_more_than_two_seams_gets_two_excerpts(tmp_path):
     _, seams, cuts = cut_seam_excerpts(tmp_path / "stem.wav", tmp_path / "out", "episode")
 
     assert len(seams) == 3 and len(cuts) == 2
+
+
+# --- the second excerpt at the worst background seam ---------------------------------------------------------------
+
+FOUR_SEAMS = 1200.0  # seams at 297.5, 592.5, 887.5 and 1182.5 s
+
+
+def figures(*decibels):
+    return [{"seam_s": 0.0, "disagreement_db": db, "max_abs_diff": 0.1} for db in decibels]
+
+
+def chosen_numbers(tmp_path, seconds, background):
+    write_stem(tmp_path / "stem.wav", seconds)
+    _, _, cuts = cut_seam_excerpts(tmp_path / "stem.wav", tmp_path / "out", "episode", background)
+    return [(number, start, path.name) for number, _, start, path in cuts]
+
+
+def test_the_second_excerpt_is_cut_at_the_seam_with_the_largest_background_disagreement(tmp_path):
+    cuts = chosen_numbers(tmp_path, FOUR_SEAMS, figures(-30.0, -40.0, -20.0, -35.0))
+
+    # The first excerpt is the first seam as before; the second is seam 3 (887.5 s, -20 dB), named after its seam.
+    assert cuts == [(1, 287.5, "episode.background_seam1.wav"), (3, 877.5, "episode.background_seam3.wav")]
+
+
+def test_the_written_second_excerpt_holds_the_samples_around_the_chosen_seam(tmp_path):
+    chosen_numbers(tmp_path, FOUR_SEAMS, figures(-30.0, -40.0, -20.0, -35.0))
+
+    data, _ = sf.read(tmp_path / "out" / "episode.background_seam3.wav", dtype="float32")
+    assert len(data) == 20 * RATE and data[0] == 877.5 * RATE
+    assert not (tmp_path / "out" / "episode.background_seam2.wav").exists()
+
+
+def test_equal_largest_values_give_the_earliest_seam(tmp_path):
+    cuts = chosen_numbers(tmp_path, FOUR_SEAMS, figures(-30.0, -25.0, -40.0, -25.0))
+
+    assert [number for number, *_ in cuts] == [1, 2]
+
+
+def test_when_the_worst_seam_is_the_first_the_next_largest_is_taken(tmp_path):
+    cuts = chosen_numbers(tmp_path, FOUR_SEAMS, figures(-10.0, -30.0, -20.0, -40.0))
+
+    assert [number for number, *_ in cuts] == [1, 3]  # not 1 and 1: seam 3 is the largest of the others
+
+
+def test_when_the_first_seam_ties_with_the_worst_the_second_excerpt_is_still_another_seam(tmp_path):
+    cuts = chosen_numbers(tmp_path, FOUR_SEAMS, figures(-20.0, -20.0, -20.0, -20.0))
+
+    assert [number for number, *_ in cuts] == [1, 2]
+
+
+def test_a_stem_with_two_seams_gets_both_whatever_the_figures(tmp_path):
+    cuts = chosen_numbers(tmp_path, 700.0, figures(-10.0, -30.0))
+
+    assert [(number, start) for number, start, _ in cuts] == [(1, 287.5), (2, 582.5)]
+
+
+def test_a_stem_with_one_seam_gets_one_excerpt_with_figures(tmp_path):
+    cuts = chosen_numbers(tmp_path, 400.0, figures(-10.0))
+
+    assert [number for number, *_ in cuts] == [1]
+
+
+@pytest.mark.parametrize(
+    "background",
+    [
+        None,
+        [],
+        figures(-30.0, -40.0),  # two figures for four seams: other part sizes than the defaults
+        figures(-30.0, -40.0, -20.0, -35.0, -10.0),
+        [{"seam_s": 1.0}] * 4,  # an older run without disagreement_db
+        [{"disagreement_db": "a"}] * 4,
+        [{"disagreement_db": True}] * 4,
+        ["x"] * 4,
+        {"voice": []},
+        "none",
+    ],
+    ids=["none", "empty", "too-few", "too-many", "no-db", "text", "bool", "not-dicts", "dict", "string"],
+)
+def test_without_usable_figures_the_choice_is_the_first_two_seams_as_before(tmp_path, background):
+    cuts = chosen_numbers(tmp_path, FOUR_SEAMS, background)
+
+    assert cuts == [(1, 287.5, "episode.background_seam1.wav"), (2, 582.5, "episode.background_seam2.wav")]
+
+
+def test_the_fallback_cuts_exactly_what_the_call_without_figures_cut(tmp_path):
+    write_stem(tmp_path / "stem.wav", FOUR_SEAMS)
+    before = cut_seam_excerpts(tmp_path / "stem.wav", tmp_path / "before", "episode")
+    after = cut_seam_excerpts(tmp_path / "stem.wav", tmp_path / "after", "episode", None)
+
+    assert before[:2] == after[:2]
+    assert [cut[:3] for cut in before[2]] == [cut[:3] for cut in after[2]]
+    for (*_, old), (*_, new) in zip(before[2], after[2], strict=True):
+        assert old.read_bytes() == new.read_bytes()
+
+
+def write_report(path, background):
+    path.write_text(json.dumps({"total": {"separation": {"seams": {"voice": [], "background": background}}}}), encoding="utf-8")
+
+
+def test_main_with_a_report_cuts_the_worst_seam_and_prints_a_worst_line(tmp_path, capsys):
+    write_stem(tmp_path / "stem.wav", FOUR_SEAMS)
+    write_report(tmp_path / "episode.json", figures(-30.0, -40.0, -20.04, -35.0))
+
+    code = main([str(tmp_path / "stem.wav"), str(tmp_path / "out"), "episode", "--report", str(tmp_path / "episode.json")])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert lines[0] == "info\t1200.000\t4\t300\t5"
+    assert lines[1] == f"cut\t1\t297.500\t287.500\t{tmp_path / 'out' / 'episode.background_seam1.wav'}"
+    assert lines[2] == f"cut\t3\t887.500\t877.500\t{tmp_path / 'out' / 'episode.background_seam3.wav'}"
+    assert lines[3:] == ["worst\t3\t-20.0"]
+
+
+@pytest.mark.parametrize("report", ["missing", "garbled", "no-seams"])
+def test_main_with_an_unusable_report_falls_back_to_the_second_seam(tmp_path, capsys, report):
+    write_stem(tmp_path / "stem.wav", FOUR_SEAMS)
+    path = tmp_path / "episode.json"
+    if report == "garbled":
+        path.write_text("{not json", encoding="utf-8")
+    elif report == "no-seams":
+        path.write_text(json.dumps({"total": {"separation": {"wall_seconds": 5.0}}}), encoding="utf-8")
+
+    code = main([str(tmp_path / "stem.wav"), str(tmp_path / "out"), "episode", "--report", str(path)])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert [line.split("\t")[:2] for line in lines[1:]] == [["cut", "1"], ["cut", "2"]]  # no worst line
 
 
 def test_main_prints_the_info_and_cut_lines_the_script_reads(tmp_path, capsys):
