@@ -85,6 +85,60 @@ def _stem_metrics(
     }
 
 
+QUALITY_CUES_LABEL = "cues: own ASR transcript, not a reference"
+QUALITY_VAD_NOTE = "lines the VAD dropped count as outside the cues, which raises leakage_floor"
+
+
+def quality_not_computed(reason: str) -> dict[str, Any]:
+    """The `separation_quality` field of an episode whose metrics could not be computed, with the reason."""
+    return {
+        "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": reason,
+        "audio_seconds": None, "cues": None, "cue_seconds": None, **dict.fromkeys(SEPARATION_METRICS),
+    }
+
+
+def episode_quality(video: Path, config: Config, context: PipelineContext) -> dict[str, Any]:
+    """The five stem metrics of an episode run, judged against the pipeline's own ASR segments as cues.
+
+    The stems are those the separation step wrote (`config.background_path`, `config.voice_path`); the mix is the
+    track extracted again, as in `separate_clip`. It runs on the CPU after the pipeline, so the runtime and the memory
+    of the steps are not touched. A missing stem or mix, no segment or any error gives `quality_not_computed`.
+    """
+    import soundfile
+
+    cues = separation_metrics.merge_intervals(((s.start, s.end) for s in context.segments), float("inf"))
+    if not cues:
+        return quality_not_computed("the ASR transcript has no segments, so there are no cues")
+    for kind, path in (("voice", config.voice_path), ("background", config.background_path)):
+        if not path.is_file():
+            return quality_not_computed(f"the {kind} stem is missing")
+    try:
+        with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
+            mix_path = Path(scratch) / "mix.wav"
+            try:
+                extract_track(check_ffmpeg(), video, mix_path, config.source_lang)
+                mix, rate = soundfile.read(str(mix_path), dtype="float32", always_2d=True)
+            except Exception as err:  # noqa: BLE001, bench-only: the metrics must never fail the episode
+                return quality_not_computed(f"the audio track could not be extracted again ({type(err).__name__})")
+        stems = {}
+        for kind, path in (("voice", config.voice_path), ("background", config.background_path)):
+            stems[kind], stem_rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+            if stem_rate != rate:
+                return quality_not_computed(f"the {kind} stem has {stem_rate} Hz, the extracted track {rate} Hz")
+        duration = len(mix) / rate
+        cues = separation_metrics.merge_intervals(cues, duration)
+        if not cues:
+            return quality_not_computed("the ASR segments lie outside the audio, so there are no cues")
+        metrics = _stem_metrics(stems["background"], stems["voice"], mix, rate, cues, duration)
+    except Exception as err:  # noqa: BLE001, bench-only: the metrics must never fail the episode
+        return quality_not_computed(f"the metrics failed ({type(err).__name__})")
+    return {
+        "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": None,
+        "audio_seconds": round(duration, 3), "cues": len(cues), "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
+        **metrics,
+    }
+
+
 def seam_excerpt_offset(seam: float, duration: float) -> float:
     """Start of the 20 s excerpt centred on `seam`, kept inside the clip."""
     return max(0.0, min(seam - EXCERPT_SECONDS / 2, duration - EXCERPT_SECONDS))

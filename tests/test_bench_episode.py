@@ -4,14 +4,27 @@ import wave
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
+import soundfile
 from test_bench import fake_meter, offload_meter
 
 from pewpew_syncro import pipeline as pipeline_module
 from pewpew_syncro import tools
-from pewpew_syncro.benchmarks import bench, report_common
+from pewpew_syncro.benchmarks import (
+    bench,
+    report_common,
+    separation_bench,
+    separation_metrics,
+)
+from pewpew_syncro.config import Config
 from pewpew_syncro.steps import asr, ffmpeg, sections, translate
-from pewpew_syncro.steps.base import DecodeCounts, Segment, TranslateStats
+from pewpew_syncro.steps.base import (
+    DecodeCounts,
+    PipelineContext,
+    Segment,
+    TranslateStats,
+)
 
 STEPS = ["extract_audio", "transcribe", "write_source_srt", "translate", "write_srt", "mux_subtitles"]
 REFERENCE_KEYS = {"cer", "chrf", "cer_comparable", "timing", "unmatched_cues", "vocalization"}
@@ -371,3 +384,189 @@ def test_the_separation_options_need_an_episode(capsys, flag):
         bench.main(flag)
     assert stopped.value.code == 2
     assert "need --episode" in capsys.readouterr().err
+
+
+# --- separation quality against the own ASR cues ------------------------------------------------------------------
+
+QUALITY_RATE = 1000
+QUALITY_SECONDS = 30
+QUALITY_LABEL = "cues: own ASR transcript, not a reference"
+QUALITY_METRICS = ("voice_leakage", "leakage_floor", "rms_ratio_db", "voice_rms_in_cues_db", "music_effects_loss_db")
+
+
+def quality_mix(seconds=QUALITY_SECONDS):
+    return np.random.default_rng(3).uniform(-1, 1, (seconds * QUALITY_RATE, 2)).astype(np.float32)
+
+
+def write_quality_stems(config, cues, seconds=QUALITY_SECONDS):
+    """The stems of a faked separation: the voice at half the mix, the background quieted by 20 dB inside `cues`."""
+    mix = quality_mix(seconds)
+    background = mix.copy()
+    for start, end in cues:
+        background[start * QUALITY_RATE:end * QUALITY_RATE] *= 0.1
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+    soundfile.write(str(config.voice_path), mix * 0.5, QUALITY_RATE, subtype="FLOAT")
+    soundfile.write(str(config.background_path), background, QUALITY_RATE, subtype="FLOAT")
+
+
+@pytest.fixture
+def quality(tmp_path, monkeypatch):
+    """The mix re-extraction and the VAD judge faked; returns the context builder of a separated episode."""
+
+    def extract(ffmpeg, source, wav, language, start=None, length=None):
+        soundfile.write(str(wav), quality_mix(), QUALITY_RATE, subtype="FLOAT")
+        return 1 / 24
+
+    monkeypatch.setattr(separation_bench, "check_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(separation_bench, "extract_track", extract)
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", lambda signal, rate: [(5.0, 7.0)])
+    config = Config(input_video=tmp_path / "ep01.mp4", output_dir=tmp_path / "stems", separate_voice=True)
+
+    def context(segments):
+        return PipelineContext(config, segments=segments)
+
+    return config, context
+
+
+def test_the_quality_of_the_stems_is_judged_against_the_merged_own_asr_segments(quality):
+    config, context = quality
+    write_quality_stems(config, [(5, 9), (10, 12)])
+    segments = [Segment(5.0, 8.0, "あ"), Segment(7.0, 9.0, "い"), Segment(10.0, 12.0, "う")]
+
+    result = separation_bench.episode_quality(config.input_video, config, context(segments))
+
+    assert result["not_computed"] is None
+    assert (result["cues"], result["cue_seconds"], result["audio_seconds"]) == (2, 6.0, 30.0)
+    assert result["voice_leakage"] == pytest.approx(2 / 6)  # speech in 5-7 s of 6 s of cues
+    assert result["leakage_floor"] == 0.0  # no speech outside the cues
+    assert result["rms_ratio_db"] == pytest.approx(-20.0, abs=0.01)  # background at 0.1 inside the cues
+    assert result["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)  # voice at 0.5 of the mix
+    assert result["music_effects_loss_db"] == separation_metrics.DB_FLOOR  # background equals the mix outside the cues
+
+
+def test_a_line_the_vad_dropped_counts_as_outside_the_cues_and_raises_the_floor(quality, monkeypatch):
+    config, context = quality
+    write_quality_stems(config, [(5, 9)])
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", lambda signal, rate: [(10.0, 12.0)])
+
+    result = separation_bench.episode_quality(config.input_video, config, context([Segment(5.0, 9.0, "あ")]))
+
+    assert result["leakage_floor"] == pytest.approx(2 / 26)  # 2 s of speech in the 26 s outside the one cue
+    assert result["voice_leakage"] == 0.0
+
+
+def test_the_result_names_the_cues_and_the_vad_note(quality):
+    config, context = quality
+    write_quality_stems(config, [(5, 9)])
+
+    result = separation_bench.episode_quality(config.input_video, config, context([Segment(5.0, 9.0, "あ")]))
+
+    assert result["cues_label"] == QUALITY_LABEL
+    assert "VAD dropped" in result["vad_note"] and "leakage_floor" in result["vad_note"]
+
+
+def test_no_asr_segments_give_not_computed_without_a_crash(quality):
+    config, context = quality
+    write_quality_stems(config, [])
+
+    result = separation_bench.episode_quality(config.input_video, config, context([]))
+
+    assert "no segments" in result["not_computed"]
+    assert all(result[key] is None for key in QUALITY_METRICS)
+    assert result["cues_label"] == QUALITY_LABEL
+
+
+@pytest.mark.parametrize("kind", ["voice", "background"])
+def test_a_missing_stem_gives_not_computed_naming_it(quality, kind):
+    config, context = quality
+    write_quality_stems(config, [(5, 9)])
+    getattr(config, f"{kind}_path").unlink()
+
+    result = separation_bench.episode_quality(config.input_video, config, context([Segment(5.0, 9.0, "あ")]))
+
+    assert result["not_computed"] == f"the {kind} stem is missing"
+    assert all(result[key] is None for key in QUALITY_METRICS)
+
+
+def test_an_unreadable_stem_or_a_failing_extraction_gives_not_computed(quality, monkeypatch):
+    config, context = quality
+    write_quality_stems(config, [(5, 9)])
+    segments = [Segment(5.0, 9.0, "あ")]
+    config.voice_path.write_bytes(b"not a wav")
+    assert "failed" in separation_bench.episode_quality(config.input_video, config, context(segments))["not_computed"]
+
+    def broken(*args, **kwargs):
+        raise RuntimeError(f"ffmpeg failed on {config.input_video}")
+
+    monkeypatch.setattr(separation_bench, "extract_track", broken)
+    result = separation_bench.episode_quality(config.input_video, config, context(segments))
+    assert "extracted again" in result["not_computed"] and str(config.input_video) not in result["not_computed"]
+
+
+@pytest.fixture
+def separated(episode, tmp_path, monkeypatch, quality):
+    """The episode fixture with a separation step that writes real stems; its ASR segment is 1-4 s of 10 s."""
+    from pewpew_syncro import separation
+
+    def run(self, context):
+        config = context.config
+        write_quality_stems(config, [(1, 4)], seconds=10)
+        return replace(context, artifacts={"voice": config.voice_path, "background": config.background_path})
+
+    def extract(ffmpeg, source, wav, language, start=None, length=None):
+        soundfile.write(str(wav), quality_mix(10), QUALITY_RATE, subtype="FLOAT")
+        return 1 / 24
+
+    monkeypatch.setattr(pipeline_module, "check_separation", lambda config: None)
+    monkeypatch.setattr(separation.SeparateVoice, "run", run)
+    monkeypatch.setattr(separation_bench, "extract_track", extract)
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", lambda signal, rate: [(1.0, 2.0)])
+    return episode
+
+
+def test_the_block_and_the_json_of_a_separated_episode_have_the_five_metrics_with_the_label(separated, capsys):
+    code, out = run_episode(separated, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0
+    (report,) = reports_in(out)
+    for section in (report["total"], report["clips"]["ep01"]):
+        found = section["separation_quality"]
+        assert found["not_computed"] is None and found["cues_label"] == QUALITY_LABEL
+        assert (found["cues"], found["cue_seconds"]) == (1, 3.0)
+        assert found["voice_leakage"] == pytest.approx(1 / 3)
+        assert found["leakage_floor"] == 0.0
+        assert found["rms_ratio_db"] == pytest.approx(-20.0, abs=0.01)
+        assert found["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+        assert found["music_effects_loss_db"] == separation_metrics.DB_FLOOR
+    saved = json.loads((separated.parent / "out.json").read_text(encoding="utf-8"))
+    assert saved["total"]["separation_quality"] == report["total"]["separation_quality"]
+    assert f"separation quality ({QUALITY_LABEL}" in out
+    assert "lines the VAD dropped count as outside the cues" in out
+    rows = [line.split() for line in out.splitlines()]
+    header = next(i for i, row in enumerate(rows) if row[:3] == ["clip", "cues", "cue"])
+    assert rows[header][4:] == list(QUALITY_METRICS)
+    assert rows[header + 1] == ["ep01", "1", "3.0", "0.333", "0.000", "-20.0", "-6.0", "-120.0"]
+
+
+def test_an_episode_whose_stems_cannot_be_judged_is_reported_as_not_computed_and_still_succeeds(separated, capsys, monkeypatch):
+    from pewpew_syncro import separation
+
+    def run(self, context):  # no stem on disk
+        return context
+
+    monkeypatch.setattr(separation.SeparateVoice, "run", run)
+    code, out = run_episode(separated, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0 and "status: ok" in out
+    (report,) = reports_in(out)
+    assert report["total"]["separation_quality"]["not_computed"] == "the voice stem is missing"
+    assert "separation quality ep01: not computed: the voice stem is missing" in out
+    assert f"separation quality ({QUALITY_LABEL}" in out
+
+
+def test_there_is_no_separation_quality_without_separate_voice(episode, capsys):
+    code, out = run_episode(episode, capsys, "--preset", "fast")
+
+    assert code == 0
+    (report,) = reports_in(out)
+    assert "separation_quality" not in keys_of(report) and "separation quality" not in out
