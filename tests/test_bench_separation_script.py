@@ -1,8 +1,10 @@
-"""scripts/bench-separation.sh with fake `uv`, `pewpew-syncro-bench`, `ffmpeg` and `ffprobe` on the PATH.
+"""scripts/bench-separation.sh with fake `uv` and `pewpew-syncro-bench` on a PATH without ffmpeg and ffprobe.
 
-The fakes stand at the process boundary only: they log their arguments and write the files the real tools would.
-The seam positions come from the real helper (the fake `uv run python` runs the test's own interpreter), the expected
-values are those of the worker's defaults (parts of 300 s, 5 s overlap: a seam every 295 s, 2.5 s into the overlap).
+The fakes stand at the process boundary only: they log their arguments and write the files the real tools would; the
+fake episode bench writes a real (low sample rate) WAV background stem. The PATH holds only the fakes and the basic
+tools bash and the script need, so a call of a system ffmpeg or ffprobe would fail. The excerpts are cut by the real
+helper (the fake `uv run python` runs the test's own interpreter); the expected values are those of the worker's
+defaults (parts of 300 s, 5 s overlap: a seam every 295 s, 2.5 s into the overlap).
 """
 
 from __future__ import annotations
@@ -14,7 +16,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "bench-separation.sh"
 BASH = shutil.which("bash")
@@ -55,7 +59,7 @@ if [[ -n "$episode" ]]; then
   stem="${stem%.*}"
   for preset in fast best; do
     mkdir -p "${output%.json}-$preset"
-    [[ -n "$FAKE_NO_STEM" ]] || echo wav >"${output%.json}-$preset/$stem.ja.background.wav"
+    [[ -n "$FAKE_NO_STEM" ]] || cat "$FAKE_STEM" >"${output%.json}-$preset/$stem.ja.background.wav"
   done
   exit "${FAKE_EPISODE_EXIT:-0}"
 fi
@@ -64,18 +68,31 @@ echo "Results: $output"
 exit "${FAKE_CLIP_EXIT:-0}"
 """
 
-FAKE_FFPROBE = """#!/usr/bin/env bash
-echo "ffprobe $*" >>"$CALLS"
-echo "$FAKE_DURATION"
-"""
-
-FAKE_FFMPEG = """#!/usr/bin/env bash
-echo "ffmpeg $*" >>"$CALLS"
-echo cut >"${@: -1}"
-"""
+RATE = 100  # samples per second of the fake stem: small files, the arithmetic does not depend on the rate
+BASIC_TOOLS = ("bash", "env", "date", "mkdir", "basename", "cat")
 
 
-def run_script(tmp_path: Path, *args: str, duration: str = "700.0", **env: str) -> subprocess.CompletedProcess[str]:
+def write_stem(path: Path, seconds: float) -> None:
+    """A mono float WAV of `seconds` whose sample N has the value N, so an excerpt shows where it starts."""
+    sf.write(path, np.arange(round(seconds * RATE), dtype=np.float32), RATE, subtype="FLOAT")
+
+
+def sanitized_path(directory: Path) -> str:
+    """A PATH of the fakes and links to the basic tools only; it has no ffmpeg, ffprobe or other media tool."""
+    tools = directory / "tools"
+    tools.mkdir()
+    for name in BASIC_TOOLS:
+        found = shutil.which(name)
+        assert found, f"{name} is needed by the script"
+        (tools / name).symlink_to(found)
+    path = f"{directory / 'bin'}{os.pathsep}{tools}"
+    assert shutil.which("ffmpeg", path=path) is None and shutil.which("ffprobe", path=path) is None
+    return path
+
+
+def run_script(
+    tmp_path: Path, *args: str, duration: float = 700.0, garbage_stem: bool = False, **env: str
+) -> subprocess.CompletedProcess[str]:
     """Run a copy of the script in a fake repository root; returns the finished process."""
     root = tmp_path / "repo"
     (root / "scripts").mkdir(parents=True)
@@ -84,19 +101,22 @@ def run_script(tmp_path: Path, *args: str, duration: str = "700.0", **env: str) 
     (root / "episode.mkv").write_bytes(b"video")
     fakes = tmp_path / "bin"
     fakes.mkdir()
-    for name, text in {
-        "uv": FAKE_UV, "pewpew-syncro-bench": FAKE_BENCH, "ffprobe": FAKE_FFPROBE, "ffmpeg": FAKE_FFMPEG,
-    }.items():
+    for name, text in {"uv": FAKE_UV, "pewpew-syncro-bench": FAKE_BENCH}.items():
         (fakes / name).write_text(text, encoding="utf-8")
         (fakes / name).chmod(0o755)
+    stem = tmp_path / "fake-stem.wav"
+    if garbage_stem:
+        stem.write_bytes(b"this is not a wav file")
+    else:
+        write_stem(stem, duration)
     calls = tmp_path / "calls.log"
     calls.write_text("", encoding="utf-8")
     environment = {
-        "PATH": f"{fakes}{os.pathsep}/usr/bin{os.pathsep}/bin",
+        "PATH": sanitized_path(tmp_path),
         "HOME": str(tmp_path / "home"),
         "CALLS": str(calls),
         "FAKE_PYTHON": sys.executable,
-        "FAKE_DURATION": duration,
+        "FAKE_STEM": str(stem),
         "SEPARATION_EXTRA": "cpu",
         "SKIP_FETCH": "1",
         **env,
@@ -120,7 +140,7 @@ def test_without_episode_there_is_no_episode_run_and_the_output_is_the_clip_bloc
     assert len(bench) == 1 and "--separation" in bench[0] and "--episode" not in bench[0]
     assert "--clips humanity-balloons-1937" in bench[0]
     assert "CLIP BLOCK" in done.stdout and "EPISODE" not in done.stdout and "Episode" not in done.stdout
-    assert calls_of(tmp_path, "ffmpeg") == [] and calls_of(tmp_path, "ffprobe") == []
+    assert excerpt_files(tmp_path) == []
     assert "== 4/4 pewpew-syncro-bench --separation" in done.stderr and "5/5" not in done.stderr
     assert done.stdout.rstrip().endswith("Result JSON: " + re.search(r"Result JSON: (\S+)", done.stdout).group(1))
 
@@ -142,46 +162,71 @@ def test_with_episode_the_episode_run_has_separate_voice_and_the_same_extra_and_
     assert "CLIP BLOCK" in saved.read_text(encoding="utf-8") and "EPISODE BLOCK" in saved.read_text(encoding="utf-8")
 
 
+def excerpt_files(tmp_path: Path) -> list[Path]:
+    folder = tmp_path / "repo" / "benchmarks" / "results" / "separation"
+    return sorted(folder.glob("*/excerpts/episode.background_seam*.wav"))
+
+
+def test_the_test_path_has_no_system_ffmpeg_or_ffprobe(tmp_path):
+    path = sanitized_path(tmp_path)
+
+    assert shutil.which("ffmpeg", path=path) is None and shutil.which("ffprobe", path=path) is None
+
+
 def test_the_two_seam_excerpts_are_cut_at_the_seams_of_the_default_parts_and_listed_relative(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv", duration="700.0")
+    done = run_script(tmp_path, "--episode", "episode.mkv", duration=700.0)
 
     assert done.returncode == 0, done.stderr
-    cuts = calls_of(tmp_path, "ffmpeg")
-    assert len(cuts) == 2
+    first, second = excerpt_files(tmp_path)
+    assert (first.name, second.name) == ("episode.background_seam1.wav", "episode.background_seam2.wav")
     # Seams at 297.5 s and 592.5 s (a part every 295 s, crossfaded in the last 5 s): the 20 s start 10 s before them.
-    assert " -ss 287.500 -t 20 " in cuts[0] and " -ss 582.500 -t 20 " in cuts[1]
-    assert "episode-best/episode.ja.background.wav" in cuts[0]
-    assert "episode.background_seam1.wav" in cuts[0] and "episode.background_seam2.wav" in cuts[1]
+    for path, start in ((first, 287.5), (second, 582.5)):
+        data, rate = sf.read(path, dtype="float32")
+        assert sf.info(path).subtype == "FLOAT" and rate == RATE
+        assert len(data) == 20 * RATE  # 20 s
+        assert data[0] == start * RATE and data[-1] == start * RATE + 20 * RATE - 1  # the stem's samples, in order
     listing = re.findall(r"^  (benchmarks/results/separation/\S+/excerpts/episode\.background_seam\d\.wav) \((.*)\)$", done.stdout, re.MULTILINE)
     assert [text for _, text in listing] == ["seam 1 at 297.500 s, excerpt from 287.500 s", "seam 2 at 592.500 s, excerpt from 582.500 s"]
     for path, _ in listing:
         assert (tmp_path / "repo" / path).is_file()
     assert str(tmp_path) not in done.stdout  # no absolute path in what the founder pastes
+    assert not [line for line in (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines() if "ff" in line.split()[0]]
 
 
 def test_an_episode_with_one_seam_gets_one_excerpt_and_a_note(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv", duration="400.0")
+    done = run_script(tmp_path, "--episode", "episode.mkv", duration=400.0)
 
     assert done.returncode == 0, done.stderr
-    assert len(calls_of(tmp_path, "ffmpeg")) == 1
+    assert [path.name for path in excerpt_files(tmp_path)] == ["episode.background_seam1.wav"]
     assert "only 1 part seam" in done.stdout and "background_seam1.wav" in done.stdout
     assert "background_seam2.wav" not in done.stdout
 
 
 def test_an_episode_that_fits_in_one_part_has_no_seam_excerpt_and_says_so(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv", duration="120.0")
+    done = run_script(tmp_path, "--episode", "episode.mkv", duration=120.0)
 
     assert done.returncode == 0, done.stderr
-    assert calls_of(tmp_path, "ffmpeg") == []
+    assert excerpt_files(tmp_path) == []
     assert "has no part seam" in done.stdout
 
 
 def test_the_excerpt_start_is_kept_inside_the_episode(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv", duration="300.5")
+    done = run_script(tmp_path, "--episode", "episode.mkv", duration=300.5)
 
     assert done.returncode == 0, done.stderr
-    (cut,) = calls_of(tmp_path, "ffmpeg")
-    assert " -ss 280.500 -t 20 " in cut  # 297.5 - 10 would end after the 300.5 s of the episode
+    (path,) = excerpt_files(tmp_path)
+    data, _ = sf.read(path, dtype="float32")
+    assert len(data) == 20 * RATE and data[0] == 280.5 * RATE  # 297.5 - 10 would end after the 300.5 s of the episode
+
+
+def test_an_unreadable_stem_cuts_nothing_and_fails_with_a_note(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", garbage_stem=True)
+
+    assert done.returncode == 1
+    assert excerpt_files(tmp_path) == []
+    assert "CLIP BLOCK" in done.stdout and "EPISODE BLOCK" in done.stdout
+    assert "The seam excerpts could not be cut" in done.stdout
+    assert "Error: the seam excerpts of the episode could not be cut" in done.stderr
 
 
 def test_a_failing_episode_run_still_prints_the_clip_block_and_a_clear_error(tmp_path):
@@ -199,7 +244,7 @@ def test_a_failing_episode_run_without_a_stem_cuts_nothing_and_fails(tmp_path):
 
     assert done.returncode == 1
     assert "CLIP BLOCK" in done.stdout
-    assert calls_of(tmp_path, "ffmpeg") == []
+    assert excerpt_files(tmp_path) == []
     assert "No background stem of the episode was written" in done.stdout
     assert "Error: the episode run exited with 1" in done.stderr
 
