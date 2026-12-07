@@ -65,7 +65,28 @@ The ASR temperature fallback is seeded with a fixed constant, so repeat runs on 
 
 ## VAD on and off: GPU comparison
 
-**No GPU numbers exist yet** for [`--no-vad`](../usage.md#without-vad). The comparison uses the two clips with a [`vocalizations.tsv`](vocalizations.md), `dbz-goku-vs-vegeta` and `priest-of-darkness-fight-1936`. First put the local video of `dbz-goku-vs-vegeta` into `benchmarks/clips/dbz-goku-vs-vegeta/` (a single `.mp4`, `.mkv` or `.webm`), fetch the other clip and the models, and have Ollama running:
+[`--no-vad`](../usage.md#without-vad) against VAD on, run on the RX 9070 on 2026-12-07 (commit `31c6130`, `best`, `transformers`, batch 4, no allocator variable). Blocks: [VAD on](bench_vad-on_20261207.md) and [VAD off](bench_vad-off_20261207.md), both `ok`, both clips run. The comparison uses the two clips with a [`vocalizations.tsv`](vocalizations.md), `dbz-goku-vs-vegeta` and `priest-of-darkness-fight-1936`; the values are those of `TOTAL` (345.3 s of audio).
+
+| | VAD on | VAD off |
+| --- | --- | --- |
+| CER (`dbz-goku-vs-vegeta`; the fight clip is [not comparable](#cer)) | 0.347 | 0.531 |
+| CER of the fight clip (left out of `TOTAL`) | 1.403 | 1.581 |
+| Speech false-drop (`asr`) | 0.227 (5 of 22 lines) | 0.091 (2 of 22) |
+| Vocalization recall (`asr`) | 0.929 | 0.571 |
+| Unmatched cues (`no_vad_span` / `text_unmatched`) | 17 (16 / 1) | 7 (0 / 7) |
+| Mean start / end deviation (s) | 0.86 / 0.56 | 1.36 / 0.79 |
+| Windows decoded (generate attempts, fallback windows) | 18 (5, 0) | 16 (29, 6) |
+| ASR decode, `asr_decode_seconds` (s) | 19.1 | 147.8 |
+| ASR step incl. load, `steps.transcribe` (s) | 63.1 | 162.1 |
+| Peak VRAM ASR (GiB) | 6.00 | 6.61 |
+
+Per clip, the false-drop is 0.188 to 0.125 on `dbz-goku-vs-vegeta` (3 of 16 lines to 2) and 0.333 to 0.000 on the fight clip (2 of 6 to 0). Both references are unchecked machine drafts, so the numbers show agreement with the drafts. The subtitle files of the runs are not committed, so the text behind the CER rise cannot be read here.
+
+- **VAD off finds more speech lines**: 3 of the 5 dropped lines come back, and the 16 `no_vad_span` cues disappear, because every window is decoded. That is the direction the [lost-lines finding](presets.md#findings-and-next-steps) asked for.
+- **It costs accuracy and time**: the `dbz-goku-vs-vegeta` CER rises by 0.184, the vocalization recall falls from 0.929 to 0.571, and the decode takes 7.7 times as long (147.8 s against 19.1 s): Whisper gets 345.3 s of audio instead of 57.0 s of speech spans, with 29 instead of 5 generate attempts and 6 windows retried at temperature > 0.
+- **Decision: the default stays VAD on** ([usage.md](../usage.md#without-vad)). Three recovered lines do not pay for a CER of 0.531 and 7.7 times the decode time. The limits: one preset, two clips, one pass each. On the CPU `ctranslate2` path `--no-vad` was [7 to 9 times faster](vad-sweep.md#reading-these-results) instead, so no speed figure carries over between backends.
+
+Commands of the run. First put the local video of `dbz-goku-vs-vegeta` into `benchmarks/clips/dbz-goku-vs-vegeta/` (a single `.mp4`, `.mkv` or `.webm`), fetch the other clip and the models, and have Ollama running:
 
 ```bash
 uv run --extra rocm pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936   # or --extra rocm-gfx110x, --extra cuda
