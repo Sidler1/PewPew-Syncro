@@ -9,7 +9,7 @@ from test_bench import fake_meter, offload_meter
 
 from pewpew_syncro import pipeline as pipeline_module
 from pewpew_syncro import tools
-from pewpew_syncro.benchmarks import bench
+from pewpew_syncro.benchmarks import bench, report_common
 from pewpew_syncro.steps import asr, ffmpeg, sections, translate
 from pewpew_syncro.steps.base import DecodeCounts, Segment, TranslateStats
 
@@ -188,7 +188,7 @@ def vad_episode(episode, monkeypatch):
     monkeypatch.setattr(translate.Translate, "run", forbidden("translate"))
     monkeypatch.setattr(bench, "benchmark_episode", forbidden("the episode pipeline"))
     monkeypatch.setattr(tools, "ollama_version", forbidden("Ollama"))
-    monkeypatch.setattr(bench, "REPO_ROOT", episode.parent)
+    monkeypatch.setattr(report_common, "REPO_ROOT", episode.parent)
     return episode
 
 

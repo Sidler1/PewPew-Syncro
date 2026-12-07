@@ -267,6 +267,8 @@ A measured grid and the [decision to keep `vad_threshold` at 0.5](vad-sweep.md#d
 
 `--separation` runs the [voice separation](../usage.md#voice-separation) of the pipeline on each clip that has a `ja.srt` and a fetched video: the step's own worker process, with its parts and its runtime and memory figures, not a second implementation. No ASR, VAD run for ASR, translation or Ollama is involved; the speech metrics use Silero on the CPU. It needs the separation environment (`--separation-extra`, default from the installed torch); a missing one fails every clip with the install command. Clips without a `ja.srt` or not fetched are skipped with a reason, as in the other modes.
 
+In the code, `src/pewpew_syncro/benchmarks/separation_bench.py` holds this mode (the excerpts, the seam comparison, `separate_clip`, the result and its report block); `bench.py` parses the arguments and runs it over the clips, and the helpers both share (the block markers, `ClipInput`, `Crash`, `format_table`, `display_path`, `redact_paths`) are in `report_common.py`.
+
 ```bash
 uv run pewpew-syncro-bench --separation --separation-extra rocm --output benchmarks/results/separation.json
 ```
