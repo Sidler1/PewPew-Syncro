@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from pewpew_syncro import skip
 from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.library import Library
+from pewpew_syncro.separation import SeparationError
 from pewpew_syncro.steps.translate import LANGUAGE_NAMES
 from pewpew_syncro.web.jobs import LIBRARY_NAME, JobQueue, JobStatus
 
@@ -29,7 +30,9 @@ _ENTRY_PATH = re.compile(r"^/api/(glossary|register)/(\d+)$")
 _SUGGESTION_PATH = re.compile(r"^/api/suggestions/(\d+)/(confirm|reject)$")
 # Fields of a library entry; the first two are required.
 _ENTRY_FIELDS = {"glossary": ("ja", "de", "note"), "register": ("name_ja", "name_de", "variants", "notes")}
-_LOOPBACK_NAMES = ("localhost", "127.0.0.1", "::1")
+# Spellings of the boolean query parameter `separate_voice`.
+_BOOLEANS = {"true": True, "1": True, "false": False, "0": False}
+_LOOPBACK_NAMES =("localhost", "127.0.0.1", "::1")
 _WILDCARD_ADDRESSES = ("", "0.0.0.0", "::")
 STOP_WAIT_SECONDS = 5
 MAX_GLOSSARY_BYTES = 1024 * 1024
@@ -334,6 +337,7 @@ class Handler(BaseHTTPRequestHandler):
         glossary = query.get("glossary", [None])[0]
         preset = query.get("preset", [DEFAULT_PRESET])[0]
         series = query.get("series", [""])[0]
+        separate = query.get("separate_voice", ["false"])[0].lower()
         length = self.headers.get("Content-Length", "")
         try:
             ranges = {name: _manual_range(query, name) for name in ("opening", "ending")}
@@ -351,6 +355,8 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, f"Unknown preset; use one of: {', '.join(PRESETS)}.")
         elif series and not series.isdigit():
             self._error(HTTPStatus.BAD_REQUEST, "Unknown series; choose one from the list.")
+        elif separate not in _BOOLEANS:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid separate_voice; use true or false.")
         elif not length.isdigit() or int(length) == 0:
             self._error(HTTPStatus.LENGTH_REQUIRED, "Send the video as the request body.")
         else:
@@ -358,8 +364,13 @@ class Handler(BaseHTTPRequestHandler):
                 job = self.server.jobs.submit(
                     filename, source, target, _Body(self.rfile, int(length)), glossary, preset,
                     int(series) if series else None,
-                    ranges["opening"], ranges["ending"],
+                    ranges["opening"], ranges["ending"], _BOOLEANS[separate],
                 )
+            except SeparationError as err:
+                # The check ran before the upload was read: the message names the install command.
+                self.close_connection = True
+                self._error(HTTPStatus.CONFLICT, str(err))
+                return
             except ValueError as err:
                 self.close_connection = True
                 self._error(HTTPStatus.BAD_REQUEST, str(err))
