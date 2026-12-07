@@ -72,7 +72,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --output benchmarks/results/regression.json` (the command of [presets.md](presets.md#run-on-the-gpu); `--output` gives `regression-fast.json` and `regression-best.json`).
 - **Inputs.** All six clips, **needs dbz** (the baseline has six clips; without it the totals do not compare), models fetched, Ollama with `qwen3.5:9b` and `translategemma:4b`. Compare with the baseline commit's settings: transformers backend, batch 4 (`best`) and 8 (`fast`), no allocator variable.
 - **Docs to update.** `docs/benchmarks/presets.md` (a line under [Baseline Stage 1](presets.md#baseline-stage-1) and the repeat-run note of `:152`), `docs/benchmarks/episode-asr-analysis.md:172` ("comes with the founder's next regular bench run"), the kept blocks `docs/benchmarks/bench_best_<date>.md` and `bench_fast_<date>.md` if it deviates, otherwise a single line "no regression".
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best_20261207.md`](bench_fast_best_20261207.md), status `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best_20261207.md`](bench_fast_best_20261207.md), status `ok`. Verdict (no CER or chrF regression; the block's runtimes are a cold first run, warm blocks compared) is in [presets.md](presets.md#no-regression-check-2026-12-07).
 
 ### `vad-on-off-gpu`
 
