@@ -8,7 +8,7 @@ import pytest
 from test_bench import FakeStep, fake_meter, fake_pipeline, write_clip
 from test_bench_report import SYSTEM, the_block
 
-from pewpew_syncro.benchmarks import bench
+from pewpew_syncro.benchmarks import bench, report_common
 
 
 @pytest.fixture
@@ -92,7 +92,7 @@ def test_crash_message_with_a_home_path_is_shown_with_tilde_in_block_and_json(ho
 
 
 def test_display_path_prefers_the_repo_then_home_else_leaves_the_path(home):
-    assert bench.display_path(bench.REPO_ROOT / "benchmarks" / "results" / "x.json") == "benchmarks/results/x.json"
+    assert bench.display_path(report_common.REPO_ROOT / "benchmarks" / "results" / "x.json") == "benchmarks/results/x.json"
     assert bench.display_path(home / "out" / "x.json") == "~/out/x.json"
     assert bench.display_path(home) == "~"
     assert bench.display_path(Path("/opt/rocm/version")) == "/opt/rocm/version"
@@ -100,5 +100,5 @@ def test_display_path_prefers_the_repo_then_home_else_leaves_the_path(home):
 
 
 def test_redact_paths_replaces_repo_and_home_prefixes_only_at_path_borders(home):
-    text = f"{bench.REPO_ROOT}/src/a.py and {home}/x, {home} but {home}2/y and /opt/z"
+    text = f"{report_common.REPO_ROOT}/src/a.py and {home}/x, {home} but {home}2/y and /opt/z"
     assert bench.redact_paths(text) == f"src/a.py and ~/x, ~ but {home}2/y and /opt/z"

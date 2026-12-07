@@ -26,7 +26,7 @@ from test_separation import (
 )
 
 from pewpew_syncro import fetch, separation, separation_worker
-from pewpew_syncro.benchmarks import bench
+from pewpew_syncro.benchmarks import bench, separation_bench
 from pewpew_syncro.cli import build_parser, config_from_args
 from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_MODELS, Config
 from pewpew_syncro.pipeline import Pipeline
@@ -135,13 +135,13 @@ def test_bench_report_names_a_non_default_model_and_leaves_the_default_report_as
     config = Config(input_video=Path(), separation_extra="cpu")
     system, now = {}, bench.datetime.now(bench.timezone.utc)
 
-    default = bench.build_separation_report(config, {}, {}, {}, now, system)
-    chosen = bench.build_separation_report(replace(config, separation_model="bandit-v2-multi"), {}, {}, {}, now, system)
+    default = separation_bench.build_separation_report(config, {}, {}, {}, now, system)
+    chosen = separation_bench.build_separation_report(replace(config, separation_model="bandit-v2-multi"), {}, {}, {}, now, system)
 
     assert "separation_model" not in default["settings"]
     assert chosen["settings"]["separation_model"] == "bandit-v2-multi"
-    assert "Bandit v2 multi worker" in bench.render_separation_report(chosen)
-    assert "BandIt Plus worker" in bench.render_separation_report(default)
+    assert "Bandit v2 multi worker" in separation_bench.render_separation_report(chosen)
+    assert "BandIt Plus worker" in separation_bench.render_separation_report(default)
 
 
 # --- the worker receives the model only when it is not the default -------------------------------------------------------
