@@ -157,6 +157,37 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 
 **Yes, as measured at its batch size 4, with 1.5 GiB to spare** (8 - 6.46). The largest value of `best` is 6.46 GiB in the ASR step ([batch 4](#batch-size-gpu), Whisper large-v3, device-used, which includes the HIP context and other users of the card); the translation step takes 5.22 GiB (`qwen3.5:9b` in Ollama). Batch 8 does not fit (8.89 GiB). The steps do not add up: the pipeline frees the Whisper model (`release_gpu_memory`) before the translation and unloads the Ollama model after it. Limits of this evidence: the card has 15.9 GiB, so a real 8 GB card was not measured; only 1 beam was run (more beams grow the decoder cache); and the Ollama number depends on the context size it allocates.
 
+### Translation model swap
+
+Each preset with the translation model of the other, to see whether the `best` over `fast` chrF gain comes from the ASR or from the translation. GPU run of 2026-12-07 on commit `31c6130` (RX 9070, Ollama 0.40.21, all six clips, translation context 0, no allocator variable), one run each; blocks [`best` with `translategemma:4b`](bench_swap-best-4b_20261207.md) and [`fast` with `qwen3.5:9b`](bench_swap-fast-9b_20261207.md), both `ok`, no half retry or line fallback. The two unswapped rows are the [no-regression block](bench_fast_best_20261207.md) of the same commit.
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b
+uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b
+```
+
+| ASR | Translation | CER | chrF | Peak VRAM ASR (GiB) | Peak VRAM translation (GiB) |
+| --- | --- | --- | --- | --- | --- |
+| `best` (large-v3) | `qwen3.5:9b` (preset) | 0.345 | 53.3 | 6.65 | 5.22 |
+| `best` (large-v3) | `translategemma:4b` | 0.345 | 50.4 | 6.61 | 2.68 |
+| `fast` (large-v3-turbo) | `translategemma:4b` (preset) | 0.333 | 49.4 | 3.55 | 2.68 |
+| `fast` (large-v3-turbo) | `qwen3.5:9b` | 0.333 | 51.9 | 3.55 | 5.22 |
+
+chrF per clip (the CER is the preset's in both rows, so the ASR output is the same):
+
+| ASR / translation | humanity-balloons-1937 | mr-thank-you-1936 | sisters-gion-1936 | sisters-gion-quiet-1936 |
+| --- | --- | --- | --- | --- |
+| `best` / `qwen3.5:9b` | 42.7 | 46.3 | 47.6 | 36.9 |
+| `best` / `translategemma:4b` | 39.8 | 35.3 | 44.9 | 41.8 |
+| `fast` / `translategemma:4b` | 38.6 | 36.5 | 45.1 | 37.4 |
+| `fast` / `qwen3.5:9b` | 40.8 | 41.5 | 48.1 | 40.2 |
+
+- **Where the gap comes from.** The `TOTAL` chrF gap of `best` over `fast` is 3.9 (53.3 against 49.4). Changing only the translation model is worth +2.9 (with the `best` ASR) and +2.5 (with the `fast` ASR); changing only the ASR model is worth +1.0 (with `translategemma:4b`) and +1.4 (with `qwen3.5:9b`). So about two thirds of the gap (64 to 74%) are the translation model and a third the ASR.
+- **Per clip it is not uniform.** The translation model gains +2.7 to +11.0 on three clips and loses 4.9 on `sisters-gion-quiet-1936` (with the `best` ASR); the ASR model moves a clip between -1.2 and +4.4 with `translategemma:4b`. In this run `best` is 0.5 below `fast` on `sisters-gion-quiet-1936` (the clip with the unreliable reference), where the earlier run had `best` ahead on all four clips.
+- **Spread.** The two preset setups were measured twice on the same code line: `best` 53.2 (baseline) and 53.3, `fast` 48.6 and 49.4. The effects above (1.0 to 2.9) are larger than a spread of 0.1 to 0.8, but each swap is one run on 126 cues against a machine-made reference.
+- **Runtimes are not compared.** The unswapped preset rows come from a cold run (see the [no-regression check](#no-regression-check-2026-12-07)), the swap blocks ran warm. Translation only, warm ([translation-models.md](translation-models.md#measured-on-gpu)): `qwen3.5:9b` 38.2 s and `translategemma:4b` 27.0 s over the six clips.
+- **Decision.** No preset changes. `best` keeps `qwen3.5:9b` (the 4b costs it 2.9 chrF). `fast` keeps `translategemma:4b`, which is what makes it fast and small; `--translation-model qwen3.5:9b` with `--preset fast` buys +2.5 chrF for 2.54 GiB more translation VRAM (5.22 GiB, still under 8 GiB, as the ASR model is freed before) and about 1.4 times the translation time.
+
 ### Pending
 
 **Frozen backlog.** The runs in this list are no longer a prerequisite for Stage 1; the [Baseline Stage 1](#baseline-stage-1) stands without them.
@@ -165,7 +196,7 @@ Anomaly noted in the baseline reports, cause not examined: on `humanity-balloons
 
 - Both presets on an 8 GB card: `uv run --extra rocm pewpew-syncro-bench --preset fast best` on that card. The bench now flags a translation model that Ollama runs partly on the CPU (`offload`, [Ollama CPU offload](bench.md#ollama-cpu-offload)); check that no step is flagged, because the `size_vram` of an offloaded model is below what it needs.
 - More beams and batch 1 on `best` (VRAM headroom): `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1`.
-- Translation model alone (ASR held fixed): `uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b` and `uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b`.
+- Translation model alone (ASR held fixed): **done.** The GPU run of 2026-12-07 ([`best` with `translategemma:4b`](bench_swap-best-4b_20261207.md), [`fast` with `qwen3.5:9b`](bench_swap-fast-9b_20261207.md)) is read in [Translation model swap](#translation-model-swap): about two thirds of the `best` over `fast` chrF gap come from the translation model; the presets do not change.
 - Spread between runs, also to confirm the [batch size choice](#batch-size-gpu): repeat `uv run --extra rocm pewpew-syncro-bench --preset fast best` with `--asr-batch-size 2` and with the preset batch sizes.
 - VAD padding of 200 ms against the default 30 ms: **done, the default stays 30.** The GPU run of 2026-12-07 (`transformers`, all six clips, two passes of each value; blocks [30 pass 1](bench_vad-pad-30-run1_20261207.md), [30 pass 2](bench_vad-pad-30-run2_20261207.md), [200 pass 1](bench_vad-pad-200-run1_20261207.md), [200 pass 2](bench_vad-pad-200-run2_20261207.md)) gave a bench `TOTAL` CER of 0.333 to 0.347 for `fast` (worse, with both mean deviations worse) and 0.345 to 0.313 for `best` (better); the [rule](vad-sweep.md#decision-the-default-stays-vad_pad_ms--30) is not met for the shared default ([figures](vad-sweep.md#gpu-confirmation-200-against-30)). The threshold is [decided](vad-sweep.md#decision-the-default-stays-vad_threshold--05) and needs no run.
 - ctranslate2 backend on an NVIDIA GPU (transcribe time, CER against the span loop and peak VRAM against the 8 GiB bar; all pending). Batch 1 is the span loop; the preset batch size runs the batched path, which drops silence after the batch and applies the other guards only with `--asr-redecode` ([usage.md](../usage.md#batch-size-on-ctranslate2)):
@@ -190,7 +221,7 @@ In priority order, each with its evidence from [bench_result.md](bench_result.md
    - **New `TOTAL` CER:** over the other three fetched clips (`humanity-balloons-1937`, `mr-thank-you-1936`, `sisters-gion-1936`) **at most 0.323, derived and not measured** ([derivation](high-cer-clips.md#action-taken)), against 0.4227 measured over all five fetched clips (CPU int8, `fast`; neither includes `dbz-goku-vs-vegeta`). The fall comes from leaving clips out, not from better recognition.
    - **Not updated:** the `TOTAL` CER values of the earlier runs on this page still include both clips, so do not compare them with the `TOTAL` CER of newer runs. The measured GPU values without the two clips are in the [Baseline Stage 1](#baseline-stage-1).
 4. **Measure on an 8 GB card and with more beams.** Evidence: the verdict above rests on a 15.9 GiB card with 1 beam; use the first two commands of the pending list.
-5. **Separate ASR and translation in the `best` vs `fast` gap.** Evidence: `best` has the better chrF on all four clips (+1.3 to +8.1) but also the better ASR, so the gain cannot be assigned to one model. Use the swapped-model commands of the pending list. Repeat the run once to see the spread (single run now).
+5. **Separate ASR and translation in the `best` vs `fast` gap (done).** Evidence: the 2026-12-03 run had `best` ahead on all four clips (+1.3 to +8.1) with the better ASR and the better translation model at once. The [swap run](#translation-model-swap) of 2026-12-07 splits it: of the 3.9 chrF `TOTAL` gap, 2.5 to 2.9 come from the translation model and 1.0 to 1.4 from the ASR model. The preset-model setups were run twice (baseline and no-regression block): the spread is 0.1 chrF (`best`) and 0.8 (`fast`), below the effect.
 6. **Make the report block easier to read (done).** Evidence: the block said "ROCm 10.1.0" next to HIP 7.14 and had no audio length, so no realtime factor. The bench now labels the system ROCm and prints `audio_s`, `rt_transcribe`, `rt_translate` and `rt_total` per clip and in `TOTAL`, plus a derived `minutes per 24-min episode` line per preset ([Realtime factor](bench.md#realtime-factor)). Nothing left to do except reading them in the next run.
 
 ## Batch size (GPU)
@@ -265,4 +296,4 @@ CPU runs were tried on an Intel Core i5-14600KF (20 threads, 62 GiB RAM, torch 2
 | `best` | pending | pending | pending |
 | `fast` | pending | pending | pending |
 
-The CPU numbers that exist are translations of the `ja.srt` cues (no ASR): [earlier translations as context](translation-context.md) (total chrF is lower with the context), [translation-models.md](translation-models.md) and the [glossary comparison](bench.md#glossary-comparison).
+The CPU numbers that exist are translations of the `ja.srt` cues (no ASR): [earlier translations as context](translation-context.md) (total chrF is lower with the context, also on the [GPU](translation-context.md#gpu-run)), [translation-models.md](translation-models.md) (with the [GPU run](translation-models.md#measured-on-gpu)) and the [glossary comparison](bench.md#glossary-comparison).
