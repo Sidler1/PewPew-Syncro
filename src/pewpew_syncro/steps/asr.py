@@ -434,9 +434,62 @@ def _load_asr(config: Config, device: str) -> Any:
         device=device,
     )
     asr.model.generate = _integer_ids(asr.model.generate)
+    if hasattr(asr.model, "_extract_token_timestamps"):  # only used with word timestamps
+        asr.model._extract_token_timestamps = _guard_token_timestamps(asr.model._extract_token_timestamps)
     if hasattr(asr.model, "_need_fallback"):  # without it the decoding is not counted
         _count_decoding(asr)
     return asr
+
+
+def _guard_token_timestamps(extract: Any) -> Any:
+    """Wrap Whisper's word-timestamp extraction so that a batch it cannot handle never ends the run.
+
+    Whisper's temperature fallback decodes again only the windows of a batch that failed its checks, but
+    hands `num_frames` of the whole batch to the extraction. With fewer retried windows than `num_frames`
+    entries (and different window lengths) transformers repeats `num_frames` zero times and fails with
+    `IndexError` in `_extract_token_timestamps`. For such a batch the window lengths are left out: the
+    timestamps then come from the whole 30 s of cross attention, as without `num_frames`. A batch without
+    any window gets no timestamps. If the extraction fails all the same, the batch gets zero timestamps, so
+    its words stay in one piece instead of being split at gaps. Each case logs its reason; other batches
+    are extracted as transformers does.
+    """
+    import torch
+
+    def sequences_of(outputs: Any) -> Any:
+        return outputs["sequences"] if isinstance(outputs, dict) else outputs.sequences
+
+    def guarded(generate_outputs: Any, alignment_heads: Any, *args: Any, **kwargs: Any) -> Any:
+        sequences = sequences_of(generate_outputs)
+        windows = sequences.shape[0]
+        if windows == 0:
+            log.warning("Word timestamps skipped: the decoding returned no window.")
+            return torch.zeros((0, sequences.shape[-1]), dtype=torch.float32)
+        num_frames = kwargs.get("num_frames", args[1] if len(args) > 1 else None)
+        if num_frames is not None and not isinstance(num_frames, int):
+            lengths = len(num_frames)
+            if lengths == 0 or lengths > windows or windows % lengths:
+                log.warning(
+                    "Word timestamps of %d retried window(s) are taken without the window lengths: "
+                    "the decoding gave %d window length(s).",
+                    windows,
+                    lengths,
+                )
+                if "num_frames" in kwargs:
+                    kwargs["num_frames"] = None
+                else:
+                    args = (*args[:1], None, *args[2:])
+        try:
+            return extract(generate_outputs, alignment_heads, *args, **kwargs)
+        except (IndexError, RuntimeError) as error:
+            log.warning(
+                "Word timestamps skipped for %d window(s), their words stay in one piece: %s: %s",
+                windows,
+                type(error).__name__,
+                error,
+            )
+            return torch.zeros(sequences.shape, dtype=torch.float32)
+
+    return guarded
 
 
 def _integer_ids(generate: Any) -> Any:
@@ -499,10 +552,15 @@ def _transcribe(asr: Any, audio: Any, spans: list[tuple[float, float]], config: 
         {"raw": audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], "sampling_rate": SAMPLE_RATE}
         for start, end in spans
     ]
-    if not inputs:
-        return []
     # Longest first, so that a batch holds windows of similar length; the results go back to time order.
-    order = _longest_first(spans)
+    order = []
+    for i in _longest_first(spans):
+        if len(inputs[i]["raw"]) == 0:  # no audio to decode; Whisper cannot take it
+            log.warning("Window %.3f-%.3f s has no audio and is not decoded.", *spans[i])
+        else:
+            order.append(i)
+    if not order:
+        return []
     with torch.inference_mode():
         results = asr(
             [inputs[i] for i in order],
