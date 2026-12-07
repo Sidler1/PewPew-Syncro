@@ -155,7 +155,28 @@ There is no crash, traceback, skipped or failed clip, over-limit warning, half r
 
 ### Does `best` fit 8 GB?
 
-**Yes, as measured at its batch size 4, with 1.5 GiB to spare** (8 - 6.46). The largest value of `best` is 6.46 GiB in the ASR step ([batch 4](#batch-size-gpu), Whisper large-v3, device-used, which includes the HIP context and other users of the card); the translation step takes 5.22 GiB (`qwen3.5:9b` in Ollama). Batch 8 does not fit (8.89 GiB). The steps do not add up: the pipeline frees the Whisper model (`release_gpu_memory`) before the translation and unloads the Ollama model after it. Limits of this evidence: the card has 15.9 GiB, so a real 8 GB card was not measured; only 1 beam was run (more beams grow the decoder cache); and the Ollama number depends on the context size it allocates.
+**Yes, as measured at its batch size 4, with 1.5 GiB to spare** (8 - 6.46). The largest value of `best` is 6.46 GiB in the ASR step ([batch 4](#batch-size-gpu), Whisper large-v3, device-used, which includes the HIP context and other users of the card); the translation step takes 5.22 GiB (`qwen3.5:9b` in Ollama). Batch 8 does not fit (8.89 GiB). The steps do not add up: the pipeline frees the Whisper model (`release_gpu_memory`) before the translation and unloads the Ollama model after it. Limits of this evidence: the card has 15.9 GiB, so a real 8 GB card was not measured, and the Ollama number depends on the context size it allocates. The 6.46 GiB is from the code of 2026-12-03; with the length-sorted windows `best` at batch 4 peaked at 6.34 to 6.66 GiB on the runs of 2026-12-07 (for example [bench_fast_best_20261207.md](bench_fast_best_20261207.md): 6.65 GiB), still under 8 GiB. The decoder cache grows with beams times batch size; 5 beams at batch 1 are measured [below](#more-beams-at-batch-1).
+
+### More beams at batch 1
+
+`best` with 5 beams and batch size 1, to see whether more beams fit the 8 GiB bar. GPU run of 2026-12-07 on commit `31c6130` (RX 9070, Ollama 0.40.21, all six clips, no allocator variable), one run, block [bench_beams5-batch1_20261207.md](bench_beams5-batch1_20261207.md), status `ok`, no half retry or line fallback.
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1
+```
+
+| `best` setting | CER | chrF | ASR runtime (s) | Peak VRAM ASR (GiB) |
+| --- | --- | --- | --- | --- |
+| 5 beams, batch 1 | 0.340 | 53.3 | 106.3 | 6.21 |
+| 1 beam, batch 4 (preset), [no-regression block](bench_fast_best_20261207.md) | 0.345 | 53.3 | 80.0 (cold run) | 6.65 |
+| 1 beam, batch 4 (preset), warm ASR-only blocks | 0.345 | n/a | 50.7 to 65.3 | 6.34 to 6.66 |
+
+The warm row is the five six-clip ASR-only blocks listed in the [no-regression check](#no-regression-check-2026-12-07); they have no translation, so no chrF.
+
+- **VRAM: fits.** The peak of the ASR step is 6.21 GiB (on `humanity-balloons-1937`; the other clips 5.41 to 5.54 GiB), 1.79 GiB under the 8 GiB bar and below the greedy preset at batch 4. The decoder cache grows with beams times batch size, 5 here against 4 for the preset, and the measured peak is still lower than the preset's; the reason is not examined. The translation step is unchanged (5.22 GiB), no step is over the limit and nothing is offloaded.
+- **Quality: no clear gain.** The `TOTAL` CER is 0.340 against 0.345 and the chrF 53.3 against 53.3. Per clip the CER moves both ways (`dbz-goku-vs-vegeta` 0.342 against 0.347, `humanity-balloons-1937` 0.550 against 0.556, `mr-thank-you-1936` 0.279 against 0.223, `sisters-gion-1936` 0.265 against 0.293). The unmatched cues (19) and the speech false-drop rate (0.227) are the same as at 1 beam.
+- **Runtime: slower.** The ASR step took 106.3 s, 1.6 to 2.1 times the warm runs at 1 beam and batch 4 and 1.3 times the cold one. Together with translation the six clips took 148.0 s (rt_total 6.4).
+- **Decision.** The default stays 1 beam at batch 4: there is VRAM room for 5 beams, but the CER and chrF gain is within the clip-to-clip changes (the CER of the same setting repeated on this commit did not vary) and it costs about twice the ASR time. `--asr-beams 5 --asr-batch-size 1` stays an opt-in for a card with room ([usage.md](../usage.md#vram-on-16-gb-cards)). Not measured: 5 beams on an 8 GB card, other beam counts, and 5 beams at a batch size above 1.
 
 ### Translation model swap
 
@@ -195,9 +216,9 @@ chrF per clip (the CER is the preset's in both rows, so the ASR output is the sa
 Anomaly noted in the baseline reports, cause not examined: on `humanity-balloons-1937` the [ASR filter](../usage.md#hallucination-filter) drops 10 segments with `fast` and none with `best` (each preset also shortens 1).
 
 - Both presets on an 8 GB card: `uv run --extra rocm pewpew-syncro-bench --preset fast best` on that card. The bench now flags a translation model that Ollama runs partly on the CPU (`offload`, [Ollama CPU offload](bench.md#ollama-cpu-offload)); check that no step is flagged, because the `size_vram` of an offloaded model is below what it needs.
-- More beams and batch 1 on `best` (VRAM headroom): `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1`.
+- More beams and batch 1 on `best` (VRAM headroom): **done, the default stays 1 beam at batch 4.** The GPU run of 2026-12-07 ([block](bench_beams5-batch1_20261207.md)) peaked at 6.21 GiB, under the 8 GiB bar, but gave no clear CER or chrF gain for about twice the ASR time ([figures](#more-beams-at-batch-1)).
 - Translation model alone (ASR held fixed): **done.** The GPU run of 2026-12-07 ([`best` with `translategemma:4b`](bench_swap-best-4b_20261207.md), [`fast` with `qwen3.5:9b`](bench_swap-fast-9b_20261207.md)) is read in [Translation model swap](#translation-model-swap): about two thirds of the `best` over `fast` chrF gap come from the translation model; the presets do not change.
-- Spread between runs, also to confirm the [batch size choice](#batch-size-gpu): repeat `uv run --extra rocm pewpew-syncro-bench --preset fast best` with `--asr-batch-size 2` and with the preset batch sizes.
+- Spread between runs, also to confirm the [batch size choice](#batch-size-gpu): **done, both preset batch sizes stay.** The GPU run of 2026-12-07 with `--asr-batch-size 2` ([block](bench_fast_best-batch2_20261207.md)) against the preset batch sizes of the [no-regression block](bench_fast_best_20261207.md) and the warm ASR-only blocks ([figures](#batch-size-2-against-the-preset-sizes-2026-12-07)).
 - VAD padding of 200 ms against the default 30 ms: **done, the default stays 30.** The GPU run of 2026-12-07 (`transformers`, all six clips, two passes of each value; blocks [30 pass 1](bench_vad-pad-30-run1_20261207.md), [30 pass 2](bench_vad-pad-30-run2_20261207.md), [200 pass 1](bench_vad-pad-200-run1_20261207.md), [200 pass 2](bench_vad-pad-200-run2_20261207.md)) gave a bench `TOTAL` CER of 0.333 to 0.347 for `fast` (worse, with both mean deviations worse) and 0.345 to 0.313 for `best` (better); the [rule](vad-sweep.md#decision-the-default-stays-vad_pad_ms--30) is not met for the shared default ([figures](vad-sweep.md#gpu-confirmation-200-against-30)). The threshold is [decided](vad-sweep.md#decision-the-default-stays-vad_threshold--05) and needs no run.
 - ctranslate2 backend on an NVIDIA GPU (transcribe time, CER against the span loop and peak VRAM against the 8 GiB bar; all pending). Batch 1 is the span loop; the preset batch size runs the batched path, which drops silence after the batch and applies the other guards only with `--asr-redecode` ([usage.md](../usage.md#batch-size-on-ctranslate2)):
   - `uv run --extra cuda pewpew-syncro-bench --preset best --asr-backend ctranslate2 --asr-batch-size 1 --output benchmarks/results/asr-ctranslate2-loop.json`
@@ -220,7 +241,7 @@ In priority order, each with its evidence from [bench_result.md](bench_result.md
    - **Action:** both clips are [not comparable on CER](clips.md#not-comparable-on-cer). The bench still measures and shows their CER, but leaves them out of the `TOTAL` CER. The hallucination filter is unchanged.
    - **New `TOTAL` CER:** over the other three fetched clips (`humanity-balloons-1937`, `mr-thank-you-1936`, `sisters-gion-1936`) **at most 0.323, derived and not measured** ([derivation](high-cer-clips.md#action-taken)), against 0.4227 measured over all five fetched clips (CPU int8, `fast`; neither includes `dbz-goku-vs-vegeta`). The fall comes from leaving clips out, not from better recognition.
    - **Not updated:** the `TOTAL` CER values of the earlier runs on this page still include both clips, so do not compare them with the `TOTAL` CER of newer runs. The measured GPU values without the two clips are in the [Baseline Stage 1](#baseline-stage-1).
-4. **Measure on an 8 GB card and with more beams.** Evidence: the verdict above rests on a 15.9 GiB card with 1 beam; use the first two commands of the pending list.
+4. **Measure on an 8 GB card (open) and with more beams (done).** Evidence: the verdict above rests on a 15.9 GiB card. The beams are measured: 5 beams at batch 1 peak at 6.21 GiB and do not change the preset ([More beams at batch 1](#more-beams-at-batch-1)). The 8 GB card needs other hardware ([open-measurements.md](open-measurements.md#not-on-the-rx-9070)).
 5. **Separate ASR and translation in the `best` vs `fast` gap (done).** Evidence: the 2026-12-03 run had `best` ahead on all four clips (+1.3 to +8.1) with the better ASR and the better translation model at once. The [swap run](#translation-model-swap) of 2026-12-07 splits it: of the 3.9 chrF `TOTAL` gap, 2.5 to 2.9 come from the translation model and 1.0 to 1.4 from the ASR model. The preset-model setups were run twice (baseline and no-regression block): the spread is 0.1 chrF (`best`) and 0.8 (`fast`), below the effect.
 6. **Make the report block easier to read (done).** Evidence: the block said "ROCm 10.1.0" next to HIP 7.14 and had no audio length, so no realtime factor. The bench now labels the system ROCm and prints `audio_s`, `rt_transcribe`, `rt_translate` and `rt_total` per clip and in `TOTAL`, plus a derived `minutes per 24-min episode` line per preset ([Realtime factor](bench.md#realtime-factor)). Nothing left to do except reading them in the next run.
 
@@ -273,7 +294,30 @@ Peak ASR VRAM in GiB as allocated / reserved / device-used, the largest value ov
 The rule: the largest batch size whose peak ASR VRAM stays below about 7 GiB with the CER unchanged within noise.
 
 - **`best`: 4.** Batch 8 fails on VRAM (8.89 GiB, over the limit on all six clips). At 4 the peak is 6.46 GiB and the `TOTAL` CER 0.481 against 0.483: four clips are identical, two are lower by 0.003 and 0.005.
-- **`fast`: 8, a closer call.** The peak is 3.83 GiB. The `TOTAL` CER is 0.532 against 0.520, which is judged noise: it does not follow the batch size (4 is worse than 8), and from 4 to 8 clips move both ways (the fight clip 1.016 to 1.097, the quiet clip 0.996 to 0.953). Most of the difference to batch 2 is on `humanity-balloons-1937` and `sisters-gion-quiet-1936` (CER 0.66 to 1.0); pooled over the three clips with a CER of at most 0.40 it is about 0.004. Against this: at 8 no clip is better than at 2 (one equal, five worse by 0.004 to 0.038), and the `TOTAL` chrF is 0.7 lower (two clips up, two down). No batch size was run twice, so the noise itself is not measured. `--asr-batch-size 2` restores the earlier setting.
+- **`fast`: 8, a closer call.** The peak is 3.83 GiB. The `TOTAL` CER is 0.532 against 0.520, which is judged noise: it does not follow the batch size (4 is worse than 8), and from 4 to 8 clips move both ways (the fight clip 1.016 to 1.097, the quiet clip 0.996 to 0.953). Most of the difference to batch 2 is on `humanity-balloons-1937` and `sisters-gion-quiet-1936` (CER 0.66 to 1.0); pooled over the three clips with a CER of at most 0.40 it is about 0.004. Against this: at 8 no clip is better than at 2 (one equal, five worse by 0.004 to 0.038), and the `TOTAL` chrF is 0.7 lower (two clips up, two down). No batch size was run twice then, so the noise itself was not measured; the [repeat of 2026-12-07](#batch-size-2-against-the-preset-sizes-2026-12-07) did. `--asr-batch-size 2` restores the earlier setting.
+
+### Batch size 2 against the preset sizes, 2026-12-07
+
+Both presets with `--asr-batch-size 2`, block [bench_fast_best-batch2_20261207.md](bench_fast_best-batch2_20261207.md), status `ok`, on commit `31c6130` (the code with length-sorted windows, so not comparable with the table of 2026-12-03 above). The preset sizes are the [no-regression block](bench_fast_best_20261207.md) of the same commit, six clips, and the warm ASR-only blocks named in the [no-regression check](#no-regression-check-2026-12-07).
+
+```bash
+uv run --extra rocm pewpew-syncro-bench --preset fast best --asr-batch-size 2
+```
+
+| Preset | Batch | CER | chrF | ASR runtime (s) | Peak VRAM ASR (GiB) |
+| --- | --- | --- | --- | --- | --- |
+| `fast` | 2 | 0.330 | 48.7 | 34.1 | 2.99 |
+| `fast` | 8 (preset), no-regression block | 0.333 | 49.4 | 61.8 (cold run) | 3.55 |
+| `fast` | 8 (preset), warm ASR-only blocks | 0.333 | n/a | 39.2 and 44.3 | 3.55 |
+| `best` | 2 | 0.345 | 53.3 | 56.4 | 5.37 |
+| `best` | 4 (preset), no-regression block | 0.345 | 53.3 | 80.0 (cold run) | 6.65 |
+| `best` | 4 (preset), warm ASR-only blocks | 0.345 | n/a | 50.7 to 65.3 | 6.34 to 6.66 |
+
+- **Spread between runs.** The CER of a setting does not vary between runs of the same commit: `fast` at batch 8 gave 0.333 in three blocks, `best` at batch 4 gave 0.345 in six. What varies is the ASR time: 39.2 and 44.3 s for `fast` at batch 8 (5.1 s apart) and 50.7 to 65.3 s for `best` at batch 4 (14.6 s apart). So a batch size changes the CER by its own effect on the batches, not by chance, and a runtime difference below those spreads is not a finding.
+- **`best`: 4 stays.** CER and chrF are identical at 2 and 4 on every clip. The peak is 6.65 GiB at 4, under the 7 GiB of the rule, and 5.37 GiB at 2. Batch 8 was not run on this code; its 8.89 GiB is from the run of 2026-12-03.
+- **`fast`: 8 stays.** The peak is 3.55 GiB. The `TOTAL` CER is 0.330 at 2 and 0.333 at 8, which the rule treats as unchanged. Per clip the difference moves both ways (CER `humanity-balloons-1937` 0.473 against 0.476, `sisters-gion-1936` 0.272 against 0.278, `priest-of-darkness-fight-1936` 1.177 against 1.129, `sisters-gion-quiet-1936` 0.886 against 0.898; the others equal), and the chrF is 0.7 higher at 8 (48.7 against 49.4), the other way round than on 2026-12-03 (0.7 lower at 8). The doubt of the [chosen batch sizes](#chosen-batch-sizes), that 8 is worse than 2, is not repeated.
+- **Runtime: no speed gain of the larger batch seen.** The ASR step took 34.1 s at batch 2 for `fast`, below both warm runs at 8 (by 5.1 and 10.2 s), and 56.4 s at batch 2 for `best`, inside the warm range at 4. On 2026-12-03 batch 8 cut the ASR time by 42% (`fast`) against batch 2; with the length-sorted windows that is not seen on these six clips. One run at batch 2 only, and the rule of the chosen batch sizes does not look at speed, so no default changes.
+- **Decision.** Both preset batch sizes stay (`best` 4, `fast` 8). The rule is the one of [Chosen batch sizes](#chosen-batch-sizes): the largest size below about 7 GiB with the CER unchanged within noise.
 
 ### Dropped for ROCm: `best` at batch 8 with expandable segments
 
@@ -285,7 +329,7 @@ At batch 8, `best` was rejected for 8.89 GiB device-used, while the allocated pe
 
 The runtimes do not isolate the effect of the batch size. The translation does not use it, yet its time fell from 43.8 to 28.9 s (`fast`) and from 69.1 to 45.1 s (`best`) between the runs at batch 2 and 8, and the batch 2 ASR times (105.7 and 139.9 s) are far above those of 2026-12-02 (56.2 and 91.6 s, older code). The speed of the machine evidently differed between runs. At batch 8 the ASR time is 42% (`fast`) and 49% (`best`) below batch 2; measured against the translation time of the same run it is only about 12% and 22% below. At batch 4 the same comparison gives about 15% less for `fast` and no gain for `best`.
 
-Other results: the translation sent 18 batches in every run, without half retries or line fallbacks. The vocalization recall and speech false-drop rate are the same in all six preset runs (ASR 0.857 and 0.227). Unmatched cues: 16 `no_vad_span` on the two annotated clips in every run, one `empty_span` on `mr-thank-you-1936`, and one `text_unmatched` on `humanity-balloons-1937` in `fast` at 4 and 8 and `best` at 4. Not measured: an 8 GB card, CUDA, the ctranslate2 backend and more beams.
+Other results: the translation sent 18 batches in every run, without half retries or line fallbacks. The vocalization recall and speech false-drop rate are the same in all six preset runs (ASR 0.857 and 0.227). Unmatched cues: 16 `no_vad_span` on the two annotated clips in every run, one `empty_span` on `mr-thank-you-1936`, and one `text_unmatched` on `humanity-balloons-1937` in `fast` at 4 and 8 and `best` at 4. Not measured in these runs: an 8 GB card, CUDA, the ctranslate2 backend and more beams (the [beams run](#more-beams-at-batch-1) came later).
 
 ## Results (CPU)
 

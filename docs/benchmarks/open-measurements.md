@@ -147,7 +147,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output benchmarks/results/beams5-batch1.json` (`docs/benchmarks/presets.md:150`, finding 4 at `:175`).
 - **Inputs.** All clips, models, Ollama.
 - **Docs to update.** `docs/benchmarks/presets.md:141` (limits of the 8 GB verdict), `:150` and `:175`; `docs/usage.md:159`.
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_beams5-batch1_20261207.md`](bench_beams5-batch1_20261207.md), `ok`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_beams5-batch1_20261207.md`](bench_beams5-batch1_20261207.md), `ok`. Figures read into [presets.md](presets.md#more-beams-at-batch-1) and [usage.md](../usage.md#vram-on-16-gb-cards). Result: 5 beams at batch 1 peak at 6.21 GiB (1.79 GiB under the 8 GiB bar); CER 0.340 against 0.345 and chrF 53.3 against 53.3, with 106.3 s of ASR against 50.7 to 80.0 s at the preset. Decision: no default changes; 1 beam at batch 4 stays, 5 beams stay an opt-in.
 
 ### `batch-spread`
 
@@ -155,7 +155,7 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 - **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output benchmarks/results/batch2.json`. The repeat at the preset batch sizes is `regression-baseline`, so it is not run again here (`docs/benchmarks/presets.md:152`).
 - **Inputs.** All clips, models, Ollama.
 - **Docs to update.** `docs/benchmarks/presets.md:152` and the [chosen batch sizes](presets.md#chosen-batch-sizes), `docs/usage.md:159` ("no size was run twice").
-- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best-batch2_20261207.md`](bench_fast_best-batch2_20261207.md), `ok`; the other half of the spread is the run of `regression-baseline`. The numbers are not yet read into the pages under "Docs to update"; that is still to do.
+- **Status.** done (run of 2026-12-07 on commit `31c6130`). Block: [`bench_fast_best-batch2_20261207.md`](bench_fast_best-batch2_20261207.md), `ok`; the other half of the spread is the run of `regression-baseline`. Figures read into [presets.md](presets.md#batch-size-2-against-the-preset-sizes-2026-12-07) and [usage.md](../usage.md#vram-on-16-gb-cards). Result: `fast` at batch 2 has CER 0.330 and chrF 48.7 against 0.333 and 49.4 at batch 8 (peak 2.99 against 3.55 GiB); `best` at batch 2 equals batch 4 on every clip (CER 0.345, chrF 53.3; peak 5.37 against 6.65 GiB). A setting repeated on the same commit gave the same CER; only the ASR time varied (5.1 s for `fast`, 14.6 s for `best`). Decision by the rule of the [chosen batch sizes](presets.md#chosen-batch-sizes): no default changes, `best` stays 4 and `fast` stays 8.
 
 ### `episode-merge-gap-3`
 
