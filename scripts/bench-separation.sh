@@ -153,47 +153,31 @@ if [[ -n "$episode" ]]; then
       fi
     done
   done
-  duration=""
-  plan=""
   if [[ -z "$stem" ]]; then
     excerpt_failed=1; excerpt_notes+=("No background stem of the episode was written, so no seam excerpts were cut.")
-  elif ! duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$episode" 2>/dev/null)" ||
-    [[ ! "$duration" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    excerpt_failed=1; excerpt_notes+=("ffprobe could not read the duration of $episode_shown, so no seam excerpts were cut.")
-  elif ! plan="$(uv run "${app_flags[@]}" python - "$duration" 2>/dev/null <<'PY'
-import sys
-
-from pewpew_syncro.separation_seams import seam_positions
-from pewpew_syncro.separation_worker import OVERLAP_SECONDS, PART_SECONDS
-
-duration, length = float(sys.argv[1]), 20.0
-seams = seam_positions(duration, PART_SECONDS, OVERLAP_SECONDS)
-print(f"info\t{len(seams)}\t{PART_SECONDS:g}\t{OVERLAP_SECONDS:g}")
-for number, seam in enumerate(seams[:2], 1):
-    print(f"cut\t{number}\t{seam:.3f}\t{max(0.0, min(seam - length / 2, duration - length)):.3f}")
-PY
-  )"; then
-    excerpt_failed=1; excerpt_notes+=("The seam positions could not be computed, so no seam excerpts were cut.")
   else
-    mkdir -p "$run_dir/excerpts"
+    # The length comes from the stem, the seams from separation_seams.seam_positions, the 20 s excerpts are sliced out
+    # of the stem in Python: no ffmpeg or ffprobe is called here (see src/pewpew_syncro/benchmarks/seam_excerpts.py).
     name="$(basename "$episode")"
     name="${name%.*}"
-    while IFS=$'\t' read -r kind first second third; do
+    plan_status=0
+    plan="$(uv run "${app_flags[@]}" python -m pewpew_syncro.benchmarks.seam_excerpts "$stem" "$run_dir/excerpts" "$name")" || plan_status=$?
+    while IFS=$'\t' read -r kind first second third fourth; do
       if [[ "$kind" == "info" ]]; then
-        if [[ "$first" -eq 0 ]]; then
-          excerpt_notes+=("The episode ($duration s) fits in one part of $second s and has no part seam: no seam excerpt was cut.")
-        elif [[ "$first" -eq 1 ]]; then
-          excerpt_notes+=("The episode ($duration s) has only 1 part seam (parts of $second s, overlap $third s): one seam excerpt was cut.")
+        if [[ "$second" -eq 0 ]]; then
+          excerpt_notes+=("The episode ($first s) fits in one part of $third s and has no part seam: no seam excerpt was cut.")
+        elif [[ "$second" -eq 1 ]]; then
+          excerpt_notes+=("The episode ($first s) has only 1 part seam (parts of $third s, overlap $fourth s): one seam excerpt was cut.")
         fi
       elif [[ "$kind" == "cut" ]]; then
-        target="$run_dir/excerpts/$name.background_seam$first.wav"
-        if ffmpeg -nostdin -v error -y -ss "$third" -t 20 -i "$stem" -c:a pcm_f32le "$target"; then
-          excerpts+=("$target (seam $first at $second s, excerpt from $third s)")
-        else
-          excerpt_failed=1; excerpt_notes+=("ffmpeg could not cut the seam $first excerpt from $stem.")
-        fi
+        excerpts+=("$fourth (seam $first at $second s, excerpt from $third s)")
+      elif [[ "$kind" == "error" ]]; then
+        excerpt_failed=1; excerpt_notes+=("The seam excerpts could not be cut from $stem: $first")
       fi
     done <<<"$plan"
+    if [[ "$plan_status" -ne 0 && "$excerpt_failed" -eq 0 ]]; then
+      excerpt_failed=1; excerpt_notes+=("The seam excerpts could not be cut from $stem (the helper exited with $plan_status).")
+    fi
   fi
   if [[ "$excerpt_failed" -eq 1 && "$episode_status" -eq 0 ]]; then
     episode_error="the seam excerpts of the episode could not be cut (see the notes above)"
