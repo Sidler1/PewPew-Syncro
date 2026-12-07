@@ -1,0 +1,191 @@
+# Open RX 9070 measurements
+
+The one list of every number or check that is still open on the founder's RX 9070 (AMD Radeon RX 9070, 15.9 GiB, ROCm, extra `rocm`). Each entry is a **part** with a stable id. A part names the existing bench mode or script that measures it, so nothing here needs new measurement code. Inventory made on 2026-12-07 from `docs/` and from earlier task results; the line numbers are those of that day.
+
+## For future goals
+
+**A goal that needs an RX 9070 number adds a part here and does not ask the founder for a run.** The founder rule is: no GPU run per issue. Measurements are collected, and the founder runs one committed script, [`scripts/founder-measure.sh`](bench.md#founder-measurement-script), which runs every open part in this file, keeps the logs and result JSON in the git-ignored `benchmarks/results/founder-measure/`, saves each report block as `docs/benchmarks/bench_<mode>_<date>.md` and prints them to paste. It commits nothing. A new part is also a new line in the script's `PART_TABLE` (id, group, needs, mode, command), the one list in the script. A task finishes its code and tests, marks its numbers as open in its docs (`pending, see open-measurements.md#<part id>`), and adds the part. Never ask for a run that a `done` part or a recorded block already covers (see [Done](#done)).
+
+A new part has these fields: **id** (short slug, never changed), **what it measures**, **command** (an existing bench mode or script, relative paths only), **inputs**, **docs to update** (page and line) and **status** (`open` or `done`). When the script has run a part and its block is committed, set the status to `done`, link the block and update the docs named in the entry. The block is committed in full and verbatim as `docs/benchmarks/bench_<mode>_<date>.md` ([Kept report blocks](bench.md#kept-report-blocks)), after the local paths and account names in it were replaced by a placeholder.
+
+## Inputs shared by the parts
+
+- **Environment.** `uv sync --extra rocm`; the commands below use `uv run --extra rocm`. No allocator variable is set (the [alpha run](presets.md#alpha-acceptance-run) ran that way; [usage.md](../usage.md#expandable-segments)). Ollama is running.
+- **Public clips and models** (once): `uv run --extra rocm pewpew-syncro-fetch-clips`, `uv run --extra rocm pewpew-syncro-fetch-models`, `ollama pull qwen3.5:9b && ollama pull translategemma:4b` ([presets.md](presets.md#run-on-the-gpu), `docs/benchmarks/bench.md:68-73`). `scripts/bench-separation.sh` fetches its clips and weights itself.
+- **Local-only clip `dbz-goku-vs-vegeta`.** No command fetches its video. Before a part marked *needs dbz*, copy `Vegeta-Vs-Goku.mp4` into `benchmarks/clips/dbz-goku-vs-vegeta/` of the checkout that runs, and check it: `sha256sum benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4` must print `69a4cabe7a1dda90c158bfbb7e34edb3336bee285c137438c5303cf9447f4259` (11712620 bytes, from `benchmarks/clips/dbz-goku-vs-vegeta/metadata.json`). `scripts/founder-measure.sh --dbz FILE` copies the file there if it is missing and checks the sha256 itself (against `metadata.json`); parts marked *needs dbz* are skipped with that reason if it is missing or wrong. A founder GPU run once failed because the file was missing there. The bench skips the clip without it, which breaks the comparison with a six-clip baseline.
+- **Episode file.** The whole episode of the [alpha run](bench_episode_20261205.md) (`episode.mkv`, 1422.1 s), so the numbers compare with its 277.9 s `best` decode and 346.0 s total. The script takes its path as an argument.
+
+## Overview
+
+| Part id | Measures | Status | Group | Files of `scripts/founder-measure.sh` |
+| --- | --- | --- | --- | --- |
+| [`separation-clips`](#separation-clips) | Voice separation quality, cost and seams on the clips | open | separation | `bench_separation_<date>.md` |
+| [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open | separation | same file as `separation-clips`, plus `bench_separation_<date>.json` (the episode JSON) |
+| [`regression-baseline`](#regression-baseline) | Both presets against Baseline Stage 1 after the ASR changes | open | regression | `bench_fast_best_<date>.md` |
+| [`vad-on-off-gpu`](#vad-on-off-gpu) | `--no-vad` against VAD on, on the two vocalization clips | open | backlog | `bench_vad-on_…`, `bench_vad-off_…` |
+| [`vad-merge-gap-gpu`](#vad-merge-gap-gpu) | Merge gap 0, 1 and 30 s on the `transformers` backend | open | backlog | `bench_vad-merge-gap-0_…`, `-1_…`, `-30_…` |
+| [`vad-pad-gpu`](#vad-pad-gpu) | VAD padding 200 ms against 30 ms | open | backlog | `bench_vad-pad-30-run1_…`, `vad-pad-200-run1_…`, `…-run2_…` |
+| [`asr-split-gaps-gpu`](#asr-split-gaps-gpu) | `--asr-split-at-gaps` on and off on the `transformers` backend | open | backlog | `bench_split-off-run1_…`, `split-on-run1_…`, `…-run2_…` |
+| [`translation-vram-gpu`](#translation-vram-gpu) | Ollama VRAM, chrF and runtime of `translategemma:12b` and `qwen3:8b` | open | backlog | `bench_translate-translategemma-12b_…`, `translate-qwen3-8b_…` |
+| [`translation-12b-quants`](#translation-12b-quants) | Two smaller 12b quants of `translategemma` | open | backlog | `bench_translate-12b-i1-IQ4_XS_…`, `translate-12b-i1-Q3_K_M_…` |
+| [`translation-context-gpu`](#translation-context-gpu) | Translation context 3 against 0 | open | backlog | `bench_context-3-best_…`, `context-0-best_…`, `context-3-fast_…`, `context-0-fast_…` |
+| [`translation-swap`](#translation-swap) | Translation model swapped between the presets | open | backlog | `bench_swap-best-4b_…`, `swap-fast-9b_…` |
+| [`asr-beams-batch1`](#asr-beams-batch1) | `best` with 5 beams at batch size 1 | open | backlog | `bench_beams5-batch1_…` |
+| [`batch-spread`](#batch-spread) | `--asr-batch-size 2` run, the spread between runs | open | backlog | `bench_fast_best-batch2_…` |
+| [`episode-merge-gap-3`](#episode-merge-gap-3) | Episode ASR with merge gap 3 s | open, only on the founder's request | on hold | `bench_episode-merge-gap-3_<date>.md` and `.json` |
+
+Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs; the script runs them too, after the other groups (`--skip ID` leaves one out, `--only ID` runs just that one). `on hold` is never part of a default run: only with `--include-hold` or `--only`. `<date>` is `YYYYMMDD`; a file that exists is not overwritten (the script adds `_2`, `_3`). `separation-clips` and `separation-episode` are one invocation of `scripts/bench-separation.sh` (with `--episode FILE` when the episode is given), so they share its status.
+
+## Open parts
+
+### `separation-clips`
+
+- **Measures.** The [separation quality](bench.md#separation-quality) of the pipeline's separation step on the clips with a `ja.srt` and a fetched video: `voice_leakage`, `rms_ratio_db`, `music_effects_loss_db`, the worker's runtime and phases, peak VRAM and RAM, and 20 s listening excerpts of mix and background. The script turns on the [seam comparison](bench.md#seam-comparison): each clip is separated a second time in parts of 45 s with 5 s overlap, which gives the metric deltas and the largest sample difference at each seam, and a seam excerpt `<clip>.background_seam1.wav`. It is the first GPU run of this mode.
+- **Command.** `scripts/bench-separation.sh`. It runs `UV_PROJECT_ENVIRONMENT=.venv-separation uv sync --extra separation-rocm`, `uv sync --extra rocm`, the clip fetch and `pewpew-syncro-bench --separation --separation-extra rocm --seam-part-seconds 45 --seam-overlap-seconds 5 --output benchmarks/results/separation/<UTC time>/result.json` ([bench.md:293-321](bench.md#separation-script)). The sizes are `SEAM_PART_SECONDS` and `SEAM_OVERLAP_SECONDS`; no other variable is set.
+- **Inputs.** The public clips (about 3.4 GB of sources on the first run) and the BandIt Plus weights, both fetched by the script; the separation environment `.venv-separation`. `dbz-goku-vs-vegeta` is optional: if its video is in place (copy and check step above), the bench includes it; without it the clip is skipped with a reason.
+- **Docs to update.**
+  - `docs/benchmarks/bench.md:264` and `:272` ("no measured range yet", "no GPU run"): the first measured range and the cost of the step.
+  - `docs/benchmarks/bench.md:291` ("No run of it has been made yet") and `:321` ("Nobody has run the script on a GPU").
+  - `docs/usage.md:303`: the sentence that the seams were not checked and wait for a founder run.
+  - `docs/research/voice-separation-trial.md:367-371`: the criteria table.
+  - New kept block `docs/benchmarks/bench_separation_<date>.md` ([bench.md:319](bench.md#separation-script)).
+- **Status.** open. The only earlier real runs are one CPU check (`docs/benchmarks/bench.md:321`, `humanity-balloons-1937`: leakage 0.755, 1064.9 s) and the old whole-file GPU trial, which is not this step.
+
+### `separation-episode`
+
+- **Measures.** The voice separation of a whole 24-minute episode as the pipeline builds it (parts of 300 s with 5 s overlap, so 5 parts): the worker's total, extract, model and mix seconds, peak VRAM (reserved and allocated) and peak RAM, with preset `best` only (separation does not depend on the preset, and `best` has the higher VRAM peak). Two 20 s excerpts of the episode's background stem, centred on its first two part seams, for listening. Because it is an episode run, its report block also has the [ASR counts](bench.md#asr-counts) (VAD windows, generate attempts, fallback windows) and the step times, which `docs/benchmarks/episode-asr-analysis.md:110` and `:178` name as unknown for the episode, and the decode time with the length-sorted windows against the 277.9 s of the [alpha run](bench_episode_20261205.md).
+- **Command.** `scripts/bench-separation.sh --episode FILE`. Its fifth step runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best --separation-extra rocm --output benchmarks/results/separation/<UTC time>/episode.json` after the clip bench of `separation-clips`, so **one invocation measures both parts**; it appends the episode block to the clip block, and writes `episode-best/` with the stem and `excerpts/<episode name>.background_seam1.wav` and `..._seam2.wav` (cut in Python, no system ffmpeg). It runs for a long time (the clip bench, then ASR and translation of `best` and about 400 s of separation).
+- **Inputs.** The episode file (shared inputs above), Ollama with `qwen3.5:9b`, everything of `separation-clips`. No dbz copy step needed.
+- **Docs to update.**
+  - `docs/usage.md:303`: peak RAM beyond three parts and whether the seams can be heard.
+  - `docs/research/voice-separation-trial.md:346` ("only 1 and 3 parts were run", the 24-minute episode not run), `:367-369` (runtime, VRAM and RAM of the step against the old whole-file 394.62 s, 0.97 GiB and 10.26 GiB).
+  - `docs/benchmarks/bench.md:272` (the old trial figures as the only GPU values).
+  - `docs/benchmarks/episode-asr-analysis.md:110` and `:178` (ASR counts of the episode) and `:170` (sorted windows on an episode).
+  - The kept block `docs/benchmarks/bench_separation_<date>.md` (the same block as `separation-clips`, with the episode part).
+- **Status.** open. [`bench_separation-episode_20261206.md`](bench_separation-episode_20261206.md) is the old whole-file trial run (394.62 s, 0.97 GiB reserved, 10.26 GiB RSS, before the step separated in parts) and does not cover this part.
+
+### `regression-baseline`
+
+- **Measures.** "No regression against the Baseline Stage 1": both presets on the six clips, compared with CER, chrF, timing deviation, runtime and peak VRAM of [Baseline Stage 1](presets.md#baseline-stage-1). The ASR step changed after that baseline (commit `eea346d`): windows are decoded in length order (#189); `docs/benchmarks/episode-asr-analysis.md:166` shows no CER regression on the CPU only. This is the only bench check an ASR change needs.
+- **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --output benchmarks/results/regression.json` (the command of [presets.md](presets.md#run-on-the-gpu); `--output` gives `regression-fast.json` and `regression-best.json`).
+- **Inputs.** All six clips, **needs dbz** (the baseline has six clips; without it the totals do not compare), models fetched, Ollama with `qwen3.5:9b` and `translategemma:4b`. Compare with the baseline commit's settings: transformers backend, batch 4 (`best`) and 8 (`fast`), no allocator variable.
+- **Docs to update.** `docs/benchmarks/presets.md` (a line under [Baseline Stage 1](presets.md#baseline-stage-1) and the repeat-run note of `:152`), `docs/benchmarks/episode-asr-analysis.md:172` ("comes with the founder's next regular bench run"), the kept blocks `docs/benchmarks/bench_best_<date>.md` and `bench_fast_<date>.md` if it deviates, otherwise a single line "no regression".
+- **Status.** open. It is also the repeat run with the preset batch sizes that `batch-spread` needs.
+
+### `vad-on-off-gpu`
+
+- **Measures.** `--no-vad` against VAD on, `best`, on the two clips with a `vocalizations.tsv`: speech false-drop, unmatched cues by class, CER and ASR decode time. Neither mode has GPU numbers.
+- **Command.** Two runs on the same commit and machine ([bench.md:66-91](bench.md#vad-on-and-off-gpu-comparison)):
+  `uv run --extra rocm pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936`, then
+  `uv run --extra rocm pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output benchmarks/results/vad-on.json` and the same with `--no-vad --output benchmarks/results/vad-off.json`.
+- **Inputs.** Both clips fetched, **needs dbz**, models, Ollama. Check that both clips are under `clips` and `settings.vad` is `true` and `false`.
+- **Docs to update.** `docs/benchmarks/bench.md:68` ("No GPU numbers exist yet"), `docs/usage.md:145` ("A GPU comparison of both modes is still to be run"), `docs/benchmarks/vad-sweep.md:297`, `docs/benchmarks/presets.md:168` (finding 1: "Next: the GPU comparison").
+- **Status.** open.
+
+### `vad-merge-gap-gpu`
+
+- **Measures.** The GPU confirmation of the `vad_merge_gap_s = 1` default against 0 and 30 s on the `transformers` backend (`total.cer`, `speech_false_drop_rate`, `asr_decode_seconds`, `timing`).
+- **Command.** `for GAP in 0 1 30; do uv run --extra rocm pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s $GAP --output benchmarks/results/merge-gap-$GAP.json; done` ([vad-sweep.md:657-670](vad-sweep.md#confirm-on-a-gpu)). Keep 1 s only if CER and false-drop are not worse than with 0, decode time falls and timing stays good enough.
+- **Inputs.** All clips, **needs dbz**, the Whisper model; no Ollama (`--asr-only`).
+- **Docs to update.** `docs/benchmarks/vad-sweep.md:657-670` and the decision at `:640`, `docs/usage.md:126` ("the confirmation on a GPU is pending").
+- **Status.** open. The `--asr-redecode` half of that session needs an NVIDIA GPU, see [Not on the RX 9070](#not-on-the-rx-9070).
+
+### `vad-pad-gpu`
+
+- **Measures.** `vad_pad_ms` 200 against the default 30 on the `transformers` backend, `fast` and `best`, two passes of each value. A CPU run missed the decision rule only narrowly.
+- **Command.** `uv run --extra rocm pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output benchmarks/results/vad-pad-30.json` and the same with `200` in both places, each twice (`docs/benchmarks/presets.md:153`). Judge it by the rule of [the decision](vad-sweep.md#decision-the-default-stays-vad_pad_ms--30); the CER over all clips, including those the bench `TOTAL` leaves out, is computed from the subtitle files.
+- **Inputs.** All clips, **needs dbz**, the Whisper models.
+- **Docs to update.** `docs/benchmarks/presets.md:153`, `docs/benchmarks/vad-sweep.md:979` ("a GPU run of 200 against 30 is pending") and the decision at `:964`.
+- **Status.** open. `Config.vad_pad_ms` stays 30 until then.
+
+### `asr-split-gaps-gpu`
+
+- **Measures.** `--asr-split-at-gaps` off and on at the preset batch size, `best`, `transformers` backend: `total.timing`, `total.cer`, `total.asr_decode_seconds`, the `transcribe` VRAM against the 8 GiB bar and host memory.
+- **Command.** For the `transformers` backend (the only one on ROCm), two passes each: `uv run --extra rocm pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output benchmarks/results/split-off-transformers.json` and the same with `--asr-split-at-gaps --output benchmarks/results/split-on-transformers.json` ([vad-sweep.md:526-536](vad-sweep.md#with-splitting-at-silent-gaps)).
+- **Inputs.** All clips, the Whisper model. Risk: on the CPU the setting multiplied host memory (29.9 GiB when it was stopped, `docs/usage.md:134`); a GPU run was never made, so run it last and when nothing else is open on the machine.
+- **Docs to update.** `docs/benchmarks/vad-sweep.md:526` and the decision at `:516`, `docs/usage.md:132-134`.
+- **Status.** open.
+
+### `translation-vram-gpu`
+
+- **Measures.** The peak `size_vram` that Ollama reports, chrF and runtime on the GPU for the translation models that have no GPU number yet, `translategemma:12b` and `qwen3:8b`. The two preset models already have theirs from the [GPU results](presets.md#results-gpu) and the baseline (`qwen3.5:9b` 5.22 GiB, `translategemma:4b` 2.68 GiB, `docs/benchmarks/presets.md:127`), so they are not run again.
+- **Command.** `ollama pull translategemma:12b && ollama pull qwen3:8b`, then for each of the two: `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model "$model" --output "benchmarks/results/translate-${model//[:\/]/-}.json"` ([translation-models.md:75-97](translation-models.md#gpu-vram-pending)).
+- **Inputs.** The four clips with a `de.srt` (`dbz-goku-vs-vegeta` has none, no dbz step), Ollama.
+- **Docs to update.** `docs/benchmarks/translation-models.md:75-85` (the section "GPU VRAM (pending)" and the per-model table above it).
+- **Status.** open.
+
+### `translation-12b-quants`
+
+- **Measures.** Peak VRAM and chrF of two smaller community quants of `translategemma:12b` (`i1-IQ4_XS` 6.55 GB, `i1-Q3_K_M` 6.01 GB), to see whether the 12b can fit 8 GiB.
+- **Command.** `ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS` and `...:i1-Q3_K_M`, then for each `uv run --extra rocm pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:<quant> --output benchmarks/results/translate-12b-<quant>.json` ([translation-models.md:87-97](translation-models.md#gpu-vram-pending)).
+- **Inputs.** `hf.co` must be reachable from the founder's machine; the four clips with a `de.srt`.
+- **Docs to update.** `docs/benchmarks/translation-models.md:63-65` ("They were not measured") and `:87-97`.
+- **Status.** open. `translategemma:12b` is not recommended today; run it only with `translation-vram-gpu`.
+
+### `translation-context-gpu`
+
+- **Measures.** Translation with 3 lines of earlier context against none, on the GPU: chrF and runtime. Measured on the CPU only (55.90 against 54.61 `best`, 51.90 against 51.40 `fast`); the default stays 0.
+- **Command.** For each preset: `uv run --extra rocm pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output benchmarks/results/context-3-best.json` and the same with `--translation-context 0` (`docs/benchmarks/translation-context.md:13`), then `--preset fast`.
+- **Inputs.** The four clips with a `de.srt`, Ollama with both translation models.
+- **Docs to update.** `docs/benchmarks/translation-context.md:13` and the limits at `:105` ("no GPU was measured").
+- **Status.** open.
+
+### `translation-swap`
+
+- **Measures.** Whether the `best` over `fast` chrF gain (+1.3 to +8.1) comes from ASR or from the translation model: each preset with the other's translation model.
+- **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --translation-model translategemma:4b --output benchmarks/results/swap-best-4b.json` and `uv run --extra rocm pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output benchmarks/results/swap-fast-9b.json` (`docs/benchmarks/presets.md:151`; finding 5 at `:176` asks to repeat once for the spread).
+- **Inputs.** All clips (the dbz copy step if the six-clip totals are to be compared with the baseline), Ollama with both models.
+- **Docs to update.** `docs/benchmarks/presets.md:151` and `:176`.
+- **Status.** open (frozen backlog).
+
+### `asr-beams-batch1`
+
+- **Measures.** VRAM headroom of `best` with more beams at batch size 1 (the 8 GB verdict rests on 1 beam).
+- **Command.** `uv run --extra rocm pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output benchmarks/results/beams5-batch1.json` (`docs/benchmarks/presets.md:150`, finding 4 at `:175`).
+- **Inputs.** All clips, models, Ollama.
+- **Docs to update.** `docs/benchmarks/presets.md:141` (limits of the 8 GB verdict), `:150` and `:175`; `docs/usage.md:159`.
+- **Status.** open (frozen backlog).
+
+### `batch-spread`
+
+- **Measures.** The spread between runs and the batch size choice, with `--asr-batch-size 2` against the preset sizes.
+- **Command.** `uv run --extra rocm pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output benchmarks/results/batch2.json`. The repeat at the preset batch sizes is `regression-baseline`, so it is not run again here (`docs/benchmarks/presets.md:152`).
+- **Inputs.** All clips, models, Ollama.
+- **Docs to update.** `docs/benchmarks/presets.md:152` and the [chosen batch sizes](presets.md#chosen-batch-sizes), `docs/usage.md:159` ("no size was run twice").
+- **Status.** open (frozen backlog); needs `regression-baseline` for the other half.
+
+### `episode-merge-gap-3`
+
+- **Measures.** Whether merging VAD spans across 3 s instead of 1 s makes `best` decode the episode faster (136 windows become 68); it would show the saving, not the timing cost.
+- **Command.** `uv run --extra rocm pewpew-syncro-bench --episode FILE --preset best --vad-merge-gap-s 3 --output benchmarks/results/episode-merge3.json`, to compare with the 277.9 s decode of the [episode run](bench_episode_20261205.md) (`docs/benchmarks/episode-asr-analysis.md:194`).
+- **Inputs.** The episode file.
+- **Docs to update.** `docs/benchmarks/episode-asr-analysis.md:186-194`.
+- **Status.** open, **on hold**: the runtime target is met (346.0 s against about 350 s), the analysis "neither runs nor requests that test", and new sweeps need an explicit founder request. It is listed so that it is not asked for twice; the script never runs it by default.
+
+## Done
+
+Covered by a recorded founder run; listed with the block, not run again.
+
+| Topic | Evidence | Block |
+| --- | --- | --- |
+| Whole episode through both presets, runtime and peak VRAM on the RX 9070 (2026-12-05, commit `7849865`): `fast` 178.3 s, `best` 346.0 s, peak VRAM 6.68 GiB, no offload, no allocator variable | [presets.md](presets.md#alpha-acceptance-run), [alpha-acceptance.md](../alpha-acceptance.md) | [bench_episode_20261205.md](bench_episode_20261205.md) |
+| Baseline Stage 1: both presets on six clips, CER, chrF, timing, VRAM | [presets.md](presets.md#baseline-stage-1) | [bench_best_20261205.md](bench_best_20261205.md), [bench_fast_20261205.md](bench_fast_20261205.md) |
+| No allocator default: both presets run without crash with no variable set | the alpha run (`env: none`), [usage.md](../usage.md#expandable-segments) | [bench_episode_20261205.md](bench_episode_20261205.md) |
+| First GPU run, both presets (2026-12-02) and batch sizes 2, 4 and 8 (2026-12-03) | [presets.md](presets.md#results-gpu), [batch size](presets.md#batch-size-gpu) | [bench_result.md](bench_result.md); the batch-size blocks are not kept |
+| Fresh install on the RX 9070 | [alpha-acceptance.md](../alpha-acceptance.md) criterion 2 | [install-rocm.md](../install-rocm.md#fresh-install-check-2026-12-05) |
+| Old whole-file voice separation trial on the RX 9070 (394.62 s, 0.97 GiB VRAM, 10.26 GiB RSS); history, not the pipeline step | [voice-separation-trial.md](../research/voice-separation-trial.md) | [bench_separation-episode_20261206.md](bench_separation-episode_20261206.md) |
+| `best` at batch 8 with expandable segments: crashed on ROCm, the run is dropped | [presets.md](presets.md#dropped-for-rocm-best-at-batch-8-with-expandable-segments) | none |
+| Temperature fallback of `best`: ruled out on the CPU count, no GPU run (decision of the CEO) | [episode-asr-analysis.md](episode-asr-analysis.md#temperature-fallback-cpu-count-on-best) | none |
+
+## Not on the RX 9070
+
+These are open in the docs but no part of this list can run them. They are named so that nobody asks the founder for them.
+
+| Topic | Why not a part | Where |
+| --- | --- | --- |
+| `ctranslate2` on a GPU (transcribe time, CER against the span loop, peak VRAM), the per-backend `compression_ratio_threshold` effect, `--asr-redecode`, `--asr-split-at-gaps` on `ctranslate2` | Needs an NVIDIA GPU; ROCm runs `transformers` only | `docs/benchmarks/presets.md:154-161`, `docs/install-cuda.md:111`, `docs/benchmarks/vad-sweep.md:755-768` |
+| CUDA and `expandable_segments` on CUDA, the whole NVIDIA install | Needs an NVIDIA GPU; documented as untested | `docs/usage.md:178`, `docs/known-limitations.md:17-19` |
+| Both presets on a real 8 GB card (RX 9060 XT), other AMD cards (gfx1200, gfx1100/1101/1102) | Needs other hardware; outside the alpha acceptance scope | `docs/benchmarks/presets.md:149`, `docs/install-rocm.md:42-45`, `docs/known-limitations.md:21-23` |
+| The founder's listening rating of the separation (voice clean, artefacts, dialogue kept out, overall), and whether the seams can be heard | A person listening, not a measurement. The excerpts of `separation-clips` and `separation-episode` are its input; no script part yet | `docs/research/voice-separation-trial.md:348-377`, `docs/benchmarks/bench.md:272`, `docs/usage.md:303` |
+| Listening check of the annotated fight-clip lines; references of the clips checked by a Japanese speaker | A person listening. `scripts/check-lines.sh` prepares it and runs on any machine; it is not a GPU run and no script part yet | `docs/benchmarks/vocalizations.md:33`, `docs/benchmarks/clips.md:46` |
+| German naturalness and translation quality read by a German speaker; speech removal on anime judged by ear | A person reading or listening; no script part yet | `docs/benchmarks/translation-models.md:73`, `docs/research/local-ai-stack.md:284` |
