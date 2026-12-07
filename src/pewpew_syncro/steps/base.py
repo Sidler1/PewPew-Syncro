@@ -74,6 +74,8 @@ class AsrStats:
     On the batched ctranslate2 path `silence_dropped_spans` lost all their segments as silence and
     `redecoded_spans` were decoded again by the span loop (only with `asr_redecode`); both are 0 on the other paths.
     `decode_counts` is None on ctranslate2, which does not count; a retry after out of memory starts it over.
+    With the opt-in VAD rescue pass, `rescued_spans` are the extra windows it decoded and `rescued_segments` the
+    segments of them that passed its guards and the hallucination filter; all other figures are those of the first pass.
     """
 
     vad_spans: list[tuple[float, float]] = field(default_factory=list)
@@ -86,6 +88,8 @@ class AsrStats:
     silence_dropped_spans: int = 0
     redecoded_spans: int = 0
     decode_counts: DecodeCounts | None = None
+    rescued_spans: int = 0
+    rescued_segments: int = 0
 
 
 @dataclass
