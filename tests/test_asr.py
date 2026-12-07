@@ -197,9 +197,11 @@ def tiny_whisper():
     return model, torch.randn(2, 128, 3000).half()
 
 
-def load_tiny_whisper(monkeypatch):
-    """The tiny Whisper as _load_asr sets it up, and its features."""
+def load_tiny_whisper(monkeypatch, configure=None):
+    """The tiny Whisper as _load_asr sets it up, and its features; `configure(model)` runs before the setup."""
     model, features = tiny_whisper()
+    if configure:
+        configure(model)
     fake_transformers = types.SimpleNamespace(
         pipeline=lambda *a, **k: types.SimpleNamespace(model=model),
         AutoModelForSpeechSeq2Seq=types.SimpleNamespace(from_pretrained=lambda *a, **k: model),
@@ -1304,3 +1306,182 @@ def test_transcribe_cuts_the_skip_ranges_out_of_merged_windows(monkeypatch):
     result = step().run(replace(context, config=config, skip_ranges=[SkipRange(3, 6, "opening", "manual")]))
     assert decoded == [(1.0, 3.0), (6.0, 12.0)]
     assert result.asr_stats.vad_spans == decoded
+
+
+def word_timestamp_kwargs(kwargs):
+    """What the transformers pipeline passes to generate for word timestamps: two windows, the second half as long."""
+    torch = pytest.importorskip("torch")
+    mask = torch.ones(2, 3000, dtype=torch.long)
+    mask[1, 1500:] = 0
+    return {
+        **kwargs,
+        "return_token_timestamps": True,
+        "return_segments": True,
+        "attention_mask": mask,
+        "temperature": (0.0, 0.2),
+        "logprob_threshold": -1.0,
+        "no_speech_threshold": None,
+        "compression_ratio_threshold": None,
+    }
+
+
+def retry_first_window_only(model):
+    """The temperature fallback as Whisper runs it: window 0 fails its check at temperature 0 and is decoded again."""
+    check = model._need_fallback
+    model._need_fallback = lambda seq, outs, i, *rest: (i == 0 and rest[-1] == 0, check(seq, outs, i, *rest)[1])
+
+
+def test_word_timestamps_survive_a_retry_of_part_of_a_batch(monkeypatch, caplog):
+    """The retry decodes one window while num_frames still lists both: transformers used to fail with IndexError."""
+    torch = pytest.importorskip("torch")
+    model, features, kwargs = load_tiny_whisper(monkeypatch)
+    model.generation_config.alignment_heads = [[0, 0]]
+    retry_first_window_only(model)
+    with torch.inference_mode(), caplog.at_level(logging.WARNING):
+        result = model.generate(features, **word_timestamp_kwargs(kwargs))
+    assert result["sequences"].shape[0] == 2
+    assert len(result["segments"]) == 2
+    assert "Word timestamps of 1 retried window(s) are taken without the window lengths" in caplog.text
+
+
+def test_word_timestamps_of_a_batch_without_retry_get_the_window_lengths(monkeypatch, caplog):
+    torch = pytest.importorskip("torch")
+    seen = []
+
+    def spy(model):
+        extract = model._extract_token_timestamps
+
+        def spied(outputs, heads, **kwargs):
+            seen.append(kwargs["num_frames"].tolist())
+            return extract(outputs, heads, **kwargs)
+
+        model._extract_token_timestamps = spied
+
+    model, features, kwargs = load_tiny_whisper(monkeypatch, configure=spy)
+    model.generation_config.alignment_heads = [[0, 0]]
+    with torch.inference_mode(), caplog.at_level(logging.WARNING):
+        result = model.generate(features, **word_timestamp_kwargs(kwargs))
+    assert seen[0] == [3000, 1500]  # later loops of the long-form decoding start further in; all still list both windows
+    assert all(len(frames) == 2 for frames in seen)
+    assert len(result["segments"]) == 2
+    assert "Word timestamps" not in caplog.text
+
+
+def test_word_timestamps_are_skipped_with_a_reason_when_the_extraction_fails(monkeypatch, caplog):
+    """An empty generate output reaches the extraction as a batch it cannot index: no crash, zero timestamps."""
+    torch = pytest.importorskip("torch")
+
+    def failing(model):
+        def extract(outputs, heads, **kwargs):
+            raise IndexError("index 0 is out of bounds for dimension 0 with size 0")
+
+        model._extract_token_timestamps = extract
+
+    model, features, kwargs = load_tiny_whisper(monkeypatch, configure=failing)
+    model.generation_config.alignment_heads = [[0, 0]]
+    with torch.inference_mode(), caplog.at_level(logging.WARNING):
+        result = model.generate(features, **word_timestamp_kwargs(kwargs))
+    assert result["sequences"].shape[0] == 2
+    assert "Word timestamps skipped for" in caplog.text
+    assert "index 0 is out of bounds" in caplog.text
+
+
+def test_word_timestamps_of_an_empty_batch_are_empty_and_logged(monkeypatch, caplog):
+    torch = pytest.importorskip("torch")
+
+    def explode(*args, **kwargs):
+        raise AssertionError("an empty batch must not reach transformers")
+
+    guarded = asr._guard_token_timestamps(explode)
+    outputs = types.SimpleNamespace(sequences=torch.zeros((0, 7), dtype=torch.long))
+    with caplog.at_level(logging.WARNING):
+        timestamps = guarded(outputs, [[0, 0]], num_frames=torch.tensor([]), num_input_ids=4)
+    assert timestamps.shape == (0, 7)
+    assert "returned no window" in caplog.text
+
+
+def test_a_window_without_audio_is_not_given_to_the_pipeline(monkeypatch, caplog):
+    fake_torch(monkeypatch, available=False)
+    log = []
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=3, asr_split_at_gaps=True)
+    spans = [(1.0, 1.0), (2.0, 4.0), (6.0, 6.0)]
+
+    def whisper(inputs, batch_size, **kwargs):
+        assert all(len(window["raw"]) for window in inputs), "an empty window reached Whisper"
+        return length_tagging_whisper(log)(inputs, batch_size, **kwargs)
+
+    with caplog.at_level(logging.WARNING):
+        segments = asr._transcribe(whisper, [0.0] * asr.SAMPLE_RATE * 8, spans, config)
+    assert log == [(3, [2])]
+    assert [(s.start, s.text) for s in segments] == [(2.0, "2")]
+    assert caplog.text.count("has no audio") == 2
+
+
+def test_only_empty_windows_return_no_segments_without_calling_the_pipeline(monkeypatch):
+    fake_torch(monkeypatch, available=False)
+
+    def whisper(*args, **kwargs):
+        raise AssertionError("no window to decode")
+
+    config = Config(input_video=Path("a.mp4"), asr_split_at_gaps=True)
+    assert asr._transcribe(whisper, [0.0] * asr.SAMPLE_RATE, [(1.0, 1.0)], config) == []
+
+
+def word_timestamp_generate(model, features, kwargs):
+    """generate as the pipeline calls it for word timestamps, returning the dict with everything it keeps."""
+    torch = pytest.importorskip("torch")
+    model.generation_config.alignment_heads = [[0, 0]]
+    options = {**word_timestamp_kwargs(kwargs), "return_segments": False, "return_dict_in_generate": True}
+    torch.manual_seed(0)  # the temperature fallback samples
+    with torch.inference_mode():
+        return model.generate(features, num_frames=torch.tensor([3000, 1500]), **options)
+
+
+def test_word_timestamps_keep_the_encoder_attention_of_every_layer_and_head():
+    """The cause of the high VRAM peak: generate returns layers x heads x 1500 x 1500 fp16 values per window.
+
+    The tiny model shows the formula; with it, large-v3 (32 layers, 20 heads) holds 2.7 GiB per window.
+    """
+    model, features = tiny_whisper()
+    config = model.config
+    result = word_timestamp_generate(model, features, {"max_new_tokens": 8, "language": "ja", "task": "transcribe"})
+    kept = sum(t.numel() * t.element_size() for t in result["encoder_attentions"])
+    per_window = config.encoder_layers * config.encoder_attention_heads * 1500 * 1500 * 2
+    assert kept == 2 * per_window
+    assert 32 * 20 * 1500 * 1500 * 2 / 2**30 == pytest.approx(2.68, abs=0.01)
+
+
+def test_word_timestamps_leave_the_encoder_attention_out_and_change_nothing_else(monkeypatch):
+    torch = pytest.importorskip("torch")
+    model, features = tiny_whisper()
+    kwargs = {"max_new_tokens": 8, "language": "ja", "task": "transcribe"}
+    before = word_timestamp_generate(model, features, kwargs)
+    asr._skip_encoder_attentions(model)
+    after = word_timestamp_generate(model, features, kwargs)
+    assert before["encoder_attentions"] and not after.get("encoder_attentions")
+    assert len(after["cross_attentions"]) == len(before["cross_attentions"])  # the timestamps need these
+    assert torch.equal(after["sequences"], before["sequences"])
+    assert torch.equal(after["token_timestamps"], before["token_timestamps"])
+
+
+def test_load_asr_keeps_the_encoder_attention_out_of_word_timestamps(monkeypatch):
+    """The encoder of the long-form path _load_asr sets up is never asked for its attention."""
+    asked = []
+
+    def spy(model):
+        forward = model.model.encoder.forward
+
+        def encoder(*args, **kwargs):
+            asked.append(kwargs.get("output_attentions"))
+            return forward(*args, **kwargs)
+
+        model.model.encoder.forward = encoder
+
+    model, features, kwargs = load_tiny_whisper(monkeypatch, configure=spy)
+    result = word_timestamp_generate(model, features, kwargs)
+    assert asked and not any(asked)  # the base passes True here
+    assert result["token_timestamps"].shape[0] == 2
+
+
+def test_a_model_without_an_encoder_is_left_as_it_is():
+    asr._skip_encoder_attentions(types.SimpleNamespace())
