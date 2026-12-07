@@ -79,7 +79,7 @@ BLOCK_END = "===== END REPORT ====="
 EXCERPT_SECONDS = 20.0  # length of the listening excerpts of --separation
 EXCERPT_DIR = "excerpts"
 SEAM_WINDOW_S = 2.5  # the background of the two runs is compared this far either side of each seam
-SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db")
+SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db", "leakage_floor", "voice_rms_in_cues_db")
 SEPARATION_STAT_KEYS = (
     "wall_seconds", "extract_seconds", "model_seconds", "mix_seconds",
     "peak_vram_reserved_gib", "peak_vram_allocated_gib", "peak_rss_gib",
@@ -1693,13 +1693,25 @@ def write_excerpts(folder: Path, name: str, offset: float, rate: int, stems: dic
     return written
 
 
-def _stem_metrics(background: Any, mix: Any, rate: int, cues: list[tuple[float, float]], duration: float) -> dict[str, Any]:
-    """The three metrics of one background stem; leakage on the whole stem, counted inside the cues."""
+def _stem_metrics(
+    background: Any, voice: Any, mix: Any, rate: int, cues: list[tuple[float, float]], duration: float
+) -> dict[str, Any]:
+    """The metrics of one pair of stems; leakage and its floor on the whole background stem, one VAD run for both.
+
+    `leakage_floor` is the same judge outside the cues, `voice_rms_in_cues_db` the voice stem against the mix inside them.
+    """
     outside = separation_metrics.complement_intervals(cues, duration)
+    spans = separation_metrics.silero_speech_spans(background, rate)
+
+    def judge(signal: Any, sample_rate: int) -> list[tuple[float, float]]:
+        return spans
+
     return {
-        "voice_leakage": separation_metrics.voice_leakage(background, rate, cues, vad=separation_metrics.silero_speech_spans),
+        "voice_leakage": separation_metrics.voice_leakage(background, rate, cues, vad=judge),
         "rms_ratio_db": separation_metrics.rms_ratio_db(background, mix, rate, cues),
         "music_effects_loss_db": separation_metrics.music_effects_loss_db(mix, background, rate, outside),
+        "leakage_floor": separation_metrics.leakage_floor(background, rate, cues, vad=judge),
+        "voice_rms_in_cues_db": separation_metrics.voice_rms_in_cues_db(voice, mix, rate, cues),
     }
 
 
@@ -1732,12 +1744,15 @@ def max_seam_excerpt(
 
 
 def _seam_comparison(
-    one_part: Any, parted: Any, mix: Any, rate: int, cues: list[tuple[float, float]], duration: float,
-    part_seconds: float, overlap_seconds: float, parted_stats: dict[str, Any],
+    one_part: Any, parted: Any, voices: tuple[Any, Any], mix: Any, rate: int, cues: list[tuple[float, float]],
+    duration: float, part_seconds: float, overlap_seconds: float, parted_stats: dict[str, Any],
 ) -> dict[str, Any]:
-    """The fields of a clip's `seam` block: both runs' metrics, their deltas and the background difference at the seams."""
-    baseline = _stem_metrics(one_part, mix, rate, cues, duration)
-    split = _stem_metrics(parted, mix, rate, cues, duration)
+    """The fields of a clip's `seam` block: both runs' metrics, their deltas and the background difference at the seams.
+
+    `voices` are the voice stems of the one-part and of the parted run.
+    """
+    baseline = _stem_metrics(one_part, voices[0], mix, rate, cues, duration)
+    split = _stem_metrics(parted, voices[1], mix, rate, cues, duration)
     seams = seam_positions(duration, part_seconds, overlap_seconds)
     differences = separation_metrics.max_seam_difference(one_part, parted, rate, seams, SEAM_WINDOW_S)
     return {
@@ -1766,25 +1781,25 @@ def separate_clip(
     """
     import soundfile
 
-    def read_background(context: PipelineContext, rate: int) -> Any:
-        stem, stem_rate = soundfile.read(str(context.artifacts["background"]), dtype="float32", always_2d=True)
+    def read_stem(context: PipelineContext, rate: int, kind: str) -> Any:
+        stem, stem_rate = soundfile.read(str(context.artifacts[kind]), dtype="float32", always_2d=True)
         if stem_rate != rate:
-            raise SeparationError(f"The background stem has {stem_rate} Hz, the extracted track {rate} Hz.")
+            raise SeparationError(f"The {kind} stem has {stem_rate} Hz, the extracted track {rate} Hz.")
         return stem
 
-    parted = parted_stats = None
+    parted = parted_voice = parted_stats = None
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
         clip_config = dataclasses.replace(config, input_video=clip.video, output_dir=Path(scratch))
         context = SeparateVoice().run(PipelineContext(clip_config))
         mix_path = Path(scratch) / "mix.wav"
         extract_track(check_ffmpeg(), clip.video, mix_path, config.source_lang)
         mix, rate = soundfile.read(str(mix_path), dtype="float32", always_2d=True)
-        background = read_background(context, rate)
+        background, voice = read_stem(context, rate, "background"), read_stem(context, rate, "voice")
         if seam:
             parted_config = dataclasses.replace(clip_config, output_dir=Path(scratch) / "parted")
             parted_step = SeparateVoice(["--part-seconds", f"{seam[0]:g}", "--overlap-seconds", f"{seam[1]:g}"])
             parted_context = parted_step.run(PipelineContext(parted_config))
-            parted = read_background(parted_context, rate)
+            parted, parted_voice = read_stem(parted_context, rate, "background"), read_stem(parted_context, rate, "voice")
             parted_stats = dataclasses.asdict(parted_context.separation_stats) if parted_context.separation_stats else {}
     duration = len(mix) / rate
     cues = separation_metrics.merge_intervals(((cue.start, cue.end) for cue in clip.ja), duration)
@@ -1794,13 +1809,15 @@ def separate_clip(
         "audio_seconds": round(duration, 3),
         "cues": len(cues),
         "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
-        **_stem_metrics(background, mix, rate, cues, duration),
+        **_stem_metrics(background, voice, mix, rate, cues, duration),
         **{key: stats.get(key) for key in SEPARATION_STAT_KEYS},
         "excerpt_start_s": round(offset, 3),
         "excerpts": write_excerpts(excerpt_folder, clip.name, offset, rate, {"mix": mix, "background": background}),
     }
     if parted is not None:
-        row["seam"] = _seam_comparison(background, parted, mix, rate, cues, duration, *seam, parted_stats)
+        row["seam"] = _seam_comparison(
+            background, parted, (voice, parted_voice), mix, rate, cues, duration, *seam, parted_stats
+        )
         if row["seam"]["seams_s"]:
             first = seam_excerpt_offset(row["seam"]["seams_s"][0], duration)
             row["seam"]["excerpt_start_s"] = round(first, 3)
@@ -1888,15 +1905,20 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
     def cell(value: float | None, digits: int, sign: bool = False) -> str:
         return "n/a" if value is None else f"{value:{'+' if sign else ''}.{digits}f}"
 
+    first_three = (("voice_leakage", 3), ("rms_ratio_db", 1), ("music_effects_loss_db", 1))
+    floor_and_voice = (("leakage_floor", 3), ("voice_rms_in_cues_db", 1))
     rows, seam_lines, max_lines = [], [], []
     for name, clip in report["clips"].items():
         seam = clip["seam"]
         one, split, delta = seam["one_part"], seam["parted"], seam["delta"]
         rows.append([
             name,
-            *(cell(one[key], digits) for key, digits in (("voice_leakage", 3), ("rms_ratio_db", 1), ("music_effects_loss_db", 1))),
-            *(cell(split[key], digits) for key, digits in (("voice_leakage", 3), ("rms_ratio_db", 1), ("music_effects_loss_db", 1))),
-            *(cell(delta[key], digits, True) for key, digits in (("voice_leakage", 3), ("rms_ratio_db", 1), ("music_effects_loss_db", 1))),
+            *(cell(one[key], digits) for key, digits in first_three),
+            *(cell(split[key], digits) for key, digits in first_three),
+            *(cell(delta[key], digits, True) for key, digits in first_three),
+            *(cell(one[key], digits) for key, digits in floor_and_voice),
+            *(cell(split[key], digits) for key, digits in floor_and_voice),
+            *(cell(delta[key], digits, True) for key, digits in floor_and_voice),
             str(len(seam["seams_s"])), cell(seam["max_background_difference_overall"], 4),
         ])
         pairs = ", ".join(
@@ -1915,7 +1937,9 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
                 )
     header = [
         "clip", "leakage 1p", "RMS dB 1p", "loss dB 1p", "leakage parted", "RMS dB parted", "loss dB parted",
-        "leakage delta", "RMS dB delta", "loss dB delta", "seams", "max seam diff",
+        "leakage delta", "RMS dB delta", "loss dB delta",
+        "leak_floor 1p", "voice_dB 1p", "leak_floor parted", "voice_dB parted", "leak_floor delta", "voice_dB delta",
+        "seams", "max seam diff",
     ]
     return [
         "",
@@ -1926,7 +1950,7 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
         ),
         format_table(header, rows), "",
         (
-            "delta: parted minus 1p; max seam diff: largest absolute sample difference of the two background stems "
+            "delta: parted minus 1p; leak_floor and voice_dB as in the table above; max seam diff: largest absolute sample difference of the two background stems "
             f"within {settings['seam_window_seconds']:g} s either side of a seam (full scale = 1.0)"
         ),
         *seam_lines,
@@ -1958,7 +1982,8 @@ def render_separation_report(
     rows = [
         [
             name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
-            cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1), cell(values["wall_seconds"], 1),
+            cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
+            cell(values["leakage_floor"], 3), cell(values["voice_rms_in_cues_db"], 1), cell(values["wall_seconds"], 1),
             cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
         ]
         for name, values in sections.items()
@@ -1978,7 +2003,8 @@ def render_separation_report(
     ]
     if rows:
         header = [
-            "clip", "audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "wall s", "peak VRAM GiB", "peak RSS GiB",
+            "clip", "audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
+            "wall s", "peak VRAM GiB", "peak RSS GiB",
         ]
         lines += [
             "", format_table(header, rows), "",
@@ -1986,7 +2012,9 @@ def render_separation_report(
             "RMS in cues: background relative to the mix inside the cues in dB (the voice removed lowers it)",
             f"loss out of cues: energy of mix - background relative to the mix outside the cues in dB "
             f"({separation_metrics.DB_FLOOR:g} = floor, nothing lost; 0 = all lost)",
-            "TOTAL: the three metrics are means over the clips, audio s and wall s sums, the peaks maxima; n/a = not measured",
+            "leak_floor: share of the time outside the cues with VAD speech in the background stem (the judge's false alarms)",
+            "voice_dB: voice stem relative to the mix inside the cues in dB (very negative = the voice stem is near silent)",
+            "TOTAL: the metrics are means over the clips, audio s and wall s sums, the peaks maxima; n/a = not measured",
             f"excerpts: {settings['excerpt_seconds']:g} s of mix and background per clip from the start of its first cue "
             f"(kept inside the clip) as {EXCERPT_DIR}/<clip>.mix.wav and <clip>.background.wav next to the result file",
         ]

@@ -139,6 +139,33 @@ def voice_leakage(
     return min(1.0, _overlap_seconds(speech, inside) / cue_time)
 
 
+def leakage_floor(
+    background: Any, sample_rate: int, cues: Sequence[Interval], vad: VadFunction = silero_speech_spans
+) -> float | None:
+    """Share of the time outside the cues in which the VAD finds speech in the background stem: the judge's false alarms.
+
+    The reference for `voice_leakage`: the same judge and settings on the complement of the cues within the clip,
+    where the stem holds no dialogue (0 = no false alarm, 1 = speech everywhere). With no cues the whole clip is
+    outside. None when the cues cover the whole clip, so no time is left outside.
+    """
+    duration = len(_signal(background)) / sample_rate
+    outside = complement_intervals(cues, duration)
+    outside_time = total_seconds(outside)
+    if outside_time <= 0.0:
+        return None
+    speech = merge_intervals(vad(background, sample_rate), duration)
+    return min(1.0, _overlap_seconds(speech, outside) / outside_time)
+
+
+def voice_rms_in_cues_db(voice: Any, mix: Any, sample_rate: int, cues: Sequence[Interval]) -> float | None:
+    """RMS of the voice stem relative to the RMS of the mix inside the cues, in dB (20 log10 of the amplitude ratio).
+
+    0 dB: the voice stem is as loud as the mix (it holds everything); -6 dB: half the amplitude. A silent voice stem
+    gives `DB_FLOOR` (a very low, finite value). None when the cues hold no samples or the mix is silent there.
+    """
+    return rms_ratio_db(voice, mix, sample_rate, cues)
+
+
 def rms_ratio_db(background: Any, mix: Any, sample_rate: int, intervals: Sequence[Interval]) -> float | None:
     """RMS of the background relative to the RMS of the mix inside `intervals`, in dB.
 
