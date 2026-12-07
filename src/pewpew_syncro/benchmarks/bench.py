@@ -38,7 +38,7 @@ from pewpew_syncro.benchmarks.vocal import (
     score_segments,
 )
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
-from pewpew_syncro.config import SEPARATION_EXTRAS, Config
+from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_EXTRAS, SEPARATION_MODELS, Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.separation import SeparateVoice, SeparationError, check_separation, detect_extra
 from pewpew_syncro.separation_seams import check_part_sizes, seam_positions
@@ -1573,6 +1573,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--separation-extra", choices=SEPARATION_EXTRAS,
         help="extra of the separation environment (default: from the installed torch)",
     )
+    parser.add_argument(
+        "--separation-model", choices=SEPARATION_MODELS, default=DEFAULT_SEPARATION_MODEL,
+        help="voice separation model, with --separation or --episode --separate-voice; bandit-v2-multi needs its weights "
+        "fetched first with `pewpew-syncro-fetch-models --separation-model bandit-v2-multi` (default: %(default)s)",
+    )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit or Ollama offloads to the CPU")
     return parser
@@ -1882,6 +1887,7 @@ def build_separation_report(
         "mode": "separation",
         "settings": {
             "separation_extra": config.separation_extra or detect_extra(),
+            **({} if config.separation_model == DEFAULT_SEPARATION_MODEL else {"separation_model": config.separation_model}),
             "language": config.source_lang,
             "part_seconds": PART_SECONDS,
             "overlap_seconds": OVERLAP_SECONDS,
@@ -1966,6 +1972,11 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
     ]
 
 
+def _separation_model_name(settings: dict[str, Any]) -> str:
+    """The model of a separation report; reports without a `separation_model` setting are BandIt Plus runs."""
+    return "Bandit v2 multi" if settings.get("separation_model") == "bandit-v2-multi" else "BandIt Plus"
+
+
 def render_separation_report(
     report: dict[str, Any], files: list[Path] = (), notes: list[str] = (), crash: Crash | None = None
 ) -> str:
@@ -1992,7 +2003,7 @@ def render_separation_report(
     lines = [
         BLOCK_START,
         f"status: {status}",
-        "mode: separation quality (BandIt Plus worker of the pipeline step; metrics with Silero VAD on the CPU)",
+        f"mode: separation quality ({_separation_model_name(settings)} worker of the pipeline step; metrics with Silero VAD on the CPU)",
         f"separation: extra {settings['separation_extra']}, parts of {settings['part_seconds']:g} s "
         f"with {settings['overlap_seconds']:g} s overlap, language {settings['language']}",
         *_commit_lines(system),
@@ -2093,6 +2104,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--seam-part-seconds and --seam-overlap-seconds need --separation")
     elif (args.separate_voice or args.separation_extra) and not args.episode:
         parser.error("--separate-voice and --separation-extra need --episode (or --separation for --separation-extra)")
+    if args.separation_model != DEFAULT_SEPARATION_MODEL and not (args.separation or args.separate_voice):
+        parser.error("--separation-model needs --separation, or --episode with --separate-voice")
     if args.episode:
         partial_modes = {"--translate-only": args.translate_only, "--asr-only": args.asr_only}
         excluded = [name for name, given in {**partial_modes, "--glossary": args.glossary}.items() if given]
@@ -2115,7 +2128,10 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as err:
                 parser.error(f"--seam-part-seconds/--seam-overlap-seconds: {err}")
         try:
-            separation_config = Config(input_video=Path(), source_lang=args.source_lang, separation_extra=args.separation_extra)
+            separation_config = Config(
+                input_video=Path(), source_lang=args.source_lang, separation_extra=args.separation_extra,
+                separation_model=args.separation_model,
+            )
         except ValueError as err:
             parser.error(str(err))
         return _separation_only(args, separation_config)
@@ -2141,6 +2157,7 @@ def main(argv: list[str] | None = None) -> int:
                     vad_merge_gap_s=args.vad_merge_gap_s[0],
                     separate_voice=args.separate_voice,
                     separation_extra=args.separation_extra,
+                    separation_model=args.separation_model,
                 )))
         except ValueError as err:
             parser.error(str(err))

@@ -42,6 +42,7 @@ A clip is skipped with a note when it is not fetched or when its `ja.srt` or `de
 | `--separation` | Run only the voice separation step on the clips with a `ja.srt` and score the stems against the cues, see [Separation quality](#separation-quality). Not together with `--translate-only`, `--asr-only`, `--vad-only`, `--episode`, `--glossary`, `--separate-voice` or `--preset`. `--clips` selects the clips. Run it with [`scripts/bench-separation.sh`](#separation-script) |
 | `--seam-part-seconds N` | With `--separation`: separate each clip a second time in parts of N seconds and compare it with the normal run, see [Seam comparison](#seam-comparison). `--seam-overlap-seconds S` (default 5) sets their overlap; N must be longer than twice S |
 | `--separation-extra {rocm,cuda,cpu}` | Extra of the separation environment `.venv-separation` (default: from the installed torch, see [Voice separation](../usage.md#voice-separation)). With `--separation` or `--episode --separate-voice` |
+| `--separation-model {bandit-plus,bandit-v2-multi}` | Model of the separation (default `bandit-plus`; `bandit-v2-multi` needs its weights fetched first, see [Voice separation](../usage.md#voice-separation)). With `--separation` or `--episode --separate-voice`; a `--separation` report names a non-default model in its settings |
 | `--vram-limit-gb N` | Flag steps above this peak VRAM (default 8, in GiB) |
 | `--fail-over-limit` | Exit with 1 when a step is above the limit or Ollama ran the translation model partly on the CPU ([offload](#ollama-cpu-offload)) |
 

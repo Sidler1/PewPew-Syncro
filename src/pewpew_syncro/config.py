@@ -15,6 +15,9 @@ DEFAULT_ASR_BACKEND = ASR_BACKENDS[0]
 TRANSLATION_CONTEXT_MODES = ("translated", "source")
 # The extras of the voice separation (separation-rocm, separation-cuda, separation-cpu), see separation.py.
 SEPARATION_EXTRAS = ("rocm", "cuda", "cpu")
+# The separation models: BandIt Plus (default) and the opt-in Bandit v2 `multi`, see separation.py.
+SEPARATION_MODELS = ("bandit-plus", "bandit-v2-multi")
+DEFAULT_SEPARATION_MODEL = SEPARATION_MODELS[0]
 # Greedy decoding keeps VRAM use low; beams multiply the decoder cache.
 # Batch sizes keep recognition below about 7 GiB, see docs/benchmarks/presets.md.
 # Both translation models fit 8 GB with their KV cache; translategemma:12b does not and is opt-in.
@@ -81,6 +84,8 @@ class Config:
     separate_voice: bool = False
     # Which separation extra the stems are made with; None takes the one that fits the installed torch.
     separation_extra: str | None = None
+    # Which model separates; the web jobs keep the default.
+    separation_model: str = DEFAULT_SEPARATION_MODEL
 
     def __post_init__(self) -> None:
         if self.preset not in PRESETS:
@@ -113,6 +118,10 @@ class Config:
         if self.separation_extra is not None and self.separation_extra not in SEPARATION_EXTRAS:
             raise ValueError(
                 f"Unknown separation_extra '{self.separation_extra}'; choose one of: {', '.join(SEPARATION_EXTRAS)}."
+            )
+        if self.separation_model not in SEPARATION_MODELS:
+            raise ValueError(
+                f"Unknown separation_model '{self.separation_model}'; choose one of: {', '.join(SEPARATION_MODELS)}."
             )
 
     @property
