@@ -597,14 +597,12 @@ def _transcribe(
 
     if hasattr(asr, "decode_counts"):
         asr.decode_counts = DecodeCounts()  # a retry after out of memory starts over
-    inputs = [
-        {"raw": audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)], "sampling_rate": SAMPLE_RATE}
-        for start, end in spans
-    ]
+    # The pipeline may pop "raw" and "sampling_rate" from the dicts it gets, so the audio is kept in its own list.
+    windows = [audio[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)] for start, end in spans]
     # Longest first, so that a batch holds windows of similar length; the results go back to time order.
     order = []
     for i in _longest_first(spans):
-        if len(inputs[i]["raw"]) == 0:  # no audio to decode; Whisper cannot take it
+        if len(windows[i]) == 0:  # no audio to decode; Whisper cannot take it
             log.warning("Window %.3f-%.3f s has no audio and is not decoded.", *spans[i])
         else:
             order.append(i)
@@ -612,7 +610,7 @@ def _transcribe(
         return []
     with torch.inference_mode():
         results = asr(
-            [inputs[i] for i in order],
+            [{"raw": windows[i], "sampling_rate": SAMPLE_RATE} for i in order],
             batch_size=config.asr_batch_size,
             return_timestamps="word" if config.asr_split_at_gaps else True,
             generate_kwargs=generate_kwargs(config),
@@ -620,7 +618,7 @@ def _transcribe(
     chunks_per_span: list[list[dict]] = [[] for _ in spans]
     for i, result in zip(order, results):
         chunks = result["chunks"]
-        if rescue and chunks and not _rescued_window_keeps(asr, inputs[i]["raw"], chunks, config):
+        if rescue and chunks and not _rescued_window_keeps(asr, windows[i], chunks, config):
             chunks = []
         chunks_per_span[i] = chunks
     if config.asr_split_at_gaps:
