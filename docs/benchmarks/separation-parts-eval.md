@@ -30,7 +30,7 @@ Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-
 | Peak RAM (RSS) | 2.79 to 2.88 GiB; the maximum, 2.88 GiB, is the 195.3 s clip | `peak RSS GiB` |
 | Runtime, normal run | 52.3 to 63.7 s per clip; 345.1 s for the 945.4 s of audio of the six clips (the sum of six runs, not an episode) | `wall s`, `TOTAL` |
 | Model time | 50.9 to 61.75 s per clip, the largest part of the wall time | JSON `model_seconds` |
-| Runtime, parted run (45 s parts) | 66.6 to 87.4 s per clip, 1.13 to 1.56 times the normal run (derived from the two `wall_seconds`) | JSON `seam.parted.wall_seconds` |
+| Runtime, parted run (45 s parts) | 66.2 to 87.4 s per clip, 1.13 to 1.56 times the normal run (derived from the two `wall_seconds`) | JSON `seam.parted.wall_seconds` |
 | Peak VRAM and RAM of the parted run | **Absent**: the block records only its wall time | JSON `seam.parted` |
 
 These values hold for one part of up to 195 s on the RX 9070. How the peak RAM grows over 5 parts is not in the files of this run. The CPU run with synthetic tracks rose from 2.79 GiB (one part) to 3.18 GiB (3 parts) ([voice-separation-trial.md](../research/voice-separation-trial.md#peak-ram-with-parts-cpu)); it is another device and no substitute.
