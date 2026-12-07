@@ -1,6 +1,6 @@
 """The listening sheet of a founder measurement run: one row per separation excerpt, to fill in by listening.
 
-`python -m pewpew_syncro.benchmarks.listening_sheet [--out-dir DIR] [--date YYYYMMDD] RESULT.json ...` reads the result JSONs
+`python -m pewpew_syncro.benchmarks.listening_sheet [--out-dir DIR] [--date YYYYMMDD] [--reuse-from DIR] RESULT.json ...` reads the result JSONs
 of the separation parts that ran (`result.json` of `scripts/bench-separation.sh` for the clips, `episode.json` for the episode
 run; `scripts/founder-measure.sh` passes the ones of its run) and writes `DIR/listening-sheet_<date>[_N].md`
 (default DIR `docs/benchmarks`). It reads no audio and changes no metric: the numbers are those in the JSONs. Standard
@@ -11,10 +11,19 @@ models on the same excerpt stand next to each other. Home, cache, data and repos
 `<home>`, `<cache>`, `<data>` and `<repo>`, as `scripts/founder-measure.sh` does for the report blocks, and a file name that
 exists is not overwritten (`_2`, `_3` ... as for `bench_<mode>_<date>.md`).
 
+Reuse (`--reuse-from DIR`, the folder of the separation runs, `benchmarks/results/separation`): when the given results hold a
+clip run with a non-default model and none with the default model, the sheet would have no rows of the default model to pair
+with. Then the newest earlier default-model clip `result.json` in `DIR/<run folder>/` is added (`plan_reuse`). Default model =
+no `separation_model` setting, or `bandit-plus`. "Newest" is by the run folder name, its leading UTC timestamp
+`YYYYMMDDTHHMMSSZ` (`scripts/bench-separation.sh` names the folders so; a name without one is ignored). A folder of the given
+results, or one with a timestamp not before the earliest of theirs, is never picked, and neither is a run of another model.
+Metrics that run did not record show as `absent`.
+
 Standard output is one line: `listening sheet: PATH (N rows)`, or, when nothing was written,
 `no separation part ran, no listening sheet` (no result file given) or `no separation excerpts in the given result files, no
-listening sheet`. Files that cannot be used are named on standard error. The exit code is 0 unless the sheet could not be
-written (then 1 and the error on standard error).
+listening sheet`. With `--reuse-from` a second line follows when a reuse was needed: `reused, not run again: PATH ...`, or
+`note: no earlier default-model clip run ...` (no earlier run is a note, not an error). Files that cannot be used are named on
+standard error. The exit code is 0 unless the sheet could not be written (then 1 and the error on standard error).
 """
 
 from __future__ import annotations
@@ -41,6 +50,7 @@ COLUMNS = (
     "speech audible in background (yes/no)", "artefacts 1–5", "seam audible (yes/no)",
 )
 _SEAM_FILE = re.compile(r"\.background_seam(\d+)\.wav$")
+_RUN_STAMP = re.compile(r"\d{8}T\d{6}Z")  # the leading UTC timestamp of a `benchmarks/results/separation/<stamp>` folder
 
 
 @dataclass(frozen=True)
@@ -146,6 +156,60 @@ def rows_of(result_file: Path) -> list[Row]:
     return [row for name, clip in clips.items() if isinstance(clip, dict) for row in build(folder, model, str(name), clip)]
 
 
+@dataclass(frozen=True)
+class Reuse:
+    """The reuse decision: the earlier result file to add (or None) and the summary line (or None when none was needed)."""
+
+    file: Path | None
+    line: str | None
+
+
+def _load(file: Path) -> dict[str, Any] | None:
+    try:
+        report = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def _run_stamp(folder: Path) -> str | None:
+    match = _RUN_STAMP.match(folder.name)
+    return match.group() if match else None
+
+
+def plan_reuse(
+    results: Iterable[Path], root: Path, env: Mapping[str, str] | None = None, cwd: str | None = None,
+) -> Reuse:
+    """Whether the sheet needs the default model's clip rows of an earlier run, and which file gives them.
+
+    Needed when the results hold a clip run with another model and none with the default model. The pick is the newest
+    default-model clip `result.json` in `root/<run folder>/` by the folder's leading timestamp, from a folder that is not one
+    of the results' and not newer than the earliest of them.
+    """
+    files = list(results)
+    reports = [(file, _load(file)) for file in files]
+    models = [_model(report) for _, report in reports if report and report.get("mode") == "separation"]
+    if not models or DEFAULT_MODEL in models:
+        return Reuse(None, None)
+    own = {file.parent.resolve() for file in files}
+    stamps = [stamp for file in files if (stamp := _run_stamp(file.parent))]
+    limit = min(stamps) if stamps else None
+    best: tuple[str, str, Path] | None = None
+    for folder in sorted(root.iterdir()) if root.is_dir() else []:
+        stamp = _run_stamp(folder)
+        if stamp is None or folder.resolve() in own or (limit is not None and stamp >= limit):
+            continue
+        candidate = folder / "result.json"
+        report = _load(candidate)
+        if report and report.get("mode") == "separation" and _model(report) == DEFAULT_MODEL:
+            best = max(best, (stamp, folder.name, candidate)) if best else (stamp, folder.name, candidate)
+    if best is None:
+        shown = redact(root.as_posix(), env, cwd)
+        return Reuse(None, f"note: no earlier default-model clip run under {shown}, so the sheet has no {DEFAULT_MODEL} clip rows")
+    shown = redact(best[2].as_posix(), env, cwd)
+    return Reuse(best[2], f"reused, not run again: {shown} (newest earlier {DEFAULT_MODEL} clip run by folder timestamp)")
+
+
 def _kind_key(kind: str) -> tuple[int, int]:
     if kind == "mix":
         return (0, 0)
@@ -170,8 +234,10 @@ def _fixed(value: float | None, digits: int) -> str:
     return ABSENT if value is None else f"{value:.{digits}f}"
 
 
-def render(rows: list[Row], env: Mapping[str, str] | None = None, cwd: str | None = None) -> str:
-    """The markdown of the sheet; every cell is redacted."""
+def render(
+    rows: list[Row], env: Mapping[str, str] | None = None, cwd: str | None = None, reused: Path | None = None,
+) -> str:
+    """The markdown of the sheet; every cell is redacted. `reused` is the earlier result file whose rows were added."""
     lines = [
         "# Listening sheet",
         "",
@@ -189,6 +255,15 @@ def render(rows: list[Row], env: Mapping[str, str] | None = None, cwd: str | Non
         "`mix` rows (the mix is not a stem). `seam` rows of the clips show the metrics of the run in parts, the `seam` rows of an",
         "episode those of the whole background stem against the episode's own ASR transcript.",
         "",
+        *(
+            [
+                f"The `{DEFAULT_MODEL}` clip rows were not measured in this run: they come from an earlier run, `{redact(reused.as_posix(), env, cwd)}`",
+                "(reused, not run again). A metric that run did not record shows as `absent`.",
+                "",
+            ]
+            if reused is not None
+            else []
+        ),
         "| " + " | ".join(COLUMNS) + " |",
         "|" + "|".join("---" for _ in COLUMNS) + "|",
     ]
@@ -213,9 +288,12 @@ def claim_path(out_dir: Path, stamp: str) -> Path:
 
 def write_sheet(
     results: Iterable[Path], out_dir: Path = DEFAULT_OUT_DIR, stamp: str | None = None,
-    env: Mapping[str, str] | None = None, cwd: str | None = None,
+    env: Mapping[str, str] | None = None, cwd: str | None = None, reused: Path | None = None,
 ) -> tuple[Path | None, int, str, list[str]]:
-    """Write the sheet of the result files: (path or None, row count, the one-line state, notes on unusable files)."""
+    """Write the sheet of the result files: (path or None, row count, the one-line state, notes on unusable files).
+
+    `reused` is an earlier result file (`plan_reuse`) whose rows are added to those of the result files.
+    """
     stamp = stamp or date.today().strftime("%Y%m%d")
     files = list(results)
     rows: list[Row] = []
@@ -229,9 +307,15 @@ def write_sheet(
         return None, 0, NO_PART, notes
     if not rows:
         return None, 0, NO_ROWS, notes
+    if reused is not None:
+        try:
+            rows.extend(rows_of(reused))
+        except ValueError as err:
+            notes.append(f"{reused}: {err}")
+            reused = None
     out_dir.mkdir(parents=True, exist_ok=True)
     target = claim_path(out_dir, stamp)
-    target.write_text(render(sort_rows(rows), env, cwd), encoding="utf-8")
+    target.write_text(render(sort_rows(rows), env, cwd, reused), encoding="utf-8")
     shown = redact(target.as_posix(), env, cwd)
     return target, len(rows), f"listening sheet: {shown} ({len(rows)} rows)", notes
 
@@ -241,17 +325,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("results", nargs="*", type=Path, help="result JSONs of the separation parts that ran")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="folder of the sheet (default docs/benchmarks)")
     parser.add_argument("--date", help="YYYYMMDD of the file name (default: today)")
+    parser.add_argument(
+        "--reuse-from", type=Path, metavar="DIR",
+        help="folder of the separation runs: when only another model ran, add the newest earlier default-model clip result",
+    )
     args = parser.parse_args(argv)
     if args.date is not None and not re.fullmatch(r"\d{8}", args.date):
         parser.error("--date must be YYYYMMDD")
+    reuse = plan_reuse(args.results, args.reuse_from) if args.reuse_from is not None else Reuse(None, None)
     try:
-        _path, _count, state, notes = write_sheet(args.results, args.out_dir, args.date)
+        _path, _count, state, notes = write_sheet(args.results, args.out_dir, args.date, reused=reuse.file)
     except OSError as err:
         print(f"error: the listening sheet could not be written: {redact(str(err))}", file=sys.stderr)
         return 1
     for note in notes:
         print(f"note: ignored {redact(note)}", file=sys.stderr)
     print(state)
+    if reuse.line:
+        print(reuse.line)
     return 0
 
 

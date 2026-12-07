@@ -8,11 +8,13 @@ not from the script.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -166,9 +168,14 @@ def make_repo(tmp_path: Path, *, dbz: bool = True, dbz_bytes: bytes = DBZ_BYTES)
     return root
 
 
-def run_script(tmp_path: Path, *args: str, dbz: bool = True, dbz_bytes: bytes = DBZ_BYTES, **env: str):
-    """Run a copy of the script in a fake repository root; returns the finished process."""
+def run_script(
+    tmp_path: Path, *args: str, dbz: bool = True, dbz_bytes: bytes = DBZ_BYTES, before: Callable[[Path], None] | None = None,
+    **env: str,
+):
+    """Run a copy of the script in a fake repository root; returns the finished process. `before` gets the root first."""
     root = make_repo(tmp_path, dbz=dbz, dbz_bytes=dbz_bytes)
+    if before is not None:
+        before(root)
     fakes = tmp_path / "bin"
     fakes.mkdir()
     for name, text in {
@@ -1011,3 +1018,65 @@ def test_the_listening_sheet_holds_no_home_or_repository_path(tmp_path):
     assert done.returncode == 0, done.stderr
     text = (tmp_path / "repo" / "docs" / "benchmarks" / SHEET).read_text(encoding="utf-8")
     assert "alice" not in text and str(tmp_path) not in text
+
+
+def earlier_run(root: Path, stamp: str, model: str | None = None, leakage: float = 0.3) -> None:
+    """An earlier clip run of `scripts/bench-separation.sh` in the repository's results folder (fixture JSON, no audio)."""
+    folder = root / "benchmarks" / "results" / "separation" / stamp
+    folder.mkdir(parents=True)
+    settings = {"language": "ja", **({} if model is None else {"separation_model": model})}
+    clip = {"voice_leakage": leakage, "excerpts": {"mix": "excerpts/clip-a.mix.wav", "background": "excerpts/clip-a.background.wav"}}
+    (folder / "result.json").write_text(json.dumps({"mode": "separation", "settings": settings, "clips": {"clip-a": clip}}), encoding="utf-8")
+
+
+def test_a_run_of_only_the_other_model_reuses_the_newest_earlier_default_run_in_the_sheet(tmp_path):
+    def earlier(root: Path) -> None:
+        earlier_run(root, "20261201T080000Z", leakage=0.31)
+        earlier_run(root, "20261205T080000Z", leakage=0.35)  # the newest default-model run
+        earlier_run(root, "20261206T080000Z", model="bandit-v2-multi", leakage=0.9)  # newer, but another model: never picked
+
+    done = run_script(tmp_path, "--only", "separation-clips-bandit-v2", before=earlier)
+
+    assert done.returncode == 0, done.stderr
+    summary = done.stdout[done.stdout.index("== Listening sheet"):]
+    reused = "  reused, not run again: benchmarks/results/separation/20261205T080000Z/result.json (newest earlier bandit-plus clip run"
+    assert reused in summary
+    assert summary.index(f"listening sheet: docs/benchmarks/{SHEET} (4 rows)") < summary.index(reused) < summary.index("Files written")
+    rows = sheet_rows(tmp_path)
+    assert [(row[0], row[1], row[2]) for row in rows] == [
+        ("clip-a", "bandit-plus", "mix"),
+        ("clip-a", "bandit-v2-multi", "mix"),
+        ("clip-a", "bandit-plus", "background"),
+        ("clip-a", "bandit-v2-multi", "background"),
+    ]
+    assert rows[2][4:7] == ["0.350", "absent", "absent"] and rows[3][4:7] == ["0.100", "0.020", "-3.5"]
+
+
+def test_without_an_earlier_default_run_the_summary_has_a_note_and_the_script_does_not_fail(tmp_path):
+    done = run_script(
+        tmp_path, "--only", "separation-clips-bandit-v2",
+        before=lambda root: earlier_run(root, "20261205T080000Z", model="bandit-v2-multi"),  # only another model's run
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "  note: no earlier default-model clip run under benchmarks/results/separation, so the sheet has no bandit-plus clip rows" in done.stdout
+    assert "reused, not run again" not in done.stdout
+    assert [row[1] for row in sheet_rows(tmp_path)] == ["bandit-v2-multi", "bandit-v2-multi"]
+
+
+def test_a_run_with_the_default_model_clips_needs_no_earlier_run_and_names_none(tmp_path):
+    done = run_script(tmp_path, "--only", SHEET_PARTS, "--episode", "episode.mkv", before=lambda root: earlier_run(root, "20261205T080000Z"))
+
+    assert done.returncode == 0, done.stderr
+    assert "reused, not run again" not in done.stdout and "no earlier default-model" not in done.stdout
+    assert f"listening sheet: docs/benchmarks/{SHEET} (5 rows)" in done.stdout
+
+
+def test_the_reused_path_in_the_summary_and_the_sheet_holds_no_home_or_repository_path(tmp_path):
+    done = run_script(
+        tmp_path, "--only", "separation-clips-bandit-v2", before=lambda root: earlier_run(root, "20261205T080000Z"),
+    )
+
+    text = (tmp_path / "repo" / "docs" / "benchmarks" / SHEET).read_text(encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+    assert "alice" not in done.stdout + text and str(tmp_path) not in done.stdout + text

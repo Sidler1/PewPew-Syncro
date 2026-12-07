@@ -34,7 +34,8 @@
 # When a separation part ran, it also writes docs/benchmarks/listening-sheet_<date>.md (same date, suffix and redaction rules): one
 # row per listening excerpt of the result JSONs of this run (src/pewpew_syncro/benchmarks/listening_sheet.py), to fill in by
 # listening. The summary names it, or says `no separation part ran, no listening sheet`; a helper error is named there and does not
-# fail the script.
+# fail the script. When this run measured only a non-default separation model on the clips, the newest earlier default-model clip
+# result under benchmarks/results/separation is added to the sheet and named `reused, not run again`; none is a note, not an error.
 # It sets no allocator or other environment tuning. Docs: docs/benchmarks/open-measurements.md, docs/benchmarks/bench.md
 set -uo pipefail
 
@@ -648,6 +649,7 @@ write_summary
 # only), saved as docs/benchmarks/listening-sheet_<date>[_N].md with the same path redaction. A helper error never fails the
 # script: it is named in the summary.
 sheet_line=""
+sheet_extra="" # more summary lines: the earlier run reused for the default model's rows, or the note that there is none
 write_listening_sheet() { # sets sheet_line (the summary line) and lists the sheet in `written`
   local err="$out_dir/listening-sheet.err" out status path
   if [[ "${#sheet_inputs[@]}" -eq 0 ]]; then # no result file: nothing to read, the helper is not started
@@ -656,16 +658,19 @@ write_listening_sheet() { # sets sheet_line (the summary line) and lists the she
   fi
   # shellcheck disable=SC2068 # the result file names hold no spaces; an empty list adds no argument
   out="$(uv run ${app_flags[@]+"${app_flags[@]}"} python -m pewpew_syncro.benchmarks.listening_sheet \
-    --out-dir "$KEPT_DIR" --date "$date_stamp" ${sheet_inputs[@]+"${sheet_inputs[@]}"} 2>"$err")"
+    --out-dir "$KEPT_DIR" --date "$date_stamp" --reuse-from benchmarks/results/separation \
+    ${sheet_inputs[@]+"${sheet_inputs[@]}"} 2>"$err")"
   status=$?
-  out="$(printf '%s' "$out" | sed -f "$redact_script" | head -n 1)"
+  out="$(printf '%s' "$out" | sed -f "$redact_script" | head -n 3)"
   if [[ "$status" -ne 0 || -z "$out" ]]; then
     local line
     line="$(error_line "$status" "$err" /dev/null)"
     sheet_line="listening sheet FAILED (exit $status): $line"
     return
   fi
-  sheet_line="$out"
+  sheet_line="$(printf '%s\n' "$out" | head -n 1)"
+  sheet_extra="$(printf '%s\n' "$out" | tail -n +2)"
+  out="$sheet_line"
   path="$(printf '%s' "$out" | sed -n 's/^listening sheet: \(.*\) ([0-9]* rows)$/\1/p')"
   if [[ -n "$path" ]]; then
     written+=("$path (listening sheet, not a report block)")
@@ -760,6 +765,7 @@ if [[ "${#setup_failures[@]}" -gt 0 ]]; then
 fi
 echo "== Listening sheet"
 echo "  $sheet_line"
+while IFS= read -r extra_line; do [[ -z "$extra_line" ]] || printf '  %s\n' "$extra_line"; done <<<"$sheet_extra"
 echo
 if [[ "${#written[@]}" -gt 0 ]]; then
   echo "Files written (docs/benchmarks, not committed):"

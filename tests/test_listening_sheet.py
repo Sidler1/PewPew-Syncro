@@ -12,6 +12,7 @@ from pewpew_syncro.benchmarks.listening_sheet import (
     NO_PART,
     NO_ROWS,
     main,
+    plan_reuse,
     redact,
     rows_of,
     sort_rows,
@@ -233,3 +234,145 @@ def test_the_command_line_prints_the_state_and_the_notes_go_to_standard_error(tm
     assert "nope.json" in captured.err
     assert main(["--out-dir", "out2"]) == 0
     assert capsys.readouterr().out == NO_PART + "\n"
+
+
+STAMP_OLD, STAMP_MID, STAMP_NEW, STAMP_THIS = "20261201T080000Z", "20261203T080000Z", "20261205T080000Z", "20261207T143326Z"
+
+
+def separation_root(tmp_path: Path) -> Path:
+    return tmp_path / "benchmarks" / "results" / "separation"
+
+
+def this_run(root: Path, stamp: str = STAMP_THIS) -> Path:
+    """The result of the run being written up: a clip run of the non-default model."""
+    return clip_json(root / stamp, model="bandit-v2-multi")
+
+
+def test_the_newest_earlier_default_model_clip_run_is_picked_by_its_folder_timestamp(tmp_path):
+    root = separation_root(tmp_path)
+    clip_json(root / STAMP_OLD)
+    newest = clip_json(root / STAMP_NEW, model="bandit-plus")  # an explicit default model counts too
+    clip_json(root / STAMP_MID)
+
+    reuse = plan_reuse([this_run(root)], root, env={}, cwd="/nowhere")
+
+    assert reuse.file == newest
+    assert reuse.line == f"reused, not run again: {newest.as_posix()} (newest earlier bandit-plus clip run by folder timestamp)"
+
+
+def test_a_missing_earlier_run_is_a_note_and_picks_nothing(tmp_path):
+    root = separation_root(tmp_path)
+
+    for earlier in (None, "not-a-stamp"):  # no folder at all, or a folder without a timestamp name
+        if earlier:
+            clip_json(root / earlier)
+        reuse = plan_reuse([this_run(root)], root, env={}, cwd="/nowhere")
+        assert reuse.file is None
+        assert reuse.line is not None and reuse.line.startswith("note: no earlier default-model clip run under ")
+        assert "reused" not in reuse.line
+
+
+def test_an_earlier_run_of_another_model_is_never_picked(tmp_path):
+    root = separation_root(tmp_path)
+    clip_json(root / STAMP_NEW, model="bandit-v2-multi")
+    episode_json(root / STAMP_MID)  # a default-model episode result is no clip result
+    older_default = clip_json(root / STAMP_OLD)
+
+    assert plan_reuse([this_run(root)], root, env={}, cwd="/nowhere").file == older_default
+    older_default.unlink()
+    reuse = plan_reuse([this_run(root)], root, env={}, cwd="/nowhere")
+    assert reuse.file is None and reuse.line.startswith("note: no earlier default-model clip run")
+
+
+def test_a_later_run_is_never_picked_and_neither_is_a_folder_of_the_run_itself(tmp_path):
+    root = separation_root(tmp_path)
+    this = this_run(root)
+    clip_json(root / "20261231T000000Z")  # a default-model run made after this one
+    earlier = clip_json(root / STAMP_OLD)
+
+    reuse = plan_reuse([this], root, env={}, cwd="/nowhere")
+
+    assert reuse.file == earlier
+    this.unlink()  # the run's own folder holds no default result in any case; only the later run is left
+    (root / STAMP_OLD / "result.json").unlink()
+    assert plan_reuse([clip_json(root / STAMP_THIS, model="bandit-v2-multi")], root, env={}, cwd="/nowhere").file is None
+
+
+def test_a_run_with_the_default_model_or_without_a_clip_run_needs_no_reuse(tmp_path):
+    root = separation_root(tmp_path)
+    clip_json(root / STAMP_OLD)
+
+    assert plan_reuse([clip_json(root / STAMP_THIS)], root) == plan_reuse([], root)
+    assert plan_reuse([clip_json(root / STAMP_THIS)], root).line is None
+    both = [clip_json(root / STAMP_THIS), clip_json(root / "20261207T150000Z", model="bandit-v2-multi")]
+    assert plan_reuse(both, root).line is None
+    assert plan_reuse([episode_json(root / STAMP_THIS)], root).line is None  # an episode run triggers nothing
+
+
+def test_the_reused_rows_pair_with_the_new_models_and_show_absent_for_missing_metrics(tmp_path):
+    root = separation_root(tmp_path)
+    folder = root / STAMP_OLD
+    folder.mkdir(parents=True)
+    # the earlier default run recorded only voice_leakage
+    (folder / "result.json").write_text(
+        json.dumps({
+            "mode": "separation", "settings": {},
+            "clips": {"clip-a": {"voice_leakage": 0.4, "excerpts": {"mix": "excerpts/clip-a.mix.wav", "background": "excerpts/clip-a.background.wav"}}},
+        }),
+        encoding="utf-8",
+    )
+    new = this_run(root)
+    reuse = plan_reuse([new], root, env={}, cwd="/nowhere")
+
+    sheet, count, _state, notes = write_sheet([new], tmp_path / "out", "20261231", env={}, cwd="/nowhere", reused=reuse.file)
+
+    text = sheet.read_text(encoding="utf-8")
+    table = [[cell.strip() for cell in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("| ")][1:]
+    assert count == 4 and notes == []
+    assert [(row[0], row[1], row[2]) for row in table] == [
+        ("clip-a", "bandit-plus", "mix"),
+        ("clip-a", "bandit-v2-multi", "mix"),
+        ("clip-a", "bandit-plus", "background"),
+        ("clip-a", "bandit-v2-multi", "background"),
+    ]
+    assert table[2][4:7] == ["0.400", ABSENT, ABSENT]  # reused: only the recorded metric
+    assert table[3][4:7] == ["0.123", "0.050", "-3.5"]
+    assert "reused, not run again" in text and f"`{reuse.file.as_posix()}`" in text
+
+
+def test_a_sheet_without_a_reused_run_has_no_reuse_paragraph(tmp_path):
+    sheet, _count, _state, _notes = write_sheet([this_run(separation_root(tmp_path))], tmp_path / "out", "20261231", env={}, cwd="/nowhere")
+
+    assert "not run again" not in sheet.read_text(encoding="utf-8")
+
+
+def test_the_command_line_names_the_reused_file_or_the_note_and_exits_0(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = Path("benchmarks") / "results" / "separation"
+    new = this_run(root)
+
+    assert main(["--out-dir", "out", "--date", "20261231", "--reuse-from", str(root), str(new)]) == 0
+    first = capsys.readouterr().out.splitlines()
+    assert first[0] == "listening sheet: out/listening-sheet_20261231.md (2 rows)"
+    assert first[1].startswith("note: no earlier default-model clip run under benchmarks/results/separation") and len(first) == 2
+
+    clip_json(root / STAMP_OLD)
+    assert main(["--out-dir", "out", "--date", "20261231", "--reuse-from", str(root), str(new)]) == 0
+    second = capsys.readouterr().out.splitlines()
+    assert second[0] == "listening sheet: out/listening-sheet_20261231_2.md (4 rows)"
+    assert second[1].startswith(f"reused, not run again: {(root / STAMP_OLD / 'result.json').as_posix()} ")
+
+
+def test_the_reused_path_is_redacted(tmp_path):
+    home = tmp_path / "home" / "alice"
+    root = home / ".cache" / "separation"
+    earlier = clip_json(root / STAMP_OLD)
+    env = {"HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache"), "PWD": str(tmp_path / "repo")}
+
+    reuse = plan_reuse([this_run(root)], root, env=env, cwd=str(tmp_path / "repo"))
+    sheet, _count, _state, _notes = write_sheet(
+        [this_run(root)], tmp_path / "repo" / "out", "20261231", env=env, cwd=str(tmp_path / "repo"), reused=earlier,
+    )
+
+    assert "alice" not in reuse.line and reuse.line.startswith("reused, not run again: <cache>/separation/")
+    assert "alice" not in sheet.read_text(encoding="utf-8")
