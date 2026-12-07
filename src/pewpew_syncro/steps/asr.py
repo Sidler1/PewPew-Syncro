@@ -472,8 +472,8 @@ def _guard_token_timestamps(extract: Any) -> Any:
     `IndexError` in `_extract_token_timestamps`. For such a batch the window lengths are left out: the
     timestamps then come from the whole 30 s of cross attention, as without `num_frames`. A batch without
     any window gets no timestamps. If the extraction fails all the same, the batch gets zero timestamps, so
-    its words stay in one piece instead of being split at gaps. Each case logs its reason; other batches
-    are extracted as transformers does.
+    its words stay in one piece instead of being split at gaps; a GPU out-of-memory is raised instead, for
+    the batch-size fallback. Each case logs its reason; other batches are extracted as transformers does.
     """
     import torch
 
@@ -503,6 +503,8 @@ def _guard_token_timestamps(extract: Any) -> Any:
         try:
             return extract(generate_outputs, alignment_heads, *args, **kwargs)
         except (IndexError, RuntimeError) as error:
+            if _is_out_of_memory(error):
+                raise  # not a shape problem: the batch-size fallback and GpuMemoryError handle it
             log.warning(
                 "Word timestamps skipped for %d window(s), their words stay in one piece: %s: %s",
                 windows,

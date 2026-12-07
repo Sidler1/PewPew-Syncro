@@ -1400,6 +1400,59 @@ def test_word_timestamps_of_an_empty_batch_are_empty_and_logged(monkeypatch, cap
     assert "returned no window" in caplog.text
 
 
+def guarded_extraction(monkeypatch, error):
+    """The guard around an extraction that raises `error`, with a stand-in torch; also returns the batch it is called on."""
+    fake_torch(monkeypatch, available=False)
+    sys.modules["torch"].float32 = "float32"
+    sys.modules["torch"].zeros = lambda shape, dtype: ("zeros", tuple(shape), dtype)
+
+    def extract(*args, **kwargs):
+        raise error
+
+    outputs = types.SimpleNamespace(sequences=types.SimpleNamespace(shape=(2, 7)))
+    return asr._guard_token_timestamps(extract), outputs
+
+
+@pytest.mark.parametrize(
+    "error",
+    [OutOfMemoryError("CUDA out of memory. Tried to allocate 2.00 GiB"), RuntimeError("CUDA out of memory (HIP)")],
+    ids=["OutOfMemoryError", "RuntimeError out of memory"],
+)
+def test_a_gpu_out_of_memory_in_the_token_timestamp_extraction_is_not_swallowed(monkeypatch, caplog, error):
+    guarded, outputs = guarded_extraction(monkeypatch, error)
+    with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError) as caught:
+        guarded(outputs, [[0, 0]], num_frames=None)
+    assert caught.value is error
+    assert "Word timestamps skipped" not in caplog.text
+
+
+def test_an_index_error_in_the_token_timestamp_extraction_still_gives_zero_timestamps(monkeypatch, caplog):
+    guarded, outputs = guarded_extraction(monkeypatch, IndexError("index 0 is out of bounds for dimension 0 with size 0"))
+    with caplog.at_level(logging.WARNING):
+        timestamps = guarded(outputs, [[0, 0]], num_frames=None)
+    assert timestamps == ("zeros", (2, 7), "float32")
+    assert "Word timestamps skipped for 2 window(s)" in caplog.text
+    assert "index 0 is out of bounds" in caplog.text
+
+
+def test_an_out_of_memory_in_the_token_timestamp_extraction_lowers_the_batch_size(monkeypatch):
+    sizes = []
+
+    def transcribe(model, audio, spans, config):
+        sizes.append(config.asr_batch_size)
+        guarded, outputs = guarded_extraction(monkeypatch, OutOfMemoryError("CUDA out of memory"))
+        if config.asr_batch_size <= 2:  # only batches above 2 run out of memory in the extraction
+            return [Segment(1.0, 2.0, "x")]
+        return guarded(outputs, [[0, 0]], num_frames=None)
+
+    config = Config(input_video=Path("a.mp4"), asr_batch_size=8)
+    monkeypatch.setattr(asr, "_empty_gpu_cache", lambda: None)
+    segments, batch_size = asr._decode_with_fallback(transcribe, None, None, [(1.0, 2.0)], config)
+    assert sizes == [8, 4, 2]
+    assert batch_size == 2
+    assert segments == [Segment(1.0, 2.0, "x")]
+
+
 def test_a_window_without_audio_is_not_given_to_the_pipeline(monkeypatch, caplog):
     fake_torch(monkeypatch, available=False)
     log = []
