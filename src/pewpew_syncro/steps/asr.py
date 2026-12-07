@@ -9,7 +9,7 @@ import time
 import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from itertools import groupby
 from pathlib import Path
@@ -38,7 +38,8 @@ HALLUCINATION_GUARDS = {
     "temperature": (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
 }
 # The opt-in VAD rescue pass: a second-pass span may overlap a first-pass window by this much (seconds) and still
-# count as new; its segments need these tighter guards (default -1.0 and 0.6) on top of the hallucination filter.
+# count as new; after decoding with the normal guards, its segments need these tighter limits (default -1.0 and
+# 0.6) on top of the hallucination filter. ctranslate2 also decodes with them; transformers only applies them afterwards.
 RESCUE_OVERLAP_MARGIN_S = 0.1
 RESCUE_GUARDS = {"logprob_threshold": -0.7, "no_speech_threshold": 0.3}
 ASR_SEED = 0  # for the sampling of the temperature fallback
@@ -203,11 +204,10 @@ def select_device(requested: str) -> str:
     return "cpu"
 
 
-def generate_kwargs(config: Config, rescue: bool = False) -> dict[str, Any]:
-    """The only generation arguments passed to Whisper; `rescue` tightens two guards."""
+def generate_kwargs(config: Config) -> dict[str, Any]:
+    """The only generation arguments passed to Whisper."""
     return {
         **HALLUCINATION_GUARDS,
-        **(RESCUE_GUARDS if rescue else {}),
         "task": "transcribe",
         "language": config.source_lang,
         "num_beams": config.asr_num_beams,
@@ -615,14 +615,82 @@ def _transcribe(
             [inputs[i] for i in order],
             batch_size=config.asr_batch_size,
             return_timestamps="word" if config.asr_split_at_gaps else True,
-            generate_kwargs=generate_kwargs(config, rescue),
+            generate_kwargs=generate_kwargs(config),
         )
     chunks_per_span: list[list[dict]] = [[] for _ in spans]
     for i, result in zip(order, results):
-        chunks_per_span[i] = result["chunks"]
+        chunks = result["chunks"]
+        if rescue and chunks and not _rescued_window_keeps(asr, inputs[i]["raw"], chunks, config):
+            chunks = []
+        chunks_per_span[i] = chunks
     if config.asr_split_at_gaps:
         chunks_per_span = [_group_words(words) for words in chunks_per_span]
     return collect_segments(spans, chunks_per_span)
+
+
+@dataclass(frozen=True)
+class WindowScore:
+    """What `_rescue_keeps` reads of a decoded window: the confidence of faster-whisper's segments."""
+
+    avg_logprob: float
+    no_speech_prob: float
+
+
+_NO_SPEECH_TOKENS = ("<|nospeech|>", "<|nocaptions|>")  # the name depends on the Whisper vocabulary
+
+
+def _token_id(tokenizer: Any, token: str) -> int | None:
+    """The id of a special token, or None where the vocabulary does not have it (it maps to the unknown token)."""
+    token_id = tokenizer.convert_tokens_to_ids(token)
+    missing = token_id is None or (token_id == tokenizer.unk_token_id and token != tokenizer.unk_token)
+    return None if missing else token_id
+
+
+def score_window(
+    model: Any, features: Any, prompt: list[int], text_ids: list[int], eos_id: int, no_speech_id: int | None
+) -> WindowScore:
+    """Score decoded text with one teacher-forced pass, as openai-whisper and faster-whisper define it.
+
+    `avg_logprob` is the mean log-probability of the text tokens and the end token, `no_speech_prob` the
+    probability of the no-speech token after the first prompt token; both come from the raw logits.
+    """
+    import torch
+
+    ids = torch.tensor([[*prompt, *text_ids, eos_id]], device=model.device)
+    with torch.inference_mode():
+        features = features.to(device=model.device, dtype=model.dtype)
+        logits = model(input_features=features, decoder_input_ids=ids[:, :-1]).logits[0].float()
+    first = len(prompt) - 1  # logits[first + k] predict the k-th target
+    targets = ids[0, len(prompt) :]
+    logprobs = logits[first:].log_softmax(-1).gather(1, targets[:, None])
+    no_speech = 0.0 if no_speech_id is None else logits[0].softmax(-1)[no_speech_id].item()
+    return WindowScore(logprobs.mean().item(), no_speech)
+
+
+def _rescued_window_keeps(asr: Any, raw: Any, chunks: list[dict], config: Config) -> bool:
+    """Whether a rescued window passes the rescue limits; the whole window is kept or dropped.
+
+    The transformers pipeline reports no confidence, so the decoded text is scored again. Faster-whisper
+    scores each segment; here a window (a rescue span is at most one) has one score.
+    """
+    text = "".join(chunk["text"] for chunk in chunks)
+    if not text.strip():
+        return True  # no segment comes of it
+    tokenizer = asr.tokenizer
+    names = ("<|startoftranscript|>", f"<|{config.source_lang}|>", "<|transcribe|>", "<|notimestamps|>")
+    prompt = [_token_id(tokenizer, name) for name in names]
+    eos_id = _token_id(tokenizer, "<|endoftext|>")
+    if None in prompt or eos_id is None:
+        log.warning("A rescued window cannot be scored (unknown prompt tokens) and is kept.")
+        return True
+    no_speech_id = next((i for i in (_token_id(tokenizer, name) for name in _NO_SPEECH_TOKENS) if i is not None), None)
+    features = asr.feature_extractor(raw, sampling_rate=SAMPLE_RATE, return_tensors="pt").input_features
+    text_ids = tokenizer.encode(text, add_special_tokens=False)
+    score = score_window(asr.model, features, prompt, text_ids, eos_id, no_speech_id)
+    keep = _rescue_keeps(score)
+    if not keep:
+        log.info("Rescued window dropped: avg_logprob %.2f, no_speech_prob %.2f.", score.avg_logprob, score.no_speech_prob)
+    return keep
 
 
 def collect_segments(spans: list[tuple[float, float]], chunks_per_span: list[list[dict]]) -> list[Segment]:
