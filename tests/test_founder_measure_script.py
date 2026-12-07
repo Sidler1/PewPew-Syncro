@@ -93,6 +93,7 @@ mkdir -p "$run_dir"
   echo "===== PEWPEW BENCH REPORT ====="
   echo "status: ok"
   echo "separation block, home $HOME/.cache/w"
+  echo "separation args: $*"
   echo "===== END REPORT ====="
 } >"$run_dir/report-block.txt"
 echo "{\\"episode\\": true}" >"$run_dir/episode.json"
@@ -102,8 +103,10 @@ echo "Result JSON: $run_dir/result.json"
 if [[ " $* " == *" --episode "* ]]; then
   echo "  Result JSON: $run_dir/episode.json"
 fi
-if [[ -n "$FAKE_SEPARATION_EXIT" ]]; then
-  echo "Error: the episode run exited with 1 (a step failed or the run crashed)" >&2
+mode=clips
+[[ " $* " == *" --episode-only "* ]] && mode=episode
+if [[ -n "$FAKE_SEPARATION_EXIT" && ( -z "$FAKE_SEPARATION_FAIL_ON" || "$FAKE_SEPARATION_FAIL_ON" == "$mode" ) ]]; then
+  echo "Error: the $mode run exited with 1 (a step failed or the run crashed)" >&2
   exit "$FAKE_SEPARATION_EXIT"
 fi
 """
@@ -179,7 +182,7 @@ def run_script(tmp_path: Path, *args: str, dbz: bool = True, dbz_bytes: bytes = 
 
 def calls_of(tmp_path: Path, prefix: str) -> list[str]:
     lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
-    return [line for line in lines if line.startswith(prefix + " ")]
+    return [line.rstrip() for line in lines if line.startswith(prefix + " ")]
 
 
 def kept(tmp_path: Path) -> list[str]:
@@ -233,11 +236,11 @@ def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
         for prefix in prefixes:
             assert f"{prefix}{DATE}.md" in names, (prefix, names)
     assert not any(name.endswith(".json") and "separation" not in name for name in names)  # JSON only for episode runs
-    # separation-episode shares the one invocation of scripts/bench-separation.sh with --episode
+    # separation-episode is its own invocation of scripts/bench-separation.sh, after the clip one, with its own files
     assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
-    assert len(calls_of(tmp_path, "separation")) == 1
-    assert "--episode episode.mkv" in calls_of(tmp_path, "separation")[0]
-    assert f"bench_separation_{DATE}.json" in names
+    assert calls_of(tmp_path, "separation") == ["separation", "separation --episode-only --episode episode.mkv"]
+    assert f"bench_separation-episode_{DATE}.md" in names and f"bench_separation-episode_{DATE}.json" in names
+    assert f"bench_separation_{DATE}.json" not in names
     # the part on hold is not run by default
     assert not any("episode-merge-gap-3" in call for call in calls_of(tmp_path, "bench"))
     assert "episode-merge-gap-3" in done.stdout and "not run" in summary_line(done, "episode-merge-gap-3")
@@ -443,22 +446,98 @@ def test_the_episode_part_on_hold_runs_with_include_hold_and_keeps_its_json(tmp_
     assert re.search(r"^  ok\s+episode-merge-gap-3\s", again.stdout, re.MULTILINE)
 
 
-def test_separation_episode_alone_runs_the_one_separation_script_with_the_episode(tmp_path):
+def test_only_the_episode_pending_runs_one_episode_only_call_and_no_clip_bench(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-episode")
 
     assert done.returncode == 0, done.stderr
-    (call,) = calls_of(tmp_path, "separation")
-    assert call == "separation --episode episode.mkv"
+    (call,) = calls_of(tmp_path, "separation")  # exactly one bench-separation call
+    assert call == "separation --episode-only --episode episode.mkv"
     assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
-    assert f"bench_separation_{DATE}.md" in kept(tmp_path) and f"bench_separation_{DATE}.json" in kept(tmp_path)
+    assert re.search(r"^  not run\s+separation-clips\s", done.stdout, re.MULTILINE)
+    names = kept(tmp_path)
+    assert f"bench_separation-episode_{DATE}.md" in names and f"bench_separation-episode_{DATE}.json" in names
+    assert f"bench_separation_{DATE}.md" not in names  # no clip block
+    block = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_separation-episode_{DATE}.md").read_text(encoding="utf-8")
+    assert "separation args: --episode-only --episode episode.mkv" in block
 
 
-def test_a_failing_separation_run_fails_both_parts_with_its_error_line(tmp_path):
+def test_both_pending_run_the_clip_bench_once_and_the_episode_once(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-clips,separation-episode")
+
+    assert done.returncode == 0, done.stderr
+    clip_calls = [call for call in calls_of(tmp_path, "separation") if "--episode-only" not in call]
+    episode_calls = [call for call in calls_of(tmp_path, "separation") if "--episode-only" in call]
+    assert clip_calls == ["separation"]  # the clips run once, without --episode
+    assert episode_calls == ["separation --episode-only --episode episode.mkv"]
+    for part in ("separation-clips", "separation-episode"):
+        assert re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
+    names = kept(tmp_path)
+    assert f"bench_separation_{DATE}.md" in names and f"bench_separation-episode_{DATE}.md" in names
+
+
+def test_only_the_clips_pending_is_the_plain_clip_bench_even_when_the_episode_file_is_given(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-clips")
+
+    assert done.returncode == 0, done.stderr
+    (call,) = calls_of(tmp_path, "separation")
+    assert call == "separation"
+    assert re.search(r"^  ok\s+separation-clips\s", done.stdout, re.MULTILINE)
+    assert re.search(r"^  not run\s+separation-episode\s", done.stdout, re.MULTILINE)
+    assert f"bench_separation_{DATE}.md" in kept(tmp_path)
+    assert not [name for name in kept(tmp_path) if name.endswith(".json")]
+
+
+def test_a_failing_episode_part_does_not_mark_the_clips_failed(tmp_path):
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", "separation-clips,separation-episode",
+        FAKE_SEPARATION_EXIT="3", FAKE_SEPARATION_FAIL_ON="episode",
+    )
+
+    assert done.returncode == 1
+    assert re.search(r"^  ok\s+separation-clips\s", done.stdout, re.MULTILINE)
+    assert re.search(r"^  failed\s+separation-episode\s.*Error: the episode run exited with 1", done.stdout, re.MULTILINE)
+    assert any(line.startswith("separation-episode FAILED (exit 3): Error: the episode run exited with 1") for line in done.stdout.splitlines())
+    assert "separation-clips FAILED" not in done.stdout
+    text = summary_file(tmp_path)
+    assert summary_row(text, "separation-clips")[1] == "ok"
+    row = summary_row(text, "separation-episode")
+    assert row[1] == "failed" and row[2] == "3"
+    assert f"bench_separation_{DATE}.md" in kept(tmp_path)
+
+
+def test_a_failing_clip_part_does_not_mark_the_episode_failed(tmp_path):
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", "separation-clips,separation-episode",
+        FAKE_SEPARATION_EXIT="2", FAKE_SEPARATION_FAIL_ON="clips",
+    )
+
+    assert done.returncode == 1
+    assert re.search(r"^  failed\s+separation-clips\s.*Error: the clips run exited with 1", done.stdout, re.MULTILINE)
+    assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
+    assert any(line.startswith("separation-clips FAILED (exit 2): Error: the clips run exited with 1") for line in done.stdout.splitlines())
+    assert "separation-episode FAILED" not in done.stdout
+    text = summary_file(tmp_path)
+    assert summary_row(text, "separation-clips")[1] == "failed"
+    assert summary_row(text, "separation-episode")[1] == "ok"
+    assert f"bench_separation-episode_{DATE}.json" in kept(tmp_path)  # the episode ran and kept its files
+
+
+def test_without_the_episode_file_the_episode_is_skipped_alone_and_the_clips_run(tmp_path):
+    done = run_script(tmp_path, "--only", "separation-clips,separation-episode")
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "separation") == ["separation"]
+    assert "separation-episode NOT RUN: needs the episode file: run the script again with --episode FILE" in done.stdout.splitlines()
+    assert summary_row(summary_file(tmp_path), "separation-episode")[1] == "skipped"
+    assert summary_row(summary_file(tmp_path), "separation-clips")[1] == "ok"
+
+
+def test_a_failing_separation_run_fails_each_part_with_its_own_error_line(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-clips,separation-episode", FAKE_SEPARATION_EXIT="1")
 
     assert done.returncode == 1
-    for part in ("separation-clips", "separation-episode"):
-        assert re.search(rf"^  failed\s+{part}\s.*Error: the episode run exited with 1", done.stdout, re.MULTILINE)
+    assert re.search(r"^  failed\s+separation-clips\s.*Error: the clips run exited with 1", done.stdout, re.MULTILINE)
+    assert re.search(r"^  failed\s+separation-episode\s.*Error: the episode run exited with 1", done.stdout, re.MULTILINE)
 
 
 def test_home_cache_and_repository_prefixes_are_replaced_in_the_saved_files(tmp_path):
@@ -476,7 +555,7 @@ def test_home_cache_and_repository_prefixes_are_replaced_in_the_saved_files(tmp_
     assert "other: <home>/work/file" in block
     assert block.startswith("===== PEWPEW BENCH REPORT =====\n") and block.endswith("===== END REPORT =====\n")
     assert "progress line before the block" not in block  # only the report block is kept
-    separation = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_separation_{DATE}.md").read_text(encoding="utf-8")
+    separation = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_separation-episode_{DATE}.md").read_text(encoding="utf-8")
     assert "separation block, home <cache>/w" in separation
     # the note on the redaction is outside the files, in the output the founder sees
     assert "<home>" in done.stdout and "replaced by" in done.stdout and "path prefix redacted" in done.stdout

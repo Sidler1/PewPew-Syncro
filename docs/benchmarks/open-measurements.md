@@ -20,7 +20,7 @@ A new part has these fields: **id** (short slug, never changed), **what it measu
 | Part id | Measures | Status | Group | Files of `scripts/founder-measure.sh` |
 | --- | --- | --- | --- | --- |
 | [`separation-clips`](#separation-clips) | Voice separation quality, cost and seams on the clips | done (clip run; [evaluation](separation-parts-eval.md)) | separation | `bench_separation_<date>.md` |
-| [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open (not run: no episode file; see [Next run](#next-run)) | separation | same file as `separation-clips`, plus `bench_separation_<date>.json` (the episode JSON) |
+| [`separation-episode`](#separation-episode) | Voice separation of a whole episode with `best`, seam excerpts, ASR counts | open (not run: no episode file; see [Next run](#next-run)) | separation | `bench_separation-episode_<date>.md` and `bench_separation-episode_<date>.json` (the episode JSON); the clip file `bench_separation_<date>.md` is not written by this part |
 | [`regression-baseline`](#regression-baseline) | Both presets against Baseline Stage 1 after the ASR changes | done | regression | `bench_fast_best_<date>.md` |
 | [`vad-on-off-gpu`](#vad-on-off-gpu) | `--no-vad` against VAD on, on the two vocalization clips | done | backlog | `bench_vad-on_…`, `bench_vad-off_…` |
 | [`vad-merge-gap-gpu`](#vad-merge-gap-gpu) | Merge gap 0, 1 and 30 s on the `transformers` backend | done | backlog | `bench_vad-merge-gap-0_…`, `-1_…`, `-30_…` |
@@ -34,7 +34,7 @@ A new part has these fields: **id** (short slug, never changed), **what it measu
 | [`batch-spread`](#batch-spread) | `--asr-batch-size 2` run, the spread between runs | done | backlog | `bench_fast_best-batch2_…` |
 | [`episode-merge-gap-3`](#episode-merge-gap-3) | Episode ASR with merge gap 3 s | open, only on the founder's request | on hold | `bench_episode-merge-gap-3_<date>.md` and `.json` |
 
-Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs; the script runs them too, after the other groups (`--skip ID` leaves one out, `--only ID` runs just that one). `on hold` is never part of a default run: only with `--include-hold` or `--only`. `<date>` is `YYYYMMDD`; a file that exists is not overwritten (the script adds `_2`, `_3`). `separation-clips` and `separation-episode` are one invocation of `scripts/bench-separation.sh` (with `--episode FILE` when the episode is given), so they share its status.
+Groups: `separation` is the work of Phase 2 and comes first; `regression` is the check that every ASR change asks for ([run the bench only as a no-regression check](presets.md#baseline-stage-1)); `backlog` entries are the [frozen backlog](presets.md#pending) and decisions that rest on CPU runs; the script runs them too, after the other groups (`--skip ID` leaves one out, `--only ID` runs just that one). `on hold` is never part of a default run: only with `--include-hold` or `--only`. `<date>` is `YYYYMMDD`; a file that exists is not overwritten (the script adds `_2`, `_3`). `separation-clips` and `separation-episode` are two invocations of `scripts/bench-separation.sh`, each with its own status, exit code, summary entry and saved files: the clips one without `--episode`, the episode one with `--episode-only --episode FILE` (setup and episode step, no clip bench). If only `separation-episode` is selected, no clip bench runs; if both are, the clip bench runs once.
 
 ## Parts
 
@@ -56,14 +56,14 @@ Every part with its command, inputs and status. `done` parts are covered by the 
 ### `separation-episode`
 
 - **Measures.** The voice separation of a whole 24-minute episode as the pipeline builds it (parts of 300 s with 5 s overlap, so 5 parts): the worker's total, extract, model and mix seconds, peak VRAM (reserved and allocated) and peak RAM, with preset `best` only (separation does not depend on the preset, and `best` has the higher VRAM peak). Two 20 s excerpts of the episode's background stem, centred on its first two part seams, for listening. Because it is an episode run, its report block also has the [ASR counts](bench.md#asr-counts) (VAD windows, generate attempts, fallback windows) and the step times, which `docs/benchmarks/episode-asr-analysis.md:110` and `:178` name as unknown for the episode, and the decode time with the length-sorted windows against the 277.9 s of the [alpha run](bench_episode_20261205.md).
-- **Command.** `scripts/bench-separation.sh --episode FILE`. Its fifth step runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best --separation-extra rocm --output benchmarks/results/separation/<UTC time>/episode.json` after the clip bench of `separation-clips`, so **one invocation measures both parts**; it appends the episode block to the clip block, and writes `episode-best/` with the stem and `excerpts/<episode name>.background_seam1.wav` and `..._seam2.wav` (cut in Python, no system ffmpeg). It runs for a long time (the clip bench, then ASR and translation of `best` and about 400 s of separation).
-- **Inputs.** The episode file (shared inputs above), Ollama with `qwen3.5:9b`, everything of `separation-clips`. No dbz copy step needed.
+- **Command.** `scripts/bench-separation.sh --episode-only --episode FILE`, which `scripts/founder-measure.sh` runs as its own invocation with its own status (separate from `separation-clips`; the clip bench does not run). After the environment setup it runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best --separation-extra rocm --output benchmarks/results/separation/<UTC time>/episode.json`, prints a block that starts with a line saying the clip bench was skipped, followed by the episode block, and writes `episode-best/` with the stem and `excerpts/<episode name>.background_seam1.wav` and `..._seam2.wav` (cut in Python, no system ffmpeg). It runs for a long time (ASR and translation of `best` and about 400 s of separation), but no longer repeats the clip bench.
+- **Inputs.** The episode file (shared inputs above), Ollama with `qwen3.5:9b`, the separation environment and weights as for `separation-clips` (the setup of the script). No clip fetch and no dbz copy step needed.
 - **Docs to update.**
   - `docs/usage.md:303`: peak RAM beyond three parts and whether the seams can be heard.
   - `docs/research/voice-separation-trial.md:346` ("only 1 and 3 parts were run", the 24-minute episode not run), `:367-369` (runtime, VRAM and RAM of the step against the old whole-file 394.62 s, 0.97 GiB and 10.26 GiB).
   - `docs/benchmarks/bench.md:272` (the old trial figures as the only GPU values).
   - `docs/benchmarks/episode-asr-analysis.md:110` and `:178` (ASR counts of the episode) and `:170` (sorted windows on an episode).
-  - The kept block `docs/benchmarks/bench_separation_<date>.md` (the same block as `separation-clips`, with the episode part).
+  - The kept block `docs/benchmarks/bench_separation-episode_<date>.md` and the episode JSON `bench_separation-episode_<date>.json` (not the same file as `separation-clips`; the older `bench_separation-episode_20261206.md` is the history trial).
 - **Status.** open, **re-added**. The run of 2026-12-07 held no episode: [`bench_separation_20261207.md`](bench_separation_20261207.md) has no `Episode run:` section and no episode JSON, and the cause is not in any committed file (the script marks the part skipped when `--episode FILE` is missing). Nothing was measured for the 5 parts of 300 s. [`bench_separation-episode_20261206.md`](bench_separation-episode_20261206.md) is the old whole-file trial run (394.62 s, 0.97 GiB reserved, 10.26 GiB RSS, before the step separated in parts) and does not cover this part. The next run needs `--episode FILE` ([Next run](#next-run)).
 
 ### `regression-baseline`
@@ -173,7 +173,7 @@ The next collected run of `scripts/founder-measure.sh` has to cover only what is
 scripts/founder-measure.sh --only separation-episode,asr-split-gaps-gpu --episode FILE
 ```
 
-The `done` parts are not asked for again ([Done](#done)).
+With this selection `separation-episode` runs as `scripts/bench-separation.sh --episode-only --episode FILE`: the clip bench does not run again. The `done` parts are not asked for again ([Done](#done)).
 
 ## Done
 
