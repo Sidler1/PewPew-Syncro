@@ -298,7 +298,10 @@ The block gets a second table with both runs, the deltas, the seam count and the
 scripts/bench-separation.sh                          # AMD: separation-rocm, all public clips
 scripts/bench-separation.sh --clips humanity-balloons-1937   # only these clips (fetched, too)
 SEPARATION_EXTRA=cuda scripts/bench-separation.sh    # NVIDIA
+scripts/bench-separation.sh --episode FILE           # also the whole episode, see below
 ```
+
+**`--episode FILE` (optional).** The file must exist (checked before any work, exit code 2 otherwise). Without the option the script does exactly what is described below. With it, a fifth step follows the clip bench: `pewpew-syncro-bench --episode FILE --separate-voice --separation-extra <extra> --output benchmarks/results/separation/<UTC time>/episode.json` (the presets `fast` and `best`, so the separation runs once per preset). Its report block (step table, worker runtime phases, peak VRAM and RAM) is appended to the one block to paste, and saved with it in `report-block.txt`; the episode paths in the block are relative to the repository root. The script then cuts two 20 s excerpts of the episode's background stem, centred on its first two part seams, as `excerpts/<episode>.background_seam1.wav` and `..._seam2.wav` next to the clip excerpts, and lists them at the end. The seams come from `seam_positions` with the worker's own part and overlap defaults and the episode length from `ffprobe`; an episode with fewer seams gets fewer excerpts and a note. If the episode run fails, the clip block is printed all the same, followed by what the episode run printed and an `Error:` line; the exit code is then 1.
 
 It runs, in this order, and stops at the first failing step:
 
