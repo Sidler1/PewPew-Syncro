@@ -67,6 +67,29 @@ def test_index_page_is_served(web):
     assert b"PewPew-Syncro" in body
 
 
+def test_served_page_has_the_control_room_landmarks_tokens_and_every_form_field(web):
+    page = request(web[0] + "/")[2].decode()
+    for markup in ('<div class="app">', '<div class="drop"', '<div class="lang">', '<div class="stats"', "<aside>", "<main>"):
+        assert markup in page, markup
+    # The job card is built by the page script.
+    for render_code in (
+        'element("article", "job")', 'element("div", "lane")', "`node ${state}`",
+        'element("div", "log"', 'element("div", "dl")', 'element("div", "errbox"',
+    ):
+        assert render_code in page, render_code
+    lane = re.search(r"const LANE = \[([^\]]*)\]", page).group(1)
+    assert len(re.findall(r'"[^"]+"', lane)) == 5
+    assert re.search(r'<div class="drop"[^>]*role="button"[^>]*tabindex="0"[^>]*aria-label="[^"]+"', page)
+    assert "--teal: #2fd4c4" in page and "--rail: #10151b" in page
+    assert "var(--teal)" in page and "var(--rail)" in page
+    for field_id in (
+        "file", "source", "target", "preset", "job-series", "job-glossary", "opening-start", "opening-end",
+        "ending-start", "ending-end", "separate-voice", "submit",
+    ):
+        assert f'id="{field_id}"' in page, field_id
+    assert re.search(r'<input type="file" id="file"', page)
+
+
 def test_failed_state_is_red_and_differs_from_queued(web):
     page = request(web[0] + "/")[2].decode()
     tokens = json.loads((Path(__file__).parents[1] / "docs/design/tokens.json").read_text(encoding="utf-8"))
