@@ -22,6 +22,7 @@ rocm = [
   "rocm-sdk-libraries==7.14.*",
   "rocm-sdk-device-gfx1200==7.14.*",
   "rocm-sdk-device-gfx1201==7.14.*",
+  "fireredvad==0.0.2",
 ]
 rocm-gfx110x = [
   "torch==2.15.0",
@@ -32,6 +33,7 @@ rocm-gfx110x = [
   "rocm-sdk-device-gfx1100==7.14.*",
   "rocm-sdk-device-gfx1101==7.14.*",
   "rocm-sdk-device-gfx1102==7.14.*",
+  "fireredvad==0.0.2",
 ]
 cuda = [
   "torch==2.15.0",
@@ -40,6 +42,7 @@ cuda = [
   "ctranslate2==4.9.1",
   "nvidia-cublas-cu12==12.*",
   "nvidia-cudnn-cu12==9.*",
+  "fireredvad==0.0.2",
 ]
 # Voice separation (--separate-voice, src/pewpew_syncro/separation.py). msst needs torch below 2.12, the app's
 # extras use 2.15, so these extras conflict with them and are synced into their own environment (.venv-separation).
@@ -61,8 +64,10 @@ separation-cpu = [
   "torchaudio==2.11.0",
 ]
 
-# Cue-events analysis (src/pewpew_syncro/benchmarks/cue_events.py): FireRedVAD's audio-event labels on the CPU. It uses the
-# torch of the app's own environment (silero-vad needs it); the weights are fetched on first use, not shipped.
+# FireRedVAD's audio-event labels on the CPU: the opt-in extra speech pass of the ASR step (--vad-extra firered) and the
+# cue-events analysis (src/pewpew_syncro/benchmarks/cue_events.py). The rocm, rocm-gfx110x and cuda extras above list it,
+# so the documented install has it; this extra is for an environment without them. It uses the torch of the app's own
+# environment (silero-vad needs it); the weights are fetched on first use, not shipped.
 cue-events = ["fireredvad==0.0.2"]
 
 [project.scripts]
