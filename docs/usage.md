@@ -180,7 +180,7 @@ The expected effect is a lower share of lost lines than the 0.227 of the default
 uv run --extra rocm pewpew-syncro video.mkv --vad-extra firered
 ```
 
-**Measured on the CPU, not confirmed on the GPU, and not better than the default.** On the five clips of the CPU run (`best`, `transformers`, without the local-only `dbz-goku-vs-vegeta`) the pass recovered one lost line of `priest-of-darkness-fight-1936` (speech false-drop 0.333 to 0.167, 2 of 6 to 1 of 6), but the CER rose, and 5 of the 7 speech lines it added overlap no reference cue. So the default stays off. The figures, the blocks and the verdict are in the [VAD sweep](benchmarks/vad-sweep.md#extra-speech-pass-firered-experimental); the GPU part [`vad-extra-firered-gpu`](benchmarks/open-measurements.md#vad-extra-firered-gpu) is open and nothing waits for it.
+**Measured on the CPU, not confirmed on the GPU, and not better than the default.** On the five clips of the CPU run (`best`, `transformers`, without the local-only `dbz-goku-vs-vegeta`) the pass recovered one lost line of `priest-of-darkness-fight-1936` (speech false-drop 0.333 to 0.167, 2 of 6 to 1 of 6), but the CER rose, and 5 of the 7 speech lines it added overlap no reference cue. So the default stays off. The figures, the blocks and the verdict are in the [VAD sweep](benchmarks/vad-sweep.md#extra-speech-pass-fireredvad-experimental); the GPU part [`vad-extra-firered-gpu`](benchmarks/open-measurements.md#vad-extra-firered-gpu) is open and nothing waits for it.
 
 ### Hallucination filter
 
