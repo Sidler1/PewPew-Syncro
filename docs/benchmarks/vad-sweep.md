@@ -1026,6 +1026,35 @@ The opt-in `--vad-rescue-threshold P` ([how it works](../usage.md#rescue-pass-ex
 
 **GPU confirmation: pending.** The part [`vad-rescue-gpu`](open-measurements.md#vad-rescue-gpu) of [`scripts/founder-measure.sh`](bench.md#founder-measurement-script) runs all clips, both fight clips included, `--asr-only --preset best` on the `transformers` backend, without the flag and with `--vad-rescue-threshold 0.3`. It measures the pass with the keep rule applied on the `transformers` path (per rescued window, scored after decoding); the `transformers` scores have so far only been checked on a tiny random-weight Whisper, never on the real model, so how they compare with the `ctranslate2` scores is open. Its two blocks are to be committed as `bench_vad-rescue-off_<date>.md` and `bench_vad-rescue-on_<date>.md`, and this section is then to be filled with their figures.
 
+## Extra speech pass: FireRedVAD (experimental)
+
+The opt-in `--vad-extra firered` ([how it works](../usage.md#extra-speech-pass-experimental)) is the second experimental option for the [lost lines](../known-limitations.md#missing-lines-in-fast-fight-heavy-scenes): FireRedVAD runs on the CPU over the audio, and the spans it finds outside the first-pass windows are decoded under the same keep rule as the rescue pass. It is off by default (`vad_extra = None`). The aim was the same as for the rescue pass: lost lines below 0.227 (5 of 22), a CER no worse than the 0.345 of [Baseline Stage 1](presets.md#baseline-stage-1), and the speech-only CER not rising.
+
+**CPU run, 2026-12-08 (commit `ff2cc68`).** `best`, `transformers` backend on the CPU (no GPU), `--asr-only`, the settings of Baseline Stage 1, off against `--vad-extra firered`. **`dbz-goku-vs-vegeta` is local-only and was not in the worktree** (the blocks say `skipped`), so the run has five clips, and 4 of the 22 annotated speech lines (hence the 0.227 itself) cannot be formed from it. Blocks, all `ok`: [off, all five clips](bench_vad-extra-off-cpu_20261208.md); on, in two runs because one process could not finish five clips within the two-hour limit of a background command: [priest and both sisters clips](bench_vad-extra-on-cpu-a_20261208.md) and [balloons and mr-thank-you](bench_vad-extra-on-cpu-b_20261208.md). The `TOTAL` of each on block covers only its clips, so the two figures below that are marked *recomputed* come from the subtitle files of the five on-clips together. The two on runs ran at the same time, one beside a stale process, so **their seconds are inflated and not comparable with the off run**; the CER, the lines and the counts are not affected.
+
+| Five clips, CPU | Off | `--vad-extra firered` |
+| --- | --- | --- |
+| CER, comparable `TOTAL` (balloons, mr-thank-you, `sisters-gion-1936`), *recomputed* | 0.343 | 0.348, rises |
+| CER, speech only, all five clips, *recomputed* | 0.460 | 0.480, rises |
+| CER per clip: balloons / mr-thank-you / sisters-gion | 0.550 / 0.219 / 0.293 | 0.556 / 0.219 / 0.293 |
+| CER of the two clips that are not comparable: priest / sisters-gion-quiet | 1.403 / 0.869 | 1.452 / 0.945 |
+| Speech false-drop (`asr`), `priest-of-darkness-fight-1936` | 0.333 (2 of 6) | 0.167 (1 of 6) |
+| Unmatched cues, five clips | 9 | 8 |
+| Spans found / extra windows decoded / segments kept | n/a | 205 / 38 / 8 (7 speech lines) |
+| ASR decode, five clips (s) | 4647 | 8744, inflated (see above) |
+
+Per clip, spans found / windows decoded / segments kept: priest 32 / 22 / 3, `sisters-gion-1936` 55 / 1 / 0, `sisters-gion-quiet-1936` 41 / 9 / 4, balloons 43 / 4 / 1, mr-thank-you 34 / 2 / 0.
+
+**What the added lines are.** The pass added 7 speech lines and removed none. Two are real: `やろう!` at 50.8 s and 123.2 s of the priest clip overlap annotated cues, which is the one recovered line and the fall of the false-drop. The other 5 overlap no reference cue: `ただいま`, `古田 母は?` and `これが 母もんやはらへ` on `sisters-gion-quiet-1936`, `ほら` on `humanity-balloons-1937`, and `はい` within 1 s of a cue on the quiet clip. The three on the quiet clip read like text invented on noise, but the references of that clip are unreliable, so this is a reading, not a count of hallucinations. The `ほら` line is what raises the comparable CER (balloons 0.550 to 0.556).
+
+**Verdict against the aim: not met, the default stays off.**
+
+- **Lost lines below 0.227:** not confirmable, because the figure needs dbz. On the one annotated clip that was run, 1 of 6 lines was recovered (0.333 to 0.167), a single line.
+- **CER no worse than Baseline Stage 1:** not met. The comparable `TOTAL` is 0.348 against 0.343 without the pass on the same clips (the GPU baseline of 0.345 has six clips, so it is a different set), and the speech-only CER of the five clips rises from 0.460 to 0.480. Both totals rise, so under the [rule for CER](#decision-the-default-stays-vad_pad_ms--30) it counts as risen.
+- **Decode time:** not measured cleanly (see above). The pass decoded 38 extra windows.
+
+**GPU confirmation: open, and nothing waits for it.** The part [`vad-extra-firered-gpu`](open-measurements.md#vad-extra-firered-gpu) of [`scripts/founder-measure.sh`](bench.md#founder-measurement-script) runs the pass off and on over all clips (dbz included, so it can give the 22-line figure) and the episode with the pass against the ~350 s of `best`. Its blocks are to be committed as `bench_vad-extra-off_<date>.md`, `bench_vad-extra-on_<date>.md` and `bench_vad-extra-episode_<date>.md`, and this section then gets the GPU figures next to the CPU ones.
+
 ## CPU: VAD on the separated voice stem
 
 The [VAD-only](bench.md) counts of the two annotated clips on the original mix and on the voice stem that [BandIt Plus](../research/voice-separation-trial.md) separates from it. All runs at the default VAD settings (threshold 0.5, pad 30 ms, minimum speech 250 ms, merge gap 1 s).
