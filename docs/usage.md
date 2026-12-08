@@ -30,6 +30,7 @@ The pipeline runs six steps and prints progress: `extract_audio`, `transcribe`, 
 | `--no-vad` | VAD on | Recognise the whole audio in fixed windows instead of the speech Silero VAD finds, see [Voice activity detection](#voice-activity-detection) |
 | `--vad-merge-gap-s` | `1` | Recognise speech spans at most this many seconds apart as one window of up to 30 s; `0` is off; no effect with `--no-vad`. See [Merging spans](#merging-spans) |
 | `--vad-rescue-threshold` | off | Experimental: a second VAD pass at this lower threshold; speech it finds outside the first-pass windows is decoded, and kept only if `avg_logprob >= -0.7` and `no_speech_prob <= 0.3`. See [Rescue pass](#rescue-pass-experimental) |
+| `--vad-extra` | off | Experimental: `firered` runs FireRedVAD on the CPU as an extra speech pass and decodes the speech it finds outside the first-pass windows, with the same keep rule as the rescue pass. See [Extra speech pass](#extra-speech-pass-experimental) |
 | `--glossary` | none | Glossary file with fixed term translations, see [Glossary](#glossary) |
 | `--series` | none | Name of a series in the library; its glossary and character register are used, see [Series](features/glossary.md#series) |
 | `--library` | `library.sqlite3` | Series library file |
@@ -165,6 +166,21 @@ The rule is the same on both ASR backends, but they get the two values different
 Remaining differences, stated plainly: the `transformers` rule is per window, not per segment; its decode does not use the tighter limits; and its values come from a separate scoring pass, so they can differ slightly from the scores of the generation pass that `ctranslate2` uses. Whether the same windows are dropped on both backends has not been measured. The cost is a second VAD run and the decode of the extra windows. The benchmark report counts the extra windows decoded and the segments kept.
 
 The expected effect is a lower share of lost lines than the 0.227 of the default, a total CER no worse than the 0.345 of the default (`best`, RX 9070) and a few seconds more ASR decode. **This is the aim, not a measurement:** no run of the pass has numbers yet, see [known limitations](known-limitations.md#missing-lines-in-fast-fight-heavy-scenes) and [VAD sweep](benchmarks/vad-sweep.md#vad-rescue-pass-experimental). The GPU confirmation is pending in the part [`vad-rescue-gpu`](benchmarks/open-measurements.md#vad-rescue-gpu) of `scripts/founder-measure.sh`.
+
+#### Extra speech pass (experimental)
+
+`--vad-extra firered` (`Config.vad_extra`, also a [benchmark](benchmarks/bench.md) option) is **off by default and experimental**; the web interface does not use it, and `--vad-extra` knows only the value `firered`. It is a second source of speech spans for the same [lost lines](known-limitations.md#missing-lines-in-fast-fight-heavy-scenes) as the [rescue pass](#rescue-pass-experimental), but with a different detector: FireRedVAD (the `fireredvad` package, in the `rocm`, `rocm-gfx110x` and `cuda` extras, see the [AMD](install-rocm.md) and [NVIDIA](install-cuda.md) guides) runs on the **CPU** over the whole audio, and its speech spans, cut into windows of at most 30 s, replace the lower Silero threshold of the rescue pass. Like it, the option needs the VAD (it is rejected with `--no-vad`).
+
+- **Which spans are decoded:** FireRedVAD spans are clipped at the skipped opening and ending, and then go through the same selection as the rescue pass: a span that overlaps a first-pass window (or a rescue span) by more than 0.1 s, or that is shorter than `vad_min_speech_ms`, is not decoded. No `vad_pad_ms` padding is added.
+- **Which text is kept:** the same drop rule as the rescue pass, on both backends, through the same code: drop when `avg_logprob < -0.7` or `no_speech_prob > 0.3`, then the [hallucination filter](#hallucination-filter), and the `transformers` backend scores each extra window as a whole after decoding ([details](#rescue-pass-experimental)). The kept segments are merged by start time into the first-pass segments, which are not changed.
+- **With `--vad-rescue-threshold`:** the two options combine. Both passes run in the same model load, the extra spans that coincide with a rescue span are decoded once (the rescue span wins), and each pass keeps its text under the same rule. With only one of them, or neither, the other pass is not run; with `--vad-extra` off, FireRedVAD is neither imported nor called and the output equals the one without it.
+- **Cost and install:** the extra pass adds one CPU run of FireRedVAD over the audio and the decode of the extra windows. The weights (about 2.4 MB) are fetched on first use from Hugging Face, or ahead with `uv run pewpew-syncro-fetch-models --cue-events --only-cue-events`. The benchmark report counts spans found, extra windows decoded and segments kept (`extra_found`, `extra_spans`, `extra_segments`) and names the pass in its VAD line.
+
+```bash
+uv run --extra rocm pewpew-syncro video.mkv --vad-extra firered
+```
+
+**Measured on the CPU, not confirmed on the GPU, and not better than the default.** On the five clips of the CPU run (`best`, `transformers`, without the local-only `dbz-goku-vs-vegeta`) the pass recovered one lost line of `priest-of-darkness-fight-1936` (speech false-drop 0.333 to 0.167, 2 of 6 to 1 of 6), but the CER rose, and 5 of the 7 speech lines it added overlap no reference cue. So the default stays off. The figures, the blocks and the verdict are in the [VAD sweep](benchmarks/vad-sweep.md#extra-speech-pass-fireredvad-experimental); the GPU part [`vad-extra-firered-gpu`](benchmarks/open-measurements.md#vad-extra-firered-gpu) is open and nothing waits for it.
 
 ### Hallucination filter
 

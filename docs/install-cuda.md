@@ -9,6 +9,7 @@ Versions as of 2026-12-01, from [research/local-ai-stack.md](research/local-ai-s
 | Python | 3.12 | uv downloads it |
 | ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync` |
 | faster-whisper, ctranslate2, cuBLAS, cuDNN | faster-whisper 1.2.1, ctranslate2 4.9.1, `nvidia-cublas-cu12` 12.x, `nvidia-cudnn-cu12` 9.x | `uv sync --extra cuda` |
+| FireRedVAD (only for the opt-in [`--vad-extra firered`](usage.md#extra-speech-pass-experimental)) | `fireredvad` 0.0.2; its weights (about 2.4 MB) come from Hugging Face on first use, or ahead with `uv run pewpew-syncro-fetch-models --cue-events --only-cue-events` | `uv sync --extra cuda` |
 | Ollama | 0.40.19 or newer | system |
 | Translation models | `qwen3.5:9b` (6.6 GB, preset `best`), `translategemma:4b` (3.3 GB, preset `fast`) | `ollama pull` |
 
