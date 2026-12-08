@@ -32,6 +32,11 @@ from pewpew_syncro.tools import check_ffmpeg
 
 EXCERPT_SECONDS = 20.0  # length of the listening excerpts of --separation
 EXCERPT_DIR = "excerpts"
+STEMS_DIR = "stems"  # the raw music and effects stems of the worker (--stems-dir), next to the result file
+STEM_KINDS = ("background", "music", "effects")  # the stems that get RMS in cues and leakage
+RAW_STEM_KINDS = ("music", "effects")  # the ones the worker writes with --stems-dir; background is the pipeline's own
+STEM_METRICS = (("rms_in_cues_db", 1), ("leakage", 3))
+ABSENT = "absent"  # the value of a stem metric when the stem was not written (older run, or no separate stems)
 SEAM_WINDOW_S = 2.5  # the background of the two runs is compared this far either side of each seam
 SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db", "leakage_floor", "voice_rms_in_cues_db")
 SEPARATION_STAT_KEYS = (
@@ -85,7 +90,71 @@ def _stem_metrics(
     }
 
 
-QUALITY_CUES_LABEL = "cues: own ASR transcript, not a reference"
+def stems_worker_args(folder: Path) -> list[str]:
+    """The worker arguments that make it write the raw music and effects stems to `folder`; the bench's only."""
+    return ["--stems-dir", str(folder)]
+
+
+def clear_raw_stems(folder: Path) -> None:
+    """Remove the raw stems of an earlier run, so that a run without them reports 'absent', not old audio."""
+    for kind in RAW_STEM_KINDS:
+        (folder / f"{kind}.wav").unlink(missing_ok=True)
+
+
+def read_raw_stems(folder: Path, rate: int) -> dict[str, Any]:
+    """The raw stems the worker wrote to `folder` at the track's `rate`; a missing, unreadable or other-rate one is left out."""
+    import soundfile
+
+    found = {}
+    for kind in RAW_STEM_KINDS:
+        path = folder / f"{kind}.wav"
+        if not path.is_file():
+            continue
+        try:
+            stem, stem_rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+        except (OSError, RuntimeError):
+            continue
+        if stem_rate == rate:
+            found[kind] = stem
+    return found
+
+
+def _spans_judge(spans: list[tuple[float, float]]) -> separation_metrics.VadFunction:
+    """A judge that returns the given speech spans, so that a metric uses a VAD run that was already made."""
+    return lambda signal, sample_rate: spans
+
+
+def per_stem_metrics(
+    background_metrics: dict[str, Any], raw: dict[str, Any], mix: Any, rate: int, cues: list[tuple[float, float]]
+) -> dict[str, dict[str, Any]]:
+    """RMS inside the cues relative to the mix (dB) and the judge's leakage for background, music and effects.
+
+    The background values are those of `_stem_metrics` (`rms_ratio_db`, `voice_leakage`), not computed twice. A stem that
+    is not in `raw` (or whose channel count differs from the mix) has `ABSENT` for both values.
+    """
+    result = {
+        "background": {"rms_in_cues_db": background_metrics["rms_ratio_db"], "leakage": background_metrics["voice_leakage"]}
+    }
+    for kind in RAW_STEM_KINDS:
+        stem = raw.get(kind)
+        if stem is None or stem.ndim != 2 or stem.shape[1] != mix.shape[1]:
+            result[kind] = dict.fromkeys((key for key, _ in STEM_METRICS), ABSENT)
+            continue
+        result[kind] = {
+            "rms_in_cues_db": separation_metrics.rms_ratio_db(stem, mix, rate, cues),
+            "leakage": separation_metrics.voice_leakage(
+                stem, rate, cues, vad=_spans_judge(separation_metrics.silero_speech_spans(stem, rate))
+            ),
+        }
+    return result
+
+
+def mix_speech_metric(mix: Any, rate: int, cues: list[tuple[float, float]]) -> float | None:
+    """`mix_speech_in_cues` of a clip: the leakage judge on the original mix, once per clip and the same for every model."""
+    return separation_metrics.mix_speech_in_cues(mix, rate, cues)
+
+
+QUALITY_CUES_LABEL ="cues: own ASR transcript, not a reference"
 QUALITY_VAD_NOTE = "lines the VAD dropped count as outside the cues, which raises leakage_floor"
 
 
@@ -93,7 +162,8 @@ def quality_not_computed(reason: str) -> dict[str, Any]:
     """The `separation_quality` field of an episode whose metrics could not be computed, with the reason."""
     return {
         "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": reason,
-        "audio_seconds": None, "cues": None, "cue_seconds": None, **dict.fromkeys(SEPARATION_METRICS),
+        "audio_seconds": None, "cues": None, "cue_seconds": None, "mix_speech_in_cues": None, "stems": None,
+        **dict.fromkeys(SEPARATION_METRICS),
     }
 
 
@@ -101,7 +171,8 @@ def episode_quality(video: Path, config: Config, context: PipelineContext) -> di
     """The five stem metrics of an episode run, judged against the pipeline's own ASR segments as cues.
 
     The stems are those the separation step wrote (`config.background_path`, `config.voice_path`); the mix is the
-    track extracted again, as in `separate_clip`. It runs on the CPU after the pipeline, so the runtime and the memory
+    track extracted again, as in `separate_clip`. The raw music and effects stems come from `<output_dir>/stems` (the
+    bench's `benchmark_episode` has the worker write them there); without them they are `absent`. It runs on the CPU after the pipeline, so the runtime and the memory
     of the steps are not touched. A missing stem or mix, no segment or any error gives `quality_not_computed`.
     """
     import soundfile
@@ -130,11 +201,14 @@ def episode_quality(video: Path, config: Config, context: PipelineContext) -> di
         if not cues:
             return quality_not_computed("the ASR segments lie outside the audio, so there are no cues")
         metrics = _stem_metrics(stems["background"], stems["voice"], mix, rate, cues, duration)
+        per_stem = per_stem_metrics(metrics, read_raw_stems(config.output_dir / STEMS_DIR, rate), mix, rate, cues)
     except Exception as err:  # noqa: BLE001, bench-only: the metrics must never fail the episode
         return quality_not_computed(f"the metrics failed ({type(err).__name__})")
     return {
         "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": None,
         "audio_seconds": round(duration, 3), "cues": len(cues), "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
+        "mix_speech_in_cues": mix_speech_metric(mix, rate, cues),
+        "stems": per_stem,
         **metrics,
     }
 
@@ -192,7 +266,8 @@ def _seam_comparison(
 
 
 def separate_clip(
-    clip: ClipInput, config: Config, excerpt_folder: Path, seam: tuple[float, float] | None = None
+    clip: ClipInput, config: Config, excerpt_folder: Path, seam: tuple[float, float] | None = None,
+    stems_folder: Path | None = None,
 ) -> dict[str, Any]:
     """Run the separation step on one clip and score the stems against the cues of its ja.srt.
 
@@ -202,6 +277,8 @@ def separate_clip(
     With `seam` = (part seconds, overlap seconds) the worker runs a second time with those parts and the clip's row gets
     a `seam` block comparing that run with the normal one, and a 20 s excerpt of the parted background at the first seam (and one at
     the seam with the largest background difference, unless that is the first).
+    The normal run also writes the raw music and effects stems to `stems_folder` (a scratch folder when None), for the
+    per-stem metrics in the row's `stems`; the parted run does not.
     """
     import soundfile
 
@@ -214,11 +291,15 @@ def separate_clip(
     parted = parted_voice = parted_stats = None
     with tempfile.TemporaryDirectory(prefix="pewpew-bench-") as scratch:
         clip_config = dataclasses.replace(config, input_video=clip.video, output_dir=Path(scratch))
-        context = SeparateVoice().run(PipelineContext(clip_config))
+        stems_folder = Path(scratch) / STEMS_DIR if stems_folder is None else stems_folder
+        stems_folder.mkdir(parents=True, exist_ok=True)
+        clear_raw_stems(stems_folder)
+        context = SeparateVoice(stems_worker_args(stems_folder)).run(PipelineContext(clip_config))
         mix_path = Path(scratch) / "mix.wav"
         extract_track(check_ffmpeg(), clip.video, mix_path, config.source_lang)
         mix, rate = soundfile.read(str(mix_path), dtype="float32", always_2d=True)
         background, voice = read_stem(context, rate, "background"), read_stem(context, rate, "voice")
+        raw = read_raw_stems(stems_folder, rate)
         if seam:
             parted_config = dataclasses.replace(clip_config, output_dir=Path(scratch) / "parted")
             parted_step = SeparateVoice(["--part-seconds", f"{seam[0]:g}", "--overlap-seconds", f"{seam[1]:g}"])
@@ -229,11 +310,14 @@ def separate_clip(
     cues = separation_metrics.merge_intervals(((cue.start, cue.end) for cue in clip.ja), duration)
     offset = excerpt_offset(cues, duration)
     stats = dataclasses.asdict(context.separation_stats) if context.separation_stats else {}
+    metrics = _stem_metrics(background, voice, mix, rate, cues, duration)
     row = {
         "audio_seconds": round(duration, 3),
         "cues": len(cues),
         "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
-        **_stem_metrics(background, voice, mix, rate, cues, duration),
+        "mix_speech_in_cues": mix_speech_metric(mix, rate, cues),  # once per clip: it does not depend on the model
+        **metrics,
+        "stems": per_stem_metrics(metrics, raw, mix, rate, cues),
         **{key: stats.get(key) for key in SEPARATION_STAT_KEYS},
         "excerpt_start_s": round(offset, 3),
         "excerpts": write_excerpts(excerpt_folder, clip.name, offset, rate, {"mix": mix, "background": background}),
@@ -270,6 +354,46 @@ def _max(values: list[float | None]) -> float | None:
     return max(known) if known else None
 
 
+def mean_stems(stems_per_clip: list[dict[str, Any] | None]) -> dict[str, dict[str, Any]]:
+    """The per-stem metrics averaged over the clips that have the stem; `ABSENT` where no clip has a value."""
+    total: dict[str, dict[str, Any]] = {}
+    for kind in STEM_KINDS:
+        total[kind] = {}
+        for key, _ in STEM_METRICS:
+            values = [
+                stems[kind][key] for stems in stems_per_clip
+                if stems and isinstance(stems.get(kind), dict) and isinstance(stems[kind].get(key), (int, float))
+            ]
+            total[kind][key] = sum(values) / len(values) if values else ABSENT
+    return total
+
+
+def stem_rows(label: str, stems: dict[str, Any] | None) -> list[list[str]]:
+    """The table rows (clip, stem, RMS in cues dB, leakage) of one clip's `stems`; none when it has none."""
+
+    def cell(value: Any, digits: int) -> str:
+        if value is None:
+            return "n/a"
+        return value if isinstance(value, str) else f"{value:.{digits}f}"
+
+    if not stems:
+        return []
+    rows = []
+    for kind in STEM_KINDS:
+        values = stems.get(kind)
+        if not isinstance(values, dict):
+            values = dict.fromkeys((key for key, _ in STEM_METRICS), ABSENT)
+        rows.append([label, kind, *(cell(values.get(key), digits) for key, digits in STEM_METRICS)])
+    return rows
+
+
+STEM_TABLE_HEADER = ["clip", "stem", "RMS in cues dB", "leakage"]
+STEM_TABLE_NOTE = (
+    "per stem: RMS in cues = the stem relative to the mix inside the cues in dB, leakage = the same judge on the stem; "
+    "background = music + effects; absent = the stem was not written (older run, or a model without separate stems)"
+)
+
+
 def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     """The TOTAL row: the metrics are means over the clips, audio and runtime sums, the peaks maxima."""
     if not clips:
@@ -280,6 +404,8 @@ def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         "clips": len(rows),
         "audio_seconds": sum(row["audio_seconds"] for row in rows),
         "cues": sum(row["cues"] for row in rows),
+        "mix_speech_in_cues": _mean([row.get("mix_speech_in_cues") for row in rows]),
+        "stems": mean_stems([row.get("stems") for row in rows]),
         **{key: _mean([row[key] for row in rows]) for key in SEPARATION_METRICS},
         "wall_seconds": None if None in wall else sum(wall),
         "peak_vram_reserved_gib": _max([row["peak_vram_reserved_gib"] for row in rows]),
@@ -412,7 +538,7 @@ def render_separation_report(
     rows = [
         [
             name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
-            cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
+            cell(values.get("mix_speech_in_cues"), 3), cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
             cell(values["leakage_floor"], 3), cell(values["voice_rms_in_cues_db"], 1), cell(values["wall_seconds"], 1),
             cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
         ]
@@ -433,12 +559,16 @@ def render_separation_report(
     ]
     if rows:
         header = [
-            "clip", "audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
+            "clip", "audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
             "wall s", "peak VRAM GiB", "peak RSS GiB",
         ]
         lines += [
             "", format_table(header, rows), "",
             "leakage: share of the cue time with VAD speech in the background stem (0 = none left)",
+            (
+                "mix_speech: the same judge and settings on the original mix instead of the background stem (the most "
+                "leakage there could be; the same for every model, computed once per clip)"
+            ),
             "RMS in cues: background relative to the mix inside the cues in dB (the voice removed lowers it)",
             f"loss out of cues: energy of mix - background relative to the mix outside the cues in dB "
             f"({separation_metrics.DB_FLOOR:g} = floor, nothing lost; 0 = all lost)",
@@ -448,6 +578,10 @@ def render_separation_report(
             f"excerpts: {settings['excerpt_seconds']:g} s of mix and background per clip from the start of its first cue "
             f"(kept inside the clip) as {EXCERPT_DIR}/<clip>.mix.wav and <clip>.background.wav next to the result file",
         ]
+        stem_table = [row for name, values in sections.items() for row in stem_rows(name, values.get("stems"))]
+        if stem_table:
+            lines += ["", "per stem (music and effects are the raw stems before they are added to the background)",
+                      format_table(STEM_TABLE_HEADER, stem_table), STEM_TABLE_NOTE]
     if any("seam" in row for row in report["clips"].values()):
         lines += _seam_lines(report)
     problems = [f"skipped {clip}: {why}" for clip, why in report["skipped"].items()]

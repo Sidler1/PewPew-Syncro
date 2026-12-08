@@ -38,10 +38,16 @@ from pewpew_syncro.benchmarks.report_common import (
 )
 from pewpew_syncro.benchmarks.separation_bench import (
     EXCERPT_DIR,
+    STEM_TABLE_HEADER,
+    STEM_TABLE_NOTE,
+    STEMS_DIR,
     build_separation_report,
+    clear_raw_stems,
     episode_quality,
     render_separation_report,
     separate_clip,
+    stem_rows,
+    stems_worker_args,
 )
 from pewpew_syncro.benchmarks.sysinfo import collect_system_info
 from pewpew_syncro.benchmarks.vocal import (
@@ -54,7 +60,7 @@ from pewpew_syncro.benchmarks.vocal import (
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
 from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_EXTRAS, SEPARATION_MODELS, VAD_EXTRAS, Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
-from pewpew_syncro.separation import check_separation
+from pewpew_syncro.separation import SeparateVoice, check_separation
 from pewpew_syncro.separation_seams import check_part_sizes
 from pewpew_syncro.separation_worker import OVERLAP_SECONDS
 from pewpew_syncro.steps import asr
@@ -495,6 +501,13 @@ def benchmark_episode(
     """
     episode_config = dataclasses.replace(config, input_video=video, output_dir=output_dir)
     pipeline = (build_pipeline or default_pipeline)(episode_config)
+    if config.separate_voice:  # the worker also writes the raw music and effects stems, for the per-stem metrics
+        stems_folder = output_dir / STEMS_DIR
+        stems_folder.mkdir(parents=True, exist_ok=True)
+        clear_raw_stems(stems_folder)
+        for step in pipeline.steps:
+            if isinstance(step, SeparateVoice):
+                step.worker_args += stems_worker_args(stems_folder)
     steps: list[StepResult] = []
     measured = [MeasuredStep(step, steps, meter, limit_bytes, clock, clip=video.stem) for step in pipeline.steps]
     context = Pipeline(measured, pipeline.checks, pipeline.detectors).run(PipelineContext(episode_config), progress)
@@ -1112,18 +1125,20 @@ def _separation_quality_table(sections: dict[str, dict[str, Any]]) -> str:
     def cell(value: float | None, digits: int) -> str:
         return "n/a" if value is None else f"{value:.{digits}f}"
 
-    digits = {"voice_leakage": 3, "leakage_floor": 3, "rms_ratio_db": 1, "voice_rms_in_cues_db": 1, "music_effects_loss_db": 1}
+    digits = {"voice_leakage": 3, "mix_speech_in_cues": 3, "leakage_floor": 3, "rms_ratio_db": 1, "voice_rms_in_cues_db": 1, "music_effects_loss_db": 1}
     shown = {name: s["separation_quality"] for name, s in sections.items() if s.get("separation_quality")}
     rows = [
-        [name, "n/a" if q["cues"] is None else str(q["cues"]), cell(q["cue_seconds"], 1), *(cell(q[key], d) for key, d in digits.items())]
+        [name, "n/a" if q["cues"] is None else str(q["cues"]), cell(q["cue_seconds"], 1), *(cell(q.get(key), d) for key, d in digits.items())]
         for name, q in shown.items()
     ]
     header = ["clip", "cues", "cue s", *digits]
+    stem_table = [row for name, q in shown.items() for row in stem_rows(name, q.get("stems"))]
     reasons = [f"separation quality {name}: not computed: {q['not_computed']}" for name, q in shown.items() if q["not_computed"]]
     first = next(iter(shown.values()))
     return "\n".join([
         f"separation quality ({first['cues_label']}; dB values: -120 = floor)",
         format_table(header, rows), *reasons, f"note: {first['vad_note']}",
+        *(["", "per stem", format_table(STEM_TABLE_HEADER, stem_table), STEM_TABLE_NOTE] if stem_table else []),
     ])
 
 
@@ -1724,7 +1739,7 @@ def _separation_only(args: argparse.Namespace, config: Config) -> int:
             name = clip.name
             print(f"separation: {name}", file=sys.stderr, flush=True)
             try:
-                results[name] = separate_clip(clip, config, excerpt_folder, seam)
+                results[name] = separate_clip(clip, config, excerpt_folder, seam, excerpt_folder.parent / STEMS_DIR / name)
             except EXPECTED_ERRORS as err:
                 failed[name] = redact_paths(str(err))
                 print(f"Error in {name}: {err}", file=sys.stderr)

@@ -13,7 +13,7 @@ Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-
 | Question | Answer |
 | --- | --- |
 | Whole episode in parts within 8 GB? | **Not answered.** The committed files hold no episode run (section 1). Every clip fits in one part (at most 195.3 s), so no clip ran with 300 s parts and a seam |
-| Quality per clip | Measured on 6 clips: leakage 0.008 to 0.920, RMS in the cues -0.0 to -2.4 dB, loss out of the cues -22.4 to -36.7 dB (section 2) |
+| Quality per clip | Measured on 6 clips: leakage 0.008 to 0.920, RMS in the cues -0.0 to -2.4 dB, loss out of the cues -22.4 to -36.7 dB. On the five public clips the leakage is 0.96 to 1.00 of `mix_speech_in_cues`, i.e. almost none of the speech Silero hears in the mix was removed; the dbz value is open (section 2) |
 | Seams | Measured with parts of 45 s and 5 s overlap, not 300 s: 19 seams, largest sample difference 0.3497, metrics unchanged within 0.8 dB. 300 s with 5 s overlap is **neither confirmed nor refuted**; the numbers do not point to a longer overlap, and the one large value needs listening (section 3) |
 | Failures | Separation: the episode part is missing; the cause is not in the files. Same run, outside separation: `split-on-run1` and `split-on-run2` crashed (section 4; fixed since commit `9d6884e`) |
 | Listening verdict | **Pending** (section 5) |
@@ -39,17 +39,19 @@ These values hold for one part of up to 195 s on the RX 9070. How the peak RAM g
 
 Source: clip table of [bench_separation_20261207.md](bench_separation_20261207.md) (normal run, one part). Definitions: [bench.md](bench.md#separation-quality).
 
-| Clip | Cues | Leakage | RMS in cues (dB) | Loss out of cues (dB) |
-| --- | --- | --- | --- | --- |
-| dbz-goku-vs-vegeta | 24 | 0.008 | -2.0 | -26.1 |
-| humanity-balloons-1937 | 27 | 0.755 | -1.2 | -30.2 |
-| mr-thank-you-1936 | 24 | 0.758 | -2.4 | -22.4 |
-| priest-of-darkness-fight-1936 | 12 | 0.153 | -0.4 | -26.3 |
-| sisters-gion-1936 | 57 | 0.920 | -0.4 | -29.1 |
-| sisters-gion-quiet-1936 | 18 | 0.789 | -0.0 | -36.7 |
-| TOTAL (means) | 162 | 0.564 | -1.1 | -28.5 |
+| Clip | Cues | Leakage | mix_speech_in_cues | Leakage / mix_speech | RMS in cues (dB) | Loss out of cues (dB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| dbz-goku-vs-vegeta | 24 | 0.008 | **open** | open | -2.0 | -26.1 |
+| humanity-balloons-1937 | 27 | 0.755 | 0.767 | 0.98 | -1.2 | -30.2 |
+| mr-thank-you-1936 | 24 | 0.758 | 0.776 | 0.98 | -2.4 | -22.4 |
+| priest-of-darkness-fight-1936 | 12 | 0.153 | 0.159 | 0.96 | -0.4 | -26.3 |
+| sisters-gion-1936 | 57 | 0.920 | 0.920 | 1.00 | -0.4 | -29.1 |
+| sisters-gion-quiet-1936 | 18 | 0.789 | 0.789 | 1.00 | -0.0 | -36.7 |
+| TOTAL (means) | 162 | 0.564 | open (five clips: 0.682) | open | -1.1 | -28.5 |
 
 - **Voice leakage** (share of cue time with speech in the background stem, 0 = none): two clips are low (`dbz-goku-vs-vegeta` 0.008, `priest-of-darkness-fight-1936` 0.153) and four are high (0.755 to 0.920). The judge is Silero, which may also flag noise and music in the narrow-band 1930s clips ([bench.md](bench.md#separation-quality)), so a high value is not proof of audible speech. `humanity-balloons-1937` has 0.755 here and had 0.755 in the earlier CPU check ([open-measurements.md](open-measurements.md#separation-clips)), so the GPU run reproduces it; the runtime fell from 1064.9 s on the CPU to 56.6 s.
+- **`mix_speech_in_cues` and what the separation removed.** `mix_speech_in_cues` is the same Silero judge run on the original mix instead of the background stem ([bench.md](bench.md#separation-quality)): the most speech the judge can find in the cues before any separation. `Leakage / mix_speech` is therefore the share of the speech Silero hears in the mix that is **not removed** from the background (1.00 = nothing removed, 0 = everything removed). The five public clips have 0.96 to 1.00: the background keeps 98 % (`humanity-balloons-1937`), 98 % (`mr-thank-you-1936`), 96 % (`priest-of-darkness-fight-1936`) and all (`sisters-gion-1936`, `sisters-gion-quiet-1936`, values equal to the last digit) of what the judge hears in the mix. So the high leakage of those four clips is not the model adding speech: the judge hears that much in the mix already, and the model removed almost none of it **by this metric**. Whether that speech is audible or the judge fires on 1930s noise cannot be told from this value ([leak_floor](bench.md#separation-quality) was not in the committed block of the run), and the separation may still have lowered the level of the voice without dropping it below Silero's threshold (the RMS in the cues falls by 0.0 to 2.4 dB only). `priest-of-darkness-fight-1936` is the only public clip where the judge hears little speech in the mix (0.159), and its leakage is just as low. The values of the public clips were computed on the CPU, with no separation model, from the fetched clips and their `ja.srt` cues (the same 27, 24, 12, 57 and 18 cues and cue seconds as in the GPU run); the command is in [bench.md](bench.md#separation-quality). The mean of 0.682 is over these five clips only and is not the TOTAL of six.
+- **`dbz-goku-vs-vegeta`: open.** Its `mix_speech_in_cues` is not computed: the video is local-only and not in this worktree. It comes with the next collected run of `scripts/founder-measure.sh` (part `separation-clips-bandit-v2`, which is open and runs the bench with the metric on all six clips; `separation-clips` is done and not repeated by default, [open-measurements.md](open-measurements.md#separation-clips-bandit-v2)); no separate run is asked for. Until then the leakage of 0.008 has no mix value to compare with.
 - **RMS in the cues:** -0.0 to -2.4 dB. The background is nearly as loud as the mix inside the cues, so little energy was removed there. This agrees with the high leakage on four clips; the file gives no threshold, because [there was no measured range before this run](bench.md#separation-quality).
 - **Music and effects loss outside the cues:** -22.4 to -36.7 dB (-120 = nothing lost, 0 = all lost). The largest loss is `mr-thank-you-1936` at -22.4 dB; the smallest `sisters-gion-quiet-1936` at -36.7 dB. Whether -22 dB is audible is a listening question.
 - **Not shown by these values:** how the stems sound ([section 5](#5-listening-verdict)). The listening rating of the separation is still open ([voice-separation-trial.md](../research/voice-separation-trial.md#founder-listening-rating)).

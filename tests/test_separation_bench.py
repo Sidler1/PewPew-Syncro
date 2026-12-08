@@ -3,6 +3,7 @@
 import json
 import math
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -50,11 +51,17 @@ def separation(tmp_path, monkeypatch):
     write_clip(clips, media, "short", ja=SHORT_JA, de=None)
     write_clip(clips, media, "no-ja", ja=None, de=None)
     write_clip(clips, media, "not-fetched", ja=SHORT_JA, de=None, fetched=False)
-    seen = {"checked": [], "steps": [], "vad": [], "worker_calls": []}
+    seen = {"checked": [], "steps": [], "vad": [], "worker_calls": [], "stems_dirs": []}
 
     class FakeSeparateVoice:
         def __init__(self, worker_args=()):
-            self.worker_args = list(worker_args)
+            args = list(worker_args)
+            self.stems_dir = None
+            if "--stems-dir" in args:  # the bench's own argument; worker_args keeps the others (the parted run's sizes)
+                at = args.index("--stems-dir")
+                self.stems_dir = Path(args[at + 1])
+                del args[at:at + 2]
+            self.worker_args = args
 
         def run(self, context):
             config = context.config
@@ -72,6 +79,12 @@ def separation(tmp_path, monkeypatch):
                 voice = voice * seen.get("parted_voice_scale", 1.0)  # the parted run's voice stem can differ
             soundfile.write(str(config.voice_path), voice.astype(np.float32), RATE, subtype="FLOAT")
             soundfile.write(str(config.background_path), background, RATE, subtype="FLOAT")
+            if self.stems_dir is not None and "no_raw_stems" not in seen:
+                self.stems_dir.mkdir(parents=True, exist_ok=True)
+                seen["stems_dirs"].append(self.stems_dir)
+                # music and effects are each half of the background, so each is 6 dB below it
+                soundfile.write(str(self.stems_dir / "music.wav"), background * 0.5, RATE, subtype="FLOAT")
+                soundfile.write(str(self.stems_dir / "effects.wav"), background * 0.5, RATE, subtype="FLOAT")
             return replace(
                 context, artifacts={"voice": config.voice_path, "background": config.background_path},
                 separation_stats=STATS[name],
@@ -141,9 +154,10 @@ def test_the_json_holds_the_metrics_and_the_worker_stats_per_clip(separation, ca
     assert long["peak_rss_gib"] == 2.0 and short["peak_rss_gib"] == 1.5
 
 
-def test_the_vad_gets_the_background_stem_at_the_track_rate(separation, capsys):
+def test_the_vad_gets_the_background_stem_and_the_mix_at_the_track_rate(separation, capsys):
     run(separation, capsys)
-    assert sorted(separation["vad"]) == [(12.0, RATE), (30.0, RATE)]
+    # per clip one run on the background stem, one on the original mix (mix_speech_in_cues), one each on music and effects
+    assert sorted(separation["vad"]) == [(12.0, RATE)] * 4 + [(30.0, RATE)] * 4
 
 
 def test_the_total_row_has_the_means_of_the_metrics_the_sums_and_the_peak_maxima(separation, capsys, tmp_path):
@@ -166,11 +180,11 @@ def test_the_block_has_the_standard_frame_a_row_per_clip_and_a_total_row(separat
     assert lines[0] == bench.BLOCK_START and lines[-1] == bench.BLOCK_END
     assert "status: ok" in lines
     header = next(line for line in lines if line.startswith("clip "))
-    for column in ("audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB", "wall s", "peak VRAM GiB", "peak RSS GiB"):
+    for column in ("audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB", "wall s", "peak VRAM GiB", "peak RSS GiB"):
         assert column in header
-    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
-    assert table_row(out, "short") == ["short", "12.0", "1", "0.000", "-20.0", "-120.0", "0.000", "-6.0", "4.5", "n/a", "1.50"]
-    assert table_row(out, "TOTAL") == ["TOTAL", "42.0", "3", "0.250", "-20.0", "-120.0", "0.000", "-6.0", "17.0", "n/a", "2.00"]
+    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
+    assert table_row(out, "short") == ["short", "12.0", "1", "0.000", "0.000", "-20.0", "-120.0", "0.000", "-6.0", "4.5", "n/a", "1.50"]
+    assert table_row(out, "TOTAL") == ["TOTAL", "42.0", "3", "0.250", "0.250", "-20.0", "-120.0", "0.000", "-6.0", "17.0", "n/a", "2.00"]
     assert json.loads(lines[-2]) == report_of(tmp_path)
 
 
@@ -211,7 +225,7 @@ def test_paths_in_the_block_and_the_json_are_relative(separation, capsys, tmp_pa
 def test_the_worker_output_goes_to_a_scratch_folder_not_next_to_the_report(separation, capsys, tmp_path):
     run(separation, capsys)
     assert {step[2] for step in separation["steps"]}.isdisjoint({tmp_path / "res"})
-    assert sorted(path.name for path in (tmp_path / "res").iterdir()) == ["excerpts", "sep.json"]
+    assert sorted(path.name for path in (tmp_path / "res").iterdir()) == ["excerpts", "sep.json", "stems"]
 
 
 def test_a_clip_whose_worker_fails_is_reported_and_the_others_still_count(separation, capsys, tmp_path):
@@ -238,6 +252,9 @@ def test_a_missing_separation_environment_fails_every_clip_without_running_the_s
 
 def test_an_unexpected_error_ends_the_run_with_a_crash_block(separation, capsys, monkeypatch, tmp_path):
     class Broken:
+        def __init__(self, worker_args=()):
+            pass
+
         def run(self, context):
             raise RuntimeError("boom")
 
@@ -545,16 +562,17 @@ def test_the_json_and_the_table_hold_the_leakage_floor_and_the_voice_rms_in_the_
     assert report["total"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
     header = next(line for line in out.splitlines() if line.startswith("clip ") and "leak_floor" in line)
     assert "voice_dB" in header
-    assert table_row(out, "long")[6:8] == ["0.100", "-6.0"]
-    assert table_row(out, "TOTAL")[6:8] == ["0.050", "-6.0"]
+    assert table_row(out, "long")[7:9] == ["0.100", "-6.0"]
+    assert table_row(out, "TOTAL")[7:9] == ["0.050", "-6.0"]
     assert "leak_floor:" in out and "voice_dB:" in out
 
 
-def test_the_voice_stem_is_read_from_the_step_artifact_and_the_vad_runs_once_per_stem(separation, capsys, tmp_path):
+def test_the_voice_stem_is_read_from_the_step_artifact_and_the_vad_runs_once_per_signal(separation, capsys, tmp_path):
     run(separation, capsys)
 
-    # one VAD run per clip although leakage and its floor both use it
-    assert sorted(separation["vad"]) == [(12.0, RATE), (30.0, RATE)]
+    # one VAD run on the background per clip although leakage and its floor both use it, one on the mix, and one on
+    # each of the two raw stems
+    assert sorted(separation["vad"]) == [(12.0, RATE)] * 4 + [(30.0, RATE)] * 4
     # the step's own voice stem (half the mix), not the mix and not the background
     assert report_of(tmp_path)["clips"]["long"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
 
@@ -601,15 +619,206 @@ def test_an_undefined_floor_is_null_in_the_json_and_n_a_in_the_table(separation,
     assert code == 0
     assert short["leakage_floor"] is None and short["voice_leakage"] == 0.0
     assert short["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
-    assert table_row(out, "short")[6:8] == ["n/a", "-6.0"]
+    assert table_row(out, "short")[7:9] == ["n/a", "-6.0"]
 
 
-def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_two_keys(separation, capsys, tmp_path):
+def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_new_keys(separation, capsys, tmp_path):
     run(separation, capsys)
 
     row = report_of(tmp_path)["clips"]["long"]
     assert [key for key in row if key not in ("leakage_floor", "voice_rms_in_cues_db")] == [
-        "audio_seconds", "cues", "cue_seconds", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
-        *separation_bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
+        "audio_seconds", "cues", "cue_seconds", "mix_speech_in_cues", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
+        "stems", *separation_bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
     ]
     assert "seam" not in row
+
+
+# --- mix_speech_in_cues: the leakage judge on the original mix ----------------------------------------------------------
+
+
+def judge_that_hears_the_mix_differently(signal, rate):
+    """Speech 5-8 s in the original mix (all of the first cue), but only 5-6 s in the quieted background stem."""
+    if len(signal) / rate != SECONDS["long"]:
+        return []
+    return [(5.0, 8.0)] if np.array_equal(signal, mix_of("long")) else [(5.0, 6.0)]
+
+
+def test_mix_speech_in_cues_is_the_leakage_judge_run_on_the_mix_beside_voice_leakage_in_json_and_table(
+    separation, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", judge_that_hears_the_mix_differently)
+    code, out = run(separation, capsys)
+
+    report = report_of(tmp_path)
+    long, short = report["clips"]["long"], report["clips"]["short"]
+    assert code == 0
+    # 3 s of mix speech in the 5 s of cues; 1 s in the background stem
+    assert long["mix_speech_in_cues"] == pytest.approx(0.6)
+    assert long["voice_leakage"] == pytest.approx(0.2)
+    assert short["mix_speech_in_cues"] == 0.0 and report["total"]["mix_speech_in_cues"] == pytest.approx(0.3)
+    assert table_row(out, "long")[3:5] == ["0.200", "0.600"] and table_row(out, "TOTAL")[3:5] == ["0.100", "0.300"]
+    assert "mix_speech:" in out
+
+
+def test_mix_speech_in_cues_equals_the_voice_leakage_definition_applied_to_the_mix():
+    mix = np.random.default_rng(5).uniform(-1, 1, (20 * RATE, 2)).astype(np.float32)
+    cues = [(2.0, 6.0), (10.0, 12.0)]
+
+    def judge(signal, rate):
+        return [(4.0, 11.0)]
+
+    # 2 s of 4 s of the first cue and 1 s of 2 s of the second: 3 s of 6 s
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, cues, vad=judge) == pytest.approx(0.5)
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, cues, vad=judge) == separation_metrics.voice_leakage(
+        mix, RATE, cues, vad=judge
+    )
+
+
+def test_mix_speech_in_cues_is_none_without_cues_and_the_judge_gets_the_mix_itself():
+    mix = np.zeros((5 * RATE, 1), dtype=np.float32)
+    seen = []
+
+    def judge(signal, rate):
+        seen.append((signal, rate))
+        return []
+
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, [], vad=judge) is None
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, [(1.0, 2.0)], vad=judge) == 0.0
+    assert seen and seen[-1][0] is mix and seen[-1][1] == RATE
+
+
+def test_the_mix_is_judged_once_per_clip_also_with_a_seam_comparison(separation, capsys, monkeypatch):
+    mix, judged = mix_of("long"), []
+
+    def judge(signal, rate):
+        judged.append(np.array_equal(signal, mix))
+        return []
+
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", judge)
+    run(separation, capsys, *SEAM_FLAGS, "--clips", "long")
+
+    assert judged.count(True) == 1  # the mix once, although the seam comparison scores two more stems
+    # the row's background, its music and its effects stem, and the one-part and parted background of the seam block
+    assert judged.count(False) == 5
+
+
+def test_a_total_without_mix_speech_in_an_older_clip_row_is_n_a():
+    row = {
+        "audio_seconds": 10.0, "cues": 1, "voice_leakage": 0.1, "rms_ratio_db": -3.0, "music_effects_loss_db": -120.0,
+        "leakage_floor": 0.0, "voice_rms_in_cues_db": -6.0, "wall_seconds": 1.0, "peak_vram_reserved_gib": None,
+        "peak_vram_allocated_gib": None, "peak_rss_gib": 1.0,
+    }
+    assert separation_bench.separation_total({"old": row})["mix_speech_in_cues"] is None
+
+
+# --- per-stem metrics: background, music and effects against the mix ------------------------------------------------------
+
+def stem_table_row(out, clip, stem):
+    """The row of `stem` of `clip` in the per-stem table (after its heading line)."""
+    lines = out.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("per stem"))
+    return next(
+        line.split() for line in lines[start:] if line.split()[:2] == [clip, stem]
+    )
+
+
+def test_the_worker_is_told_to_write_the_raw_stems_to_a_folder_next_to_the_result_file(separation, capsys, tmp_path):
+    run(separation, capsys)
+
+    assert sorted(separation["stems_dirs"]) == [Path("res/stems/long"), Path("res/stems/short")]  # relative to the cwd
+    for clip in ("long", "short"):
+        assert sorted(path.name for path in (tmp_path / "res" / "stems" / clip).iterdir()) == ["effects.wav", "music.wav"]
+
+
+def test_the_parted_run_of_a_seam_comparison_does_not_write_stems(separation, capsys, tmp_path):
+    run(separation, capsys, *SEAM_FLAGS)
+
+    assert len(separation["worker_calls"]) == 4 and len(separation["stems_dirs"]) == 2
+
+
+def test_each_stem_has_rms_in_cues_against_the_mix_and_leakage_in_the_json(separation, capsys, tmp_path):
+    code, _ = run(separation, capsys)
+
+    clips = report_of(tmp_path)["clips"]
+    assert code == 0
+    # music and effects are each half of the background: 6 dB below its -20 dB in the cues
+    for stem, rms in (("background", -20.0), ("music", -26.02), ("effects", -26.02)):
+        assert clips["long"]["stems"][stem]["rms_in_cues_db"] == pytest.approx(rms, abs=0.01)
+        assert clips["short"]["stems"][stem]["rms_in_cues_db"] == pytest.approx(rms, abs=0.01)
+    # the fake judge hears speech in 5-7.5 s of the long clip's 5 s of cues in every stem, and none in the short clip
+    for stem in ("background", "music", "effects"):
+        assert clips["long"]["stems"][stem]["leakage"] == pytest.approx(0.5)
+        assert clips["short"]["stems"][stem]["leakage"] == 0.0
+    # the background entry repeats the row's own metrics
+    assert clips["long"]["stems"]["background"] == {
+        "rms_in_cues_db": clips["long"]["rms_ratio_db"], "leakage": clips["long"]["voice_leakage"],
+    }
+
+
+def test_the_total_has_the_mean_of_each_stem_over_the_clips(separation, capsys, tmp_path):
+    run(separation, capsys)
+
+    stems = report_of(tmp_path)["total"]["stems"]
+    assert stems["music"]["rms_in_cues_db"] == pytest.approx(-26.02, abs=0.01)
+    assert stems["effects"]["leakage"] == pytest.approx(0.25)  # (0.5 + 0.0) / 2
+
+
+def test_the_block_shows_the_per_stem_values_with_the_total(separation, capsys):
+    _, out = run(separation, capsys)
+
+    assert stem_table_row(out, "long", "background")[2:] == ["-20.0", "0.500"]
+    assert stem_table_row(out, "long", "music")[2:] == ["-26.0", "0.500"]
+    assert stem_table_row(out, "short", "effects")[2:] == ["-26.0", "0.000"]
+    assert stem_table_row(out, "TOTAL", "music")[2:] == ["-26.0", "0.250"]
+    assert "absent = the stem was not written" in out
+
+
+def test_stems_the_worker_did_not_write_are_absent_not_a_crash(separation, capsys, tmp_path):
+    separation["no_raw_stems"] = True  # an older worker, or a model without separate stems
+    code, out = run(separation, capsys)
+
+    report = report_of(tmp_path)
+    assert code == 0 and "status: ok" in out
+    absent = {"rms_in_cues_db": "absent", "leakage": "absent"}
+    for clip in ("long", "short"):
+        stems = report["clips"][clip]["stems"]
+        assert stems["music"] == absent and stems["effects"] == absent
+        assert stems["background"]["leakage"] is not None  # the background stem is always there
+    assert report["total"]["stems"]["music"] == absent
+    assert stem_table_row(out, "long", "music")[2:] == ["absent", "absent"]
+    assert stem_table_row(out, "TOTAL", "effects")[2:] == ["absent", "absent"]
+    assert separation["vad"].count((30.0, RATE)) == 2  # only background and mix are judged, nothing for missing stems
+
+
+def test_a_stem_of_another_rate_or_that_cannot_be_read_is_absent(tmp_path):
+    folder = tmp_path / "stems"
+    folder.mkdir()
+    soundfile.write(str(folder / "music.wav"), np.zeros((RATE, 2), dtype=np.float32), RATE * 2, subtype="FLOAT")
+    (folder / "effects.wav").write_bytes(b"not a wav")
+
+    assert separation_bench.read_raw_stems(folder, RATE) == {}
+    assert separation_bench.read_raw_stems(tmp_path / "nowhere", RATE) == {}
+
+
+def test_a_stem_with_another_channel_count_than_the_mix_is_absent(monkeypatch):
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", lambda signal, rate: [])
+    mix = np.ones((10 * RATE, 2), dtype=np.float32)
+    background = {"rms_ratio_db": -3.0, "voice_leakage": 0.1}
+    raw = {"music": np.ones((10 * RATE, 1), dtype=np.float32), "effects": mix * 0.5}
+
+    stems = separation_bench.per_stem_metrics(background, raw, mix, RATE, [(1.0, 5.0)])
+
+    assert stems["music"] == {"rms_in_cues_db": "absent", "leakage": "absent"}
+    assert stems["effects"]["rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+    assert stems["background"] == {"rms_in_cues_db": -3.0, "leakage": 0.1}
+
+
+def test_a_result_row_of_an_older_run_without_stems_still_renders_and_totals():
+    row = {
+        "audio_seconds": 10.0, "cues": 1, "voice_leakage": 0.1, "rms_ratio_db": -3.0, "music_effects_loss_db": -120.0,
+        "leakage_floor": 0.0, "voice_rms_in_cues_db": -6.0, "wall_seconds": 1.0, "peak_vram_reserved_gib": None,
+        "peak_vram_allocated_gib": None, "peak_rss_gib": 1.0,
+    }
+    total = separation_bench.separation_total({"old": row})
+    assert total["stems"]["music"] == {"rms_in_cues_db": "absent", "leakage": "absent"}
+    assert separation_bench.stem_rows("old", row.get("stems")) == []  # nothing to show for the row itself
