@@ -603,3 +603,71 @@ def test_there_is_no_separation_quality_without_separate_voice(episode, capsys):
     assert code == 0
     (report,) = reports_in(out)
     assert "separation_quality" not in keys_of(report) and "separation quality" not in out
+
+
+def test_the_episode_worker_writes_the_raw_stems_next_to_the_results_and_each_stem_is_reported(separated, capsys, monkeypatch):
+    from pewpew_syncro import separation
+
+    seen = []
+
+    def run(self, context):
+        config = context.config
+        write_quality_stems(config, [(1, 4)], seconds=10)
+        folder = Path(self.worker_args[self.worker_args.index("--stems-dir") + 1])
+        seen.append(folder)
+        half = quality_mix(10) * 0.5
+        soundfile.write(str(folder / "music.wav"), half, QUALITY_RATE, subtype="FLOAT")
+        soundfile.write(str(folder / "effects.wav"), half, QUALITY_RATE, subtype="FLOAT")
+        return replace(context, artifacts={"voice": config.voice_path, "background": config.background_path})
+
+    monkeypatch.setattr(separation.SeparateVoice, "run", run)
+    code, out = run_episode(separated, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0
+    assert [folder.name for folder in seen] == ["stems"] and folder_is_in_results(seen[0], separated)
+    (report,) = reports_in(out)
+    stems = report["clips"]["ep01"]["separation_quality"]["stems"]
+    # the fake judge finds 1-2 s of the 3 s of cues in every stem; the raw stems are half the mix
+    assert stems["background"]["rms_in_cues_db"] == pytest.approx(-20.0, abs=0.01)
+    for kind in ("music", "effects"):
+        assert stems[kind]["rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
+        assert stems[kind]["leakage"] == pytest.approx(1 / 3)
+    assert report["total"]["separation_quality"]["stems"] == stems
+    rows = {tuple(line.split()[:2]): line.split()[2:] for line in out.splitlines() if line.startswith("ep01 ")}
+    assert rows[("ep01", "music")] == ["-6.0", "0.333"] and rows[("ep01", "background")] == ["-20.0", "0.333"]
+    assert "absent = the stem was not written" in out
+
+
+def folder_is_in_results(folder, episode):
+    """The stems folder lies in the per-preset results folder next to the result file (out-fast)."""
+    return folder.parent == episode.parent / "out-fast"
+
+
+def test_an_episode_without_raw_stems_reports_them_as_absent_and_still_succeeds(separated, capsys):
+    code, out = run_episode(separated, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0 and "status: ok" in out
+    (report,) = reports_in(out)
+    stems = report["total"]["separation_quality"]["stems"]
+    assert stems["music"] == {"rms_in_cues_db": "absent", "leakage": "absent"} == stems["effects"]
+    assert stems["background"]["leakage"] == pytest.approx(1 / 3)
+    rows = {tuple(line.split()[:2]): line.split()[2:] for line in out.splitlines() if line.startswith("ep01 ")}
+    assert rows[("ep01", "effects")] == ["absent", "absent"]
+
+
+def test_an_episode_that_could_not_be_judged_has_no_stem_table(separated, capsys, monkeypatch):
+    from pewpew_syncro import separation
+
+    monkeypatch.setattr(separation.SeparateVoice, "run", lambda self, context: context)  # no stem on disk
+    code, out = run_episode(separated, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0
+    (report,) = reports_in(out)
+    assert report["total"]["separation_quality"]["stems"] is None
+    assert "per stem" not in out
+
+
+def test_without_separate_voice_no_stems_folder_or_argument_is_made(episode, capsys):
+    code, _ = run_episode(episode, capsys, "--preset", "fast")
+
+    assert code == 0 and not (episode.parent / "out-fast" / "stems").exists()
