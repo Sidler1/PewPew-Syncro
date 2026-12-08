@@ -64,7 +64,10 @@ log() { echo "$*" >&2; }
 #        file. separation-clips, separation-clips-bandit-v2 and separation-episode are three invocations of
 #        scripts/bench-separation.sh, each with its own status and files: the clips one without --episode, the same
 #        clips with --separation-model bandit-v2-multi (file bench_separation-bandit-v2_<date>.md), the episode one
-#        with --episode-only (no clip bench).
+#        with --episode-only (no clip bench). cue-events-dbz runs pewpew-syncro-cue-events (CPU only, no ASR, no Ollama): its
+#        stdout is the markdown table itself (no report markers), kept whole as bench_cue-events-dbz_<date>.md; the script
+#        hides the GPUs from it (CUDA_VISIBLE_DEVICES and HIP_VISIBLE_DEVICES empty), and with an empty app extra (cpu) it
+#        adds `--extra cue-events`, the extra that holds fireredvad (the rocm and cuda extras list it already).
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
   "separation-clips|separation|done|-|block|separation|scripts/bench-separation.sh"
@@ -107,6 +110,7 @@ PART_TABLE=(
   "vad-extra-firered-gpu|asr|open|dbz+episode|block|vad-extra-off|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
   "vad-extra-firered-gpu|asr|open|dbz+episode|block|vad-extra-on|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
   "vad-extra-firered-gpu|asr|open|dbz+episode|block+json|vad-extra-episode|pewpew-syncro-bench --episode {EPISODE} --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
+  "cue-events-dbz|asr|open|dbz|block|cue-events-dbz|pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
@@ -295,6 +299,8 @@ export SEPARATION_EXTRA="$separation_extra" APP_EXTRA="$app_extra" # scripts/ben
 app_flags=()
 if [[ -n "$app_extra" ]]; then
   app_flags=(--extra "$app_extra")
+elif selected cue-events-dbz; then
+  app_flags=(--extra cue-events) # no GPU extra, so fireredvad comes from the extra of the cue-events analysis
 fi
 # uv warns when a VIRTUAL_ENV of the shell differs from the project environment.
 unset VIRTUAL_ENV
@@ -459,10 +465,13 @@ else
     setup_failures+=("ollama pull: ollama is not installed or not on the PATH")
     log "ollama is not on the PATH: the parts that translate will fail"
   fi
-  if selected vad-extra-firered-gpu && [[ -z "$(missing_input vad-extra-firered-gpu)" ]]; then
-    log "== Setup (for the part vad-extra-firered-gpu) FireRedVAD weights (2.4 MB)"
-    setup_step fetch-firered pewpew-syncro-fetch-models --cue-events --only-cue-events
-  fi
+  for firered_part in vad-extra-firered-gpu cue-events-dbz; do # both need the FireRedVAD weights; fetched once
+    if selected "$firered_part" && [[ -z "$(missing_input "$firered_part")" ]]; then
+      log "== Setup (for the part $firered_part) FireRedVAD weights (2.4 MB)"
+      setup_step fetch-firered pewpew-syncro-fetch-models --cue-events --only-cue-events
+      break
+    fi
+  done
   if selected separation-clips-bandit-v2; then
     log "== Setup (for the part separation-clips-bandit-v2) Bandit v2 multi weights"
     setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
@@ -548,9 +557,15 @@ run_part() { # run_part ID
       continue
     fi
     runs=$((runs + 1))
-    run_command "$mode" "${words[@]}"
+    if [[ "$id" == cue-events-dbz ]]; then # CPU only: no GPU is visible to it
+      CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" run_command "$mode" "${words[@]}"
+    else
+      run_command "$mode" "${words[@]}"
+    fi
     local block_file="$out_dir/$mode.block" json_file=""
-    if [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode ]]; then
+    if [[ "$id" == cue-events-dbz ]]; then
+      cp "$run_out" "$block_file" # the whole stdout is the markdown table; notes go to stderr
+    elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode ]]; then
       # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
       local saved_as
       saved_as="$(sed -n 's/^The block is also saved as //p' "$run_out" | head -n 1)"
@@ -589,6 +604,8 @@ run_part() { # run_part ID
     set_result "$id" failed "$part_error (preparation failed; $ok_runs of its runs ran ok)" "$first_code" "$first_last"
   elif [[ "$part_failed" == 1 ]]; then
     set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)" "$first_code" "$first_last"
+  elif [[ "$id" == cue-events-dbz ]]; then
+    set_result "$id" ok "1 run, the table is kept as $save_name.md"
   else
     set_result "$id" ok "$runs run$([[ "$runs" -eq 1 ]] || echo s)"
   fi
