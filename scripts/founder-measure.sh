@@ -55,7 +55,7 @@ log() { echo "$*" >&2; }
 #        or --only); hold only with --include-hold or --only.
 # status open or done, as in the Status column of the Overview of open-measurements.md (a test keeps them equal). A default
 #        run leaves a done part out (use --only ID to repeat it); a backlog part follows its group, not its status.
-# needs  - (nothing), dbz (the local-only clip), episode (--episode FILE)
+# needs  - (nothing), dbz (the local-only clip), episode (--episode FILE), or several joined by + (dbz+episode: both)
 # save   block (the report block, saved as bench_<mode>_<date>.md), block+json (also the --output JSON),
 #        none (a preparation step: pull, fetch)
 # mode   the <mode> of the file name; - for none
@@ -104,6 +104,9 @@ PART_TABLE=(
   "asr-split-gaps-gpu|asr|open|-|block|split-on-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
   "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-off|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
   "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-on|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-rescue-threshold 0.3 --output {OUT}"
+  "vad-extra-firered-gpu|asr|open|dbz+episode|block|vad-extra-off|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "vad-extra-firered-gpu|asr|open|dbz+episode|block|vad-extra-on|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
+  "vad-extra-firered-gpu|asr|open|dbz+episode|block+json|vad-extra-episode|pewpew-syncro-bench --episode {EPISODE} --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
@@ -412,14 +415,16 @@ fi
 [[ "$dbz_ok" == 1 ]] || log "dbz clip: $dbz_reason"
 
 missing_input() { # missing_input ID : prints why the part cannot run (its needs), nothing when its input is there
-  local id="$1" line lid needs
+  local id="$1" line lid needs need
   for line in "${PART_TABLE[@]}"; do
     IFS='|' read -r lid _ _ needs _ <<<"$line"
     [[ "$lid" == "$id" ]] || continue
-    case "$needs" in
-      dbz) [[ "$dbz_ok" == 1 ]] || echo "needs the dbz clip: $dbz_reason" ;;
-      episode) [[ -n "$episode" ]] || echo "needs the episode file: run the script again with --episode FILE" ;;
-    esac
+    for need in ${needs//+/ }; do
+      case "$need" in
+        dbz) [[ "$dbz_ok" == 1 ]] || { echo "needs the dbz clip: $dbz_reason"; return; } ;;
+        episode) [[ -n "$episode" ]] || { echo "needs the episode file: run the script again with --episode FILE"; return; } ;;
+      esac
+    done
     return
   done
 }
@@ -453,6 +458,10 @@ else
   else
     setup_failures+=("ollama pull: ollama is not installed or not on the PATH")
     log "ollama is not on the PATH: the parts that translate will fail"
+  fi
+  if selected vad-extra-firered-gpu && [[ -z "$(missing_input vad-extra-firered-gpu)" ]]; then
+    log "== Setup (for the part vad-extra-firered-gpu) FireRedVAD weights (2.4 MB)"
+    setup_step fetch-firered pewpew-syncro-fetch-models --cue-events --only-cue-events
   fi
   if selected separation-clips-bandit-v2; then
     log "== Setup (for the part separation-clips-bandit-v2) Bandit v2 multi weights"

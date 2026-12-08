@@ -52,7 +52,7 @@ from pewpew_syncro.benchmarks.vocal import (
     score_segments,
 )
 from pewpew_syncro.cli import EXPECTED_ERRORS, add_model_options, model_options
-from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_EXTRAS, SEPARATION_MODELS, Config
+from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_EXTRAS, SEPARATION_MODELS, VAD_EXTRAS, Config
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.separation import check_separation
 from pewpew_syncro.separation_seams import check_part_sizes
@@ -78,6 +78,7 @@ UNMATCHED_CLASSES = {"no VAD span": "no_vad_span", "span, empty text": "empty_sp
 FILTER_COUNTS = ("dropped", "shortened")  # segments the post-ASR hallucination filter removed or collapsed
 GUARD_COUNTS = ("silence_dropped", "redecoded")  # spans the guards of the batched ctranslate2 path acted on
 RESCUE_COUNTS = ("rescued_spans", "rescued_segments")  # of the opt-in VAD rescue pass: windows decoded, segments kept
+EXTRA_COUNTS = ("extra_found", "extra_spans", "extra_segments")  # of the opt-in extra speech pass: found, decoded, kept
 # The VAD windows fed to Whisper and, only with transformers, what its generate did with them.
 ASR_COUNTS = ("vad_windows", "vad_window_seconds", "windows_decoded", "generate_attempts", "fallback_windows")
 TORCH_STEPS = frozenset({"transcribe"})
@@ -147,6 +148,7 @@ class ClipResult:
     asr_filter: dict[str, int] = field(default_factory=lambda: dict.fromkeys(FILTER_COUNTS, 0))
     asr_guards: dict[str, int] = field(default_factory=lambda: dict.fromkeys(GUARD_COUNTS, 0))
     asr_rescue: dict[str, int] | None = None  # None without the VAD rescue pass
+    asr_extra: dict[str, int] | None = None  # None without the extra speech pass
     asr_counts: dict[str, float | None] = field(default_factory=lambda: dict.fromkeys(ASR_COUNTS))
     asr_batch_size_used: int | None = None
     asr_load_seconds: float | None = None
@@ -461,8 +463,10 @@ def _run_stats(context: PipelineContext, transcribed: bool = True) -> dict[str, 
     """The ClipResult fields of a run that need no reference."""
     stats = context.asr_stats
     rescue = {"asr_rescue": {"rescued_spans": stats.rescued_spans, "rescued_segments": stats.rescued_segments}}
+    extra = {"asr_extra": {key: getattr(stats, key) for key in EXTRA_COUNTS}}
     return {
         **(rescue if transcribed and context.config.vad_rescue_threshold is not None else {}),
+        **(extra if transcribed and context.config.vad_extra is not None else {}),
         "asr_counts": _asr_counts(stats) if transcribed else dict.fromkeys(ASR_COUNTS),
         "translate": context.translate_stats,
         "asr_filter": {"dropped": stats.dropped_segments, "shortened": stats.shortened_segments},
@@ -720,6 +724,7 @@ def _section(
     asr_load_seconds: float | None,
     asr_decode_seconds: float | None,
     asr_rescue: dict[str, int] | None = None,
+    asr_extra: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     seconds = {step.name: step.seconds for step in steps}
     total = sum(seconds.values())
@@ -731,6 +736,7 @@ def _section(
         "asr_filter": asr_filter,
         "asr_guards": asr_guards,
         **({} if asr_rescue is None else {"asr_rescue": asr_rescue}),
+        **({} if asr_extra is None else {"asr_extra": asr_extra}),
         "asr_counts": {key: None if value is None else round(value, 3) for key, value in asr_counts.items()},
         "asr_batch_size_used": asr_batch_size_used,
         "asr_load_seconds": None if asr_load_seconds is None else round(asr_load_seconds, 3),
@@ -768,6 +774,7 @@ def clip_section(result: ClipResult) -> dict[str, Any]:
         result.asr_load_seconds,
         result.asr_decode_seconds,
         result.asr_rescue,
+        result.asr_extra,
     )
     return {**section, "cer_comparable": result.cer_comparable}
 
@@ -777,7 +784,7 @@ def episode_section(result: ClipResult) -> dict[str, Any]:
     section = _section(
         result.steps, None, None, {}, result.translate, None, result.audio_seconds, {},
         result.asr_filter, result.asr_guards, result.asr_counts, result.asr_batch_size_used,
-        result.asr_load_seconds, result.asr_decode_seconds, result.asr_rescue,
+        result.asr_load_seconds, result.asr_decode_seconds, result.asr_rescue, result.asr_extra,
     )
     section = {key: value for key, value in section.items() if key not in REFERENCE_KEYS}
     return {**section, "skip": skip_section(result.skip_ranges)}
@@ -819,6 +826,7 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
         _sum_known([r.asr_load_seconds for r in results]),
         _sum_known([r.asr_decode_seconds for r in results]),
         {key: sum(r.asr_rescue[key] for r in rescued) for key in RESCUE_COUNTS} if (rescued := [r for r in results if r.asr_rescue]) else None,
+        {key: sum(r.asr_extra[key] for r in extra) for key in EXTRA_COUNTS} if (extra := [r for r in results if r.asr_extra]) else None,
     )
 
 
@@ -1048,7 +1056,9 @@ def _steps_table(rows: list[list[str]]) -> str:
 def _stats_tables(sections: dict[str, dict[str, Any]]) -> str:
     rescued = {name: s for name, s in sections.items() if "asr_rescue" in s}
     rescue = f"\n\nVAD rescue pass: extra windows decoded and segments kept\n{_counts_table(rescued, 'asr_rescue', RESCUE_COUNTS)}" if rescued else ""
-    return f"ASR filter: segments dropped and shortened\n{_counts_table(sections, 'asr_filter', FILTER_COUNTS)}\n\nASR guards of the batched ctranslate2 path: spans dropped as silence and decoded again\n{_counts_table(sections, 'asr_guards', GUARD_COUNTS)}\n\nASR counts: VAD windows fed to Whisper; windows decoded, generate attempts and windows retried at temperature > 0 (transformers only, n/a with ctranslate2)\n{_asr_counts_table(sections)}{rescue}"
+    extras = {name: s for name, s in sections.items() if "asr_extra" in s}
+    extra = f"\n\nExtra speech pass: spans found, extra windows decoded and segments kept\n{_counts_table(extras, 'asr_extra', EXTRA_COUNTS)}" if extras else ""
+    return f"ASR filter: segments dropped and shortened\n{_counts_table(sections, 'asr_filter', FILTER_COUNTS)}\n\nASR guards of the batched ctranslate2 path: spans dropped as silence and decoded again\n{_counts_table(sections, 'asr_guards', GUARD_COUNTS)}\n\nASR counts: VAD windows fed to Whisper; windows decoded, generate attempts and windows retried at temperature > 0 (transformers only, n/a with ctranslate2)\n{_asr_counts_table(sections)}{rescue}{extra}"
 
 
 def _runtime_tables(sections: dict[str, dict[str, Any]], asr_only: bool) -> str:
@@ -1299,7 +1309,8 @@ def _vad_line(settings: dict[str, Any]) -> str:
     shortest = f", min speech {settings['vad_min_speech_ms']} ms"
     rescue = settings.get("vad_rescue_threshold")
     rescued = f", rescue threshold {rescue:g}" if rescue is not None else ""
-    return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true){merge}{shortest}{rescued}"
+    extra = f", extra pass {settings['vad_extra']}" if settings.get("vad_extra") else ""
+    return f"VAD: threshold {settings['vad_threshold']}, pad {settings['vad_pad_ms']} ms (vad true){merge}{shortest}{rescued}{extra}"
 
 
 def render_report(
@@ -1535,6 +1546,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="opt-in second VAD pass at this lower threshold, decoding the speech it finds outside the first-pass windows "
         "with stricter guards; counted in the report (default: off)",
     )
+    parser.add_argument(
+        "--vad-extra", choices=VAD_EXTRAS,
+        help="opt-in extra speech pass on the CPU: speech this second detector finds outside the first-pass windows is "
+        "decoded with the rescue guards; counted in the report (default: off)",
+    )
     chosen = parser.add_mutually_exclusive_group()
     chosen.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
     chosen.add_argument(
@@ -1734,6 +1750,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--no-vad cannot be used with --vad-only, which measures the VAD")
     if args.vad_only and args.vad_rescue_threshold is not None:
         parser.error("--vad-rescue-threshold decodes the rescued spans and cannot be used with --vad-only")
+    if args.vad_only and args.vad_extra is not None:
+        parser.error("--vad-extra decodes the extra spans and cannot be used with --vad-only")
     if args.separation:
         excluded = [
             name for name, given in {
@@ -1799,6 +1817,7 @@ def main(argv: list[str] | None = None) -> int:
                     vad_min_speech_ms=args.vad_min_speech_ms[0],
                     vad_merge_gap_s=args.vad_merge_gap_s[0],
                     vad_rescue_threshold=args.vad_rescue_threshold,
+                    vad_extra=args.vad_extra,
                     separate_voice=args.separate_voice,
                     separation_extra=args.separation_extra,
                     separation_model=args.separation_model,

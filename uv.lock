@@ -1649,6 +1649,7 @@ dependencies = [
 cuda = [
     { name = "ctranslate2" },
     { name = "faster-whisper" },
+    { name = "fireredvad" },
     { name = "nvidia-cublas-cu12" },
     { name = "nvidia-cudnn-cu12" },
     { name = "torch", version = "2.15.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" } },
@@ -1658,6 +1659,7 @@ cue-events = [
     { name = "fireredvad" },
 ]
 rocm = [
+    { name = "fireredvad" },
     { name = "rocm-sdk-core" },
     { name = "rocm-sdk-device-gfx1200" },
     { name = "rocm-sdk-device-gfx1201" },
@@ -1667,6 +1669,7 @@ rocm = [
     { name = "triton-rocm", version = "3.9.0", source = { registry = "https://download.pytorch.org/whl/rocm7.14" } },
 ]
 rocm-gfx110x = [
+    { name = "fireredvad" },
     { name = "rocm-sdk-core" },
     { name = "rocm-sdk-device-gfx1100" },
     { name = "rocm-sdk-device-gfx1101" },
@@ -1704,7 +1707,10 @@ dev = [
 requires-dist = [
     { name = "ctranslate2", marker = "extra == 'cuda'", specifier = "==4.9.1" },
     { name = "faster-whisper", marker = "extra == 'cuda'", specifier = "==1.2.1" },
+    { name = "fireredvad", marker = "extra == 'cuda'", specifier = "==0.0.2" },
     { name = "fireredvad", marker = "extra == 'cue-events'", specifier = "==0.0.2" },
+    { name = "fireredvad", marker = "extra == 'rocm'", specifier = "==0.0.2" },
+    { name = "fireredvad", marker = "extra == 'rocm-gfx110x'", specifier = "==0.0.2" },
     { name = "imageio-ffmpeg", specifier = "==0.8.2" },
     { name = "msst", extras = ["bandit"], marker = "extra == 'separation-cpu'", specifier = "==0.1.0" },
     { name = "msst", extras = ["bandit"], marker = "extra == 'separation-cuda'", specifier = "==0.1.0" },

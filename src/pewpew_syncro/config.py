@@ -10,6 +10,7 @@ DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 DEFAULT_PRESET = "best"
 # "ctranslate2" runs Whisper through faster-whisper; ROCm always uses "transformers", see steps/asr.py.
 ASR_BACKENDS = ("transformers", "ctranslate2")
+VAD_EXTRAS = ("firered",)  # second voice detectors of the opt-in extra speech pass
 DEFAULT_ASR_BACKEND = ASR_BACKENDS[0]
 # What the translation context holds: the earlier lines with their translations, or the source lines only.
 TRANSLATION_CONTEXT_MODES = ("translated", "source")
@@ -70,6 +71,9 @@ class Config:
     vad_merge_gap_s: float = 1.0
     # Opt-in: a second Silero pass at this lower threshold decodes the spans the first pass missed, None = off.
     vad_rescue_threshold: float | None = None
+    # Opt-in: speech spans of this second detector (CPU) outside the first-pass windows are decoded like the rescue
+    # spans, None = off.
+    vad_extra: str | None = None
     ollama_host: str = field(default_factory=_default_ollama_host)
     # "cuda" also selects the ROCm build of PyTorch.
     device: str = "cuda"
@@ -122,6 +126,11 @@ class Config:
                 raise ValueError("vad_rescue_threshold must be above 0 and below vad_threshold.")
             if not self.vad:
                 raise ValueError("vad_rescue_threshold needs the VAD (vad).")
+        if self.vad_extra is not None:
+            if self.vad_extra not in VAD_EXTRAS:
+                raise ValueError(f"Unknown vad_extra '{self.vad_extra}'; choose one of: {', '.join(VAD_EXTRAS)}.")
+            if not self.vad:
+                raise ValueError("vad_extra needs the VAD (vad).")
         if self.separation_extra is not None and self.separation_extra not in SEPARATION_EXTRAS:
             raise ValueError(
                 f"Unknown separation_extra '{self.separation_extra}'; choose one of: {', '.join(SEPARATION_EXTRAS)}."

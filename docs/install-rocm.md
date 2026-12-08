@@ -10,6 +10,7 @@ Versions as of 2026-12-05. The source column says where each comes from; entries
 | Python | 3.12, any patch release | uv, which downloads it if needed | `requires-python` in `pyproject.toml` and `uv.lock` |
 | uv | no version pinned | its installer (step 2) | neither `pyproject.toml` nor `uv.lock` requires one |
 | ffmpeg | `imageio-ffmpeg` 0.8.2 (bundled binary) | `uv sync --extra rocm` | `uv.lock` |
+| FireRedVAD (only for the opt-in [`--vad-extra firered`](usage.md#extra-speech-pass-experimental)) | `fireredvad` 0.0.2; its weights (about 2.4 MB) come from Hugging Face on first use, or ahead with `uv run pewpew-syncro-fetch-models --cue-events --only-cue-events` | `uv sync --extra rocm` | `pyproject.toml`, `uv.lock` |
 | Ollama | 0.40.19 or newer, with the ROCm archive | system | research, section 2 |
 | Translation models | `qwen3.5:9b` (6.6 GB, preset `best`), `translategemma:4b` (3.3 GB, preset `fast`) | `ollama pull` | research, section 2 (`qwen3.5:9b`); [translation-models.md](benchmarks/translation-models.md) (`translategemma:4b`) |
 

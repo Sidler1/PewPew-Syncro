@@ -246,6 +246,7 @@ DEFAULT_FILES = {
     "batch-spread": ["bench_fast_best-batch2_"],
     "asr-split-gaps-gpu": ["bench_split-off-run1_", "bench_split-on-run1_", "bench_split-off-run2_", "bench_split-on-run2_"],
     "vad-rescue-gpu": ["bench_vad-rescue-off_", "bench_vad-rescue-on_"],
+    "vad-extra-firered-gpu": ["bench_vad-extra-off_", "bench_vad-extra-on_", "bench_vad-extra-episode_"],
 }
 
 
@@ -268,7 +269,7 @@ def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
         assert re.search(rf"^  ok\s+{re.escape(part)}\s", done.stdout, re.MULTILINE), (part, done.stdout)
         for prefix in prefixes:
             assert f"{prefix}{DATE}.md" in names, (prefix, names)
-    assert not any(name.endswith(".json") and "separation" not in name for name in names)  # JSON only for episode runs
+    assert not any(name.endswith(".json") and "separation" not in name and "episode" not in name for name in names)  # JSON only for episode runs
     # separation-episode is its own invocation of scripts/bench-separation.sh, after the clip one, with its own files
     assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
     assert calls_of(tmp_path, "separation") == [
@@ -420,7 +421,7 @@ def test_every_part_can_fail_without_stopping_the_next(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_one_on_hold(), FAKE_FAIL="--preset")
 
     assert done.returncode == 1
-    assert len(calls_of(tmp_path, "bench")) == 28  # every run was started, none was skipped after a failure
+    assert len(calls_of(tmp_path, "bench")) == 31  # every run was started, none was skipped after a failure
     assert len(re.findall(r"^  failed\s", done.stdout, re.MULTILINE)) >= 8
 
 
@@ -833,10 +834,12 @@ def test_a_default_run_runs_only_the_open_current_parts_and_leaves_backlog_and_d
     # the open current parts run: the Bandit v2 clips, the episode, the open backlog entry that moved to group asr
     assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv"]
     bench = calls_of(tmp_path, "bench")
-    assert len(bench) == 6 and all("--asr-only --preset best --asr-backend transformers" in call for call in bench)
+    assert len(bench) == 9 and all("--preset best --asr-backend transformers" in call for call in bench)
+    assert sum("--asr-only" in call for call in bench) == 8  # the ninth is the episode run of vad-extra-firered-gpu
     assert sum("--asr-split-at-gaps" in call for call in bench) == 2
     assert sum("--vad-rescue-threshold 0.3" in call for call in bench) == 1  # vad-rescue-gpu: on once, off once
-    for part in ("separation-clips-bandit-v2", "separation-episode", "asr-split-gaps-gpu", "vad-rescue-gpu"):
+    assert sum("--vad-extra firered" in call for call in bench) == 2  # vad-extra-firered-gpu: on and episode, off has none
+    for part in ("separation-clips-bandit-v2", "separation-episode", "asr-split-gaps-gpu", "vad-rescue-gpu", "vad-extra-firered-gpu"):
         assert re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
     # no backlog bench command, no done part, no part on hold
     for part in ("separation-clips", "regression-baseline", "episode-merge-gap-3", *[p for p, (_, g) in doc_overview().items() if g == "backlog"]):
@@ -1080,3 +1083,75 @@ def test_the_reused_path_in_the_summary_and_the_sheet_holds_no_home_or_repositor
     text = (tmp_path / "repo" / "docs" / "benchmarks" / SHEET).read_text(encoding="utf-8")
     assert done.returncode == 0, done.stderr
     assert "alice" not in done.stdout + text and str(tmp_path) not in done.stdout + text
+
+
+EXTRA_PART = "vad-extra-firered-gpu"
+
+
+def test_the_firered_extra_part_runs_clips_off_and_on_then_the_episode_with_the_option(tmp_path):
+    done = run_script(tmp_path, "--only", EXTRA_PART, "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    assert re.search(rf"^  ok\s+{EXTRA_PART}\s", done.stdout, re.MULTILINE)
+    off, on, episode = calls_of(tmp_path, "bench")
+    assert off.startswith("bench --asr-only --preset best --asr-backend transformers --output ") and "--vad-extra" not in off
+    assert on.startswith("bench --asr-only --preset best --asr-backend transformers --vad-extra firered --output ")
+    assert episode.startswith("bench --episode episode.mkv --preset best --asr-backend transformers --vad-extra firered --output ")
+    assert "--asr-only" not in episode  # the episode runtime is the whole pipeline, as the 346.0 s of the alpha run
+    names = kept(tmp_path)
+    for mode in ("off", "on", "episode"):
+        assert f"bench_vad-extra-{mode}_{DATE}.md" in names
+    assert f"bench_vad-extra-episode_{DATE}.json" in names  # the episode run keeps its result JSON, the clip runs do not
+    assert f"bench_vad-extra-on_{DATE}.json" not in names and f"bench_vad-extra-off_{DATE}.json" not in names
+    assert calls_of(tmp_path, "ollama") == ["ollama pull qwen3.5:9b"]  # only the episode run translates, with preset best
+
+
+def test_the_firered_extra_part_fetches_its_weights_in_the_setup_only_when_it_runs(tmp_path):
+    done = run_script(tmp_path, "--only", EXTRA_PART, "--episode", "episode.mkv")
+    other = run_script(tmp_path / "other", "--only", "batch-spread")
+    no_episode = run_script(tmp_path / "no-episode", "--only", EXTRA_PART)
+    skipped = run_script(tmp_path / "skipped", "--only", EXTRA_PART, "--episode", "episode.mkv", SKIP_SETUP="1")
+
+    fetch = "fetch pewpew-syncro-fetch-models --cue-events --only-cue-events"
+    assert fetch in calls_of(tmp_path, "fetch")
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert next(i for i, line in enumerate(lines) if line.startswith(fetch)) < next(i for i, line in enumerate(lines) if line.startswith("bench "))
+    assert not [call for call in calls_of(tmp_path / "other", "fetch") if "--cue-events" in call]
+    assert not [call for call in calls_of(tmp_path / "no-episode", "fetch") if "--cue-events" in call]  # skipped part: nothing to fetch
+    assert calls_of(tmp_path / "skipped", "fetch") == []
+    assert done.returncode == 0 and other.returncode == 0 and no_episode.returncode == 0 and skipped.returncode == 0
+
+
+def test_the_firered_extra_part_needs_both_the_dbz_clip_and_the_episode_file(tmp_path):
+    no_dbz = run_script(tmp_path / "no-dbz", "--only", EXTRA_PART, "--episode", "episode.mkv", dbz=False)
+    no_episode = run_script(tmp_path / "no-episode", "--only", EXTRA_PART)
+
+    assert no_dbz.returncode == 0 and no_episode.returncode == 0
+    assert f"{EXTRA_PART} NOT RUN: needs the dbz clip" in no_dbz.stdout
+    assert f"{EXTRA_PART} NOT RUN: needs the episode file: run the script again with --episode FILE" in no_episode.stdout
+    assert calls_of(tmp_path / "no-dbz", "bench") == [] and calls_of(tmp_path / "no-episode", "bench") == []
+    assert not [name for name in kept(tmp_path / "no-dbz") if "vad-extra" in name]
+    assert calls_of(tmp_path / "no-dbz", "ollama") == []  # a skipped part pulls no model
+
+
+def test_a_failing_firered_extra_episode_run_fails_only_that_part(tmp_path):
+    done = run_script(
+        tmp_path, "--only", f"{EXTRA_PART},vad-rescue-gpu", "--episode", "episode.mkv", FAKE_FAIL="--episode",
+        FAKE_FAIL_LINE="RuntimeError: GPU went away",
+    )
+
+    assert done.returncode == 1
+    assert f"{EXTRA_PART} FAILED (exit 1): RuntimeError: GPU went away" in done.stdout.splitlines()
+    assert re.search(rf"^  failed\s+{EXTRA_PART}\s.*\(2 of 3 runs ok\)", done.stdout, re.MULTILINE)
+    assert re.search(r"^  ok\s+vad-rescue-gpu\s", done.stdout, re.MULTILINE)
+
+
+def test_the_open_measurements_page_lists_the_firered_extra_part_with_its_command_inputs_and_docs():
+    text = DOC.read_text(encoding="utf-8")
+    section = text[text.index("### `vad-extra-firered-gpu`") :]
+    section = section[: section.index("\n### ", 1)]
+
+    assert "--vad-extra firered" in section and "--episode FILE" in section and "~350 s" in section.replace("about 350 s", "~350 s")
+    assert "needs dbz" in section and "Vegeta-Vs-Goku.mp4" in section
+    assert "- **Docs to update.**" in section and "- **Status.** open." in section
+    assert "bench_vad-extra-off_<date>.md" in section and "bench_vad-extra-episode_<date>.md" in section
