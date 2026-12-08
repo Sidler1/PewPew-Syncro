@@ -467,7 +467,7 @@ python -m pewpew_syncro.benchmarks.dub_timing --top 5 --output benchmarks/result
 | `--output FILE` | Also write the markdown report to this file |
 | `--json FILE` | Also write the report as JSON |
 
-The report has, per file and in total, the cue count, the cues skipped as zero-length or empty, the median ratio, the shares of cues above 1.0, 1.2 and 1.5, and the longest ratios. It is an estimate from text, not a TTS measurement. The [baseline on the four clip references](dub-timing.md#result) is on its own page; the mode is not a part of `scripts/founder-measure.sh` because it needs no GPU and no founder run.
+The report has, per file and in total, the cue count, the cues skipped as zero-length or empty, the median ratio, the shares of cues above 1.0, 1.2 and 1.5, and the longest ratios. It is an estimate from text, not a TTS measurement. The [baseline on the four clip references](dub-timing.md#result) is on its own page; for the anime episode it is the CPU hook [`dub-timing-episode`](open-measurements.md#dub-timing-episode) of `scripts/founder-measure.sh`, which runs it with `--top 10` on the `de.srt` that a successful episode part of the same run left (no extra GPU time; a missing `de.srt` skips the part with the reason) and keeps the report as `bench_dub-timing-episode_<date>.md`.
 
 ## Founder measurement script
 
