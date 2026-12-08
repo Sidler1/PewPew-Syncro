@@ -1,10 +1,11 @@
 """Worker of the voice separation; runs in the separation environment (see separation.py), never in the app's one.
 
 `python -m pewpew_syncro.separation_worker VIDEO --language ja --ffmpeg EXE --model-dir DIR --voice-out FILE
---background-out FILE [--cpu] [--separation-model M] [--part-seconds S] [--overlap-seconds S]` writes the speech stem and
-the music plus effects stem as WAV files (the track is separated in overlapping parts, see `separate`), then prints one
-JSON line with its runtime and peak memory (`SeparationStats`) as the last line of stdout. The model is BandIt Plus
-unless `--separation-model bandit-v2-multi` asks for Bandit v2 `multi`.
+--background-out FILE [--cpu] [--separation-model M] [--part-seconds S] [--overlap-seconds S] [--stems-dir DIR]` writes the
+speech stem and the music plus effects stem as WAV files (the track is separated in overlapping parts, see `separate`),
+then prints one JSON line with its runtime and peak memory (`SeparationStats`) as the last line of stdout. The model is
+BandIt Plus unless `--separation-model bandit-v2-multi` asks for Bandit v2 `multi`. With `--stems-dir` the raw `music.wav`
+and `effects.wav` stems are written to DIR as well (the bench uses them); without it nothing else is written or kept.
 """
 
 from __future__ import annotations
@@ -213,6 +214,20 @@ def join_stems(stems: dict[str, Any], model: str) -> dict[str, Any]:
     }
 
 
+def raw_stems(stems: dict[str, Any], model: str) -> dict[str, Any]:
+    """The `music` and `effects` stems the model returned, before `join_stems` adds them, as (frames, channels) arrays.
+
+    Same names and error as `join_stems`: `effects` is the model's `effects` or `sfx` stem.
+    """
+    speech, music, effects = STEM_NAMES[model]
+    if missing := {speech, music, effects} - stems.keys():
+        raise RuntimeError(f"msst returned no stem {sorted(missing)}; it returned {sorted(stems)}")
+    return {
+        "music": np.asarray(stems[music], dtype=np.float32).T,
+        "effects": np.asarray(stems[effects], dtype=np.float32).T,
+    }
+
+
 def seam_disagreement(tail: Any, head: Any, mixed: Any, seam_s: float) -> dict[str, float]:
     """How much the two versions of an overlap differ before they are crossfaded.
 
@@ -296,6 +311,7 @@ def separate(args: argparse.Namespace) -> SeparationStats:
     Returns what the whole call took and the memory peaks of the process (VRAM: None on the CPU).
     """
     began = time.monotonic()
+    stems_dir: Path | None = getattr(args, "stems_dir", None)
     torch = None
     if not args.cpu:
         import torch
@@ -327,6 +343,11 @@ def separate(args: argparse.Namespace) -> SeparationStats:
             writers = {
                 name: CrossfadeWriter(path, rate, channels, overlap) for name, path in (("voice", voice), ("background", background))
             }
+            # Only with --stems-dir: the raw music and effects stems, written part by part like the two outputs.
+            stem_writers = {
+                name: CrossfadeWriter(Path(work, f"{name}.wav"), rate, channels, overlap)
+                for name in (("music", "effects") if stems_dir else ())
+            }
             try:
                 start = 0
                 while True:
@@ -338,17 +359,27 @@ def separate(args: argparse.Namespace) -> SeparationStats:
                     joined = join_stems(stems, args.separation_model)
                     for name, writer in writers.items():
                         writer.add(fit_stem(joined[name], end - start, tolerance, name, rate), last=end >= total)
+                    if stem_writers:
+                        raw = raw_stems(stems, args.separation_model)
+                        for name, writer in stem_writers.items():
+                            writer.add(fit_stem(raw[name], end - start, tolerance, name, rate), last=end >= total)
                     mixing += time.monotonic() - reading
                     if end >= total:
                         break
                     start = end - overlap
             finally:
-                for writer in writers.values():
+                for writer in (*writers.values(), *stem_writers.values()):
                     writer.close()
         finished = time.monotonic()
-        check_stem_lengths(track, {"voice": voice, "background": background}, frame)
+        check_stem_lengths(
+            track, {"voice": voice, "background": background, **{name: Path(work, f"{name}.wav") for name in stem_writers}}, frame
+        )
         shutil.move(background, args.background_out)
         shutil.move(voice, args.voice_out)
+        if stem_writers:
+            stems_dir.mkdir(parents=True, exist_ok=True)
+            for name in stem_writers:
+                shutil.move(Path(work, f"{name}.wav"), stems_dir / f"{name}.wav")
     reserved, allocated = cuda_peaks_gib(torch)
     return SeparationStats(
         seams={
@@ -389,6 +420,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--overlap-seconds", type=float, default=OVERLAP_SECONDS,
         help=f"overlap of consecutive parts, crossfaded (default {OVERLAP_SECONDS:g}); the step never sets it",
+    )
+    parser.add_argument(
+        "--stems-dir", type=Path, default=None,
+        help="also write the raw music.wav and effects.wav stems (before they are added to the background) to this "
+        "folder; only the bench sets it, the step never does",
     )
     args = parser.parse_args(argv)
     try:
