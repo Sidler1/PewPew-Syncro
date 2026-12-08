@@ -59,15 +59,21 @@ log() { echo "$*" >&2; }
 # save   block (the report block, saved as bench_<mode>_<date>.md), block+json (also the --output JSON),
 #        none (a preparation step: pull, fetch)
 # mode   the <mode> of the file name; - for none
-# command  words split at spaces. A first word pewpew-* runs as `uv run [--extra X] ...`, other words run as they are.
-#        {OUT} is the --output file (benchmarks/results/founder-measure/<time>/<mode>.json), {EPISODE} the --episode
-#        file. separation-clips, separation-clips-bandit-v2 and separation-episode are three invocations of
+# command  words split at spaces. A first word pewpew-* or python runs as `uv run [--extra X] ...`, other words run as they
+#        are. {OUT} is the --output file (benchmarks/results/founder-measure/<time>/<mode>.json), {EPISODE} the --episode
+#        file, {DE_SRT} the episode's de.srt and {REPORT} the markdown report file (<mode>.md next to {OUT}), both only for
+#        dub-timing-episode. separation-clips, separation-clips-bandit-v2 and separation-episode are three invocations of
 #        scripts/bench-separation.sh, each with its own status and files: the clips one without --episode, the same
 #        clips with --separation-model bandit-v2-multi (file bench_separation-bandit-v2_<date>.md), the episode one
 #        with --episode-only (no clip bench). cue-events-dbz runs pewpew-syncro-cue-events (CPU only, no ASR, no Ollama): its
 #        stdout is the markdown table itself (no report markers), kept whole as bench_cue-events-dbz_<date>.md; the script
 #        hides the GPUs from it (CUDA_VISIBLE_DEVICES and HIP_VISIBLE_DEVICES empty), and with an empty app extra (cpu) it
 #        adds `--extra cue-events`, the extra that holds fireredvad (the rocm and cuda extras list it already).
+#        dub-timing-episode is a CPU hook (no GPU is visible to it, no extra GPU time): the last part, it runs
+#        `python -m pewpew_syncro.benchmarks.dub_timing <de.srt> --top 10` on the de.srt that a successful episode part of this run
+#        left in `<its result stem>-<preset>/<episode name>.de.srt` next to its result JSON, and keeps the markdown report as
+#        bench_dub-timing-episode_<date>.md. With no such file (no episode part ran or succeeded, the file is missing) the part is
+#        skipped with the reason and the script goes on.
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
   "separation-clips|separation|done|-|block|separation|scripts/bench-separation.sh"
@@ -111,6 +117,7 @@ PART_TABLE=(
   "vad-extra-firered-gpu|asr|open|dbz+episode|block|vad-extra-on|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
   "vad-extra-firered-gpu|asr|open|dbz+episode|block+json|vad-extra-episode|pewpew-syncro-bench --episode {EPISODE} --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
   "cue-events-dbz|asr|open|dbz|block|cue-events-dbz|pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta"
+  "dub-timing-episode|asr|open|episode|block|dub-timing-episode|python -m pewpew_syncro.benchmarks.dub_timing {DE_SRT} --top 10 --output {REPORT} --json {OUT}"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
@@ -378,7 +385,7 @@ run_command() { # run_command NAME WORD... : runs one command, logs in $out_dir,
   run_out="$out_dir/$(printf '%02d' "$step")-$name.out"
   run_err="$out_dir/$(printf '%02d' "$step")-$name.err"
   local words=()
-  if [[ "$1" == pewpew-* ]]; then
+  if [[ "$1" == pewpew-* || "$1" == python ]]; then
     words=(uv run ${app_flags[@]+"${app_flags[@]}"} "$@")
   else
     words=("$@")
@@ -524,9 +531,35 @@ build_words() { # build_words COMMAND OUTFILE : words of the command in the arra
     case "$token" in
       "{OUT}") words+=("$2") ;;
       "{EPISODE}") words+=("$episode") ;;
+      "{DE_SRT}") words+=("$de_srt") ;;
+      "{REPORT}") words+=("${2%.json}.md") ;;
       *) words+=("$token") ;;
     esac
   done
+}
+
+episode_results=() # the result JSONs of the episode parts of this run that succeeded, for dub-timing-episode
+de_srt=""
+de_srt_reason=""
+find_episode_srt() { # find_episode_srt : sets de_srt to the episode's de.srt next to a successful episode run, else de_srt_reason
+  local name json preset
+  de_srt=""
+  de_srt_reason=""
+  name="$(basename "$episode")"
+  name="${name%.*}"
+  if [[ "${#episode_results[@]}" -eq 0 ]]; then
+    de_srt_reason="no episode part of this run succeeded, so there is no episode de.srt (separation-episode or vad-extra-firered-gpu must run and succeed first)"
+    return
+  fi
+  for json in "${episode_results[@]}"; do
+    for preset in best fast; do # the pipeline folder is <result stem>-<preset> next to the result JSON
+      if [[ -f "${json%.json}-$preset/$name.de.srt" ]]; then
+        de_srt="${json%.json}-$preset/$name.de.srt"
+        return
+      fi
+    done
+  done
+  de_srt_reason="$(printf '%s' "no $name.de.srt in ${episode_results[0]%.json}-best/ (the episode run wrote none)" | sed -f "$redact_script")"
 }
 
 run_part() { # run_part ID
@@ -536,6 +569,13 @@ run_part() { # run_part ID
   if [[ -n "$skip_reason" ]]; then
     set_result "$id" skipped "$skip_reason"
     return
+  fi
+  if [[ "$id" == dub-timing-episode ]]; then # the hook after the episode parts: no de.srt is a skip, never a failure
+    find_episode_srt
+    if [[ -n "$de_srt_reason" ]]; then
+      set_result "$id" skipped "$de_srt_reason"
+      return
+    fi
   fi
   for line in "${PART_TABLE[@]}"; do
     IFS='|' read -r lid _ _ needs save mode cmd <<<"$line"
@@ -557,7 +597,7 @@ run_part() { # run_part ID
       continue
     fi
     runs=$((runs + 1))
-    if [[ "$id" == cue-events-dbz ]]; then # CPU only: no GPU is visible to it
+    if [[ "$id" == cue-events-dbz || "$id" == dub-timing-episode ]]; then # CPU only: no GPU is visible to it
       CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" run_command "$mode" "${words[@]}"
     else
       run_command "$mode" "${words[@]}"
@@ -565,6 +605,8 @@ run_part() { # run_part ID
     local block_file="$out_dir/$mode.block" json_file=""
     if [[ "$id" == cue-events-dbz ]]; then
       cp "$run_out" "$block_file" # the whole stdout is the markdown table; notes go to stderr
+    elif [[ "$id" == dub-timing-episode ]]; then
+      cp "${out_file%.json}.md" "$block_file" 2>/dev/null || : >"$block_file" # the report file of --output
     elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode ]]; then
       # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
       local saved_as
@@ -598,6 +640,9 @@ run_part() { # run_part ID
       fi
     else
       ok_runs=$((ok_runs + 1))
+      if [[ "$needs" == *episode* && "$save" == block+json && -n "$json_file" && -f "$json_file" ]]; then
+        episode_results+=("$json_file") # an episode run that succeeded: dub-timing-episode reads its de.srt
+      fi
     fi
   done
   if [[ "$part_failed" == 1 && "$prepared" == 0 ]]; then
@@ -606,6 +651,8 @@ run_part() { # run_part ID
     set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)" "$first_code" "$first_last"
   elif [[ "$id" == cue-events-dbz ]]; then
     set_result "$id" ok "1 run, the table is kept as $save_name.md"
+  elif [[ "$id" == dub-timing-episode ]]; then
+    set_result "$id" ok "1 run on $de_srt, the report is kept as $save_name.md"
   else
     set_result "$id" ok "$runs run$([[ "$runs" -eq 1 ]] || echo s)"
   fi
