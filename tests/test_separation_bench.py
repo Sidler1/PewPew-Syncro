@@ -141,9 +141,10 @@ def test_the_json_holds_the_metrics_and_the_worker_stats_per_clip(separation, ca
     assert long["peak_rss_gib"] == 2.0 and short["peak_rss_gib"] == 1.5
 
 
-def test_the_vad_gets_the_background_stem_at_the_track_rate(separation, capsys):
+def test_the_vad_gets_the_background_stem_and_the_mix_at_the_track_rate(separation, capsys):
     run(separation, capsys)
-    assert sorted(separation["vad"]) == [(12.0, RATE), (30.0, RATE)]
+    # per clip one run on the background stem and one on the original mix (mix_speech_in_cues)
+    assert sorted(separation["vad"]) == [(12.0, RATE), (12.0, RATE), (30.0, RATE), (30.0, RATE)]
 
 
 def test_the_total_row_has_the_means_of_the_metrics_the_sums_and_the_peak_maxima(separation, capsys, tmp_path):
@@ -166,11 +167,11 @@ def test_the_block_has_the_standard_frame_a_row_per_clip_and_a_total_row(separat
     assert lines[0] == bench.BLOCK_START and lines[-1] == bench.BLOCK_END
     assert "status: ok" in lines
     header = next(line for line in lines if line.startswith("clip "))
-    for column in ("audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB", "wall s", "peak VRAM GiB", "peak RSS GiB"):
+    for column in ("audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB", "wall s", "peak VRAM GiB", "peak RSS GiB"):
         assert column in header
-    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
-    assert table_row(out, "short") == ["short", "12.0", "1", "0.000", "-20.0", "-120.0", "0.000", "-6.0", "4.5", "n/a", "1.50"]
-    assert table_row(out, "TOTAL") == ["TOTAL", "42.0", "3", "0.250", "-20.0", "-120.0", "0.000", "-6.0", "17.0", "n/a", "2.00"]
+    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
+    assert table_row(out, "short") == ["short", "12.0", "1", "0.000", "0.000", "-20.0", "-120.0", "0.000", "-6.0", "4.5", "n/a", "1.50"]
+    assert table_row(out, "TOTAL") == ["TOTAL", "42.0", "3", "0.250", "0.250", "-20.0", "-120.0", "0.000", "-6.0", "17.0", "n/a", "2.00"]
     assert json.loads(lines[-2]) == report_of(tmp_path)
 
 
@@ -545,16 +546,16 @@ def test_the_json_and_the_table_hold_the_leakage_floor_and_the_voice_rms_in_the_
     assert report["total"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
     header = next(line for line in out.splitlines() if line.startswith("clip ") and "leak_floor" in line)
     assert "voice_dB" in header
-    assert table_row(out, "long")[6:8] == ["0.100", "-6.0"]
-    assert table_row(out, "TOTAL")[6:8] == ["0.050", "-6.0"]
+    assert table_row(out, "long")[7:9] == ["0.100", "-6.0"]
+    assert table_row(out, "TOTAL")[7:9] == ["0.050", "-6.0"]
     assert "leak_floor:" in out and "voice_dB:" in out
 
 
-def test_the_voice_stem_is_read_from_the_step_artifact_and_the_vad_runs_once_per_stem(separation, capsys, tmp_path):
+def test_the_voice_stem_is_read_from_the_step_artifact_and_the_vad_runs_once_per_signal(separation, capsys, tmp_path):
     run(separation, capsys)
 
-    # one VAD run per clip although leakage and its floor both use it
-    assert sorted(separation["vad"]) == [(12.0, RATE), (30.0, RATE)]
+    # one VAD run on the background per clip although leakage and its floor both use it, and one on the mix
+    assert sorted(separation["vad"]) == [(12.0, RATE), (12.0, RATE), (30.0, RATE), (30.0, RATE)]
     # the step's own voice stem (half the mix), not the mix and not the background
     assert report_of(tmp_path)["clips"]["long"]["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
 
@@ -601,15 +602,92 @@ def test_an_undefined_floor_is_null_in_the_json_and_n_a_in_the_table(separation,
     assert code == 0
     assert short["leakage_floor"] is None and short["voice_leakage"] == 0.0
     assert short["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
-    assert table_row(out, "short")[6:8] == ["n/a", "-6.0"]
+    assert table_row(out, "short")[7:9] == ["n/a", "-6.0"]
 
 
-def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_two_keys(separation, capsys, tmp_path):
+def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_new_keys(separation, capsys, tmp_path):
     run(separation, capsys)
 
     row = report_of(tmp_path)["clips"]["long"]
     assert [key for key in row if key not in ("leakage_floor", "voice_rms_in_cues_db")] == [
-        "audio_seconds", "cues", "cue_seconds", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
+        "audio_seconds", "cues", "cue_seconds", "mix_speech_in_cues", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
         *separation_bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
     ]
     assert "seam" not in row
+
+
+# --- mix_speech_in_cues: the leakage judge on the original mix ----------------------------------------------------------
+
+
+def judge_that_hears_the_mix_differently(signal, rate):
+    """Speech 5-8 s in the original mix (all of the first cue), but only 5-6 s in the quieted background stem."""
+    if len(signal) / rate != SECONDS["long"]:
+        return []
+    return [(5.0, 8.0)] if np.array_equal(signal, mix_of("long")) else [(5.0, 6.0)]
+
+
+def test_mix_speech_in_cues_is_the_leakage_judge_run_on_the_mix_beside_voice_leakage_in_json_and_table(
+    separation, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", judge_that_hears_the_mix_differently)
+    code, out = run(separation, capsys)
+
+    report = report_of(tmp_path)
+    long, short = report["clips"]["long"], report["clips"]["short"]
+    assert code == 0
+    # 3 s of mix speech in the 5 s of cues; 1 s in the background stem
+    assert long["mix_speech_in_cues"] == pytest.approx(0.6)
+    assert long["voice_leakage"] == pytest.approx(0.2)
+    assert short["mix_speech_in_cues"] == 0.0 and report["total"]["mix_speech_in_cues"] == pytest.approx(0.3)
+    assert table_row(out, "long")[3:5] == ["0.200", "0.600"] and table_row(out, "TOTAL")[3:5] == ["0.100", "0.300"]
+    assert "mix_speech:" in out
+
+
+def test_mix_speech_in_cues_equals_the_voice_leakage_definition_applied_to_the_mix():
+    mix = np.random.default_rng(5).uniform(-1, 1, (20 * RATE, 2)).astype(np.float32)
+    cues = [(2.0, 6.0), (10.0, 12.0)]
+
+    def judge(signal, rate):
+        return [(4.0, 11.0)]
+
+    # 2 s of 4 s of the first cue and 1 s of 2 s of the second: 3 s of 6 s
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, cues, vad=judge) == pytest.approx(0.5)
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, cues, vad=judge) == separation_metrics.voice_leakage(
+        mix, RATE, cues, vad=judge
+    )
+
+
+def test_mix_speech_in_cues_is_none_without_cues_and_the_judge_gets_the_mix_itself():
+    mix = np.zeros((5 * RATE, 1), dtype=np.float32)
+    seen = []
+
+    def judge(signal, rate):
+        seen.append((signal, rate))
+        return []
+
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, [], vad=judge) is None
+    assert separation_metrics.mix_speech_in_cues(mix, RATE, [(1.0, 2.0)], vad=judge) == 0.0
+    assert seen and seen[-1][0] is mix and seen[-1][1] == RATE
+
+
+def test_the_mix_is_judged_once_per_clip_also_with_a_seam_comparison(separation, capsys, monkeypatch):
+    mix, judged = mix_of("long"), []
+
+    def judge(signal, rate):
+        judged.append(np.array_equal(signal, mix))
+        return []
+
+    monkeypatch.setattr(separation_metrics, "silero_speech_spans", judge)
+    run(separation, capsys, *SEAM_FLAGS, "--clips", "long")
+
+    assert judged.count(True) == 1  # the mix once, although the seam comparison scores two more stems
+    assert judged.count(False) == 3  # the row's background, and the one-part and parted background of the seam block
+
+
+def test_a_total_without_mix_speech_in_an_older_clip_row_is_n_a():
+    row = {
+        "audio_seconds": 10.0, "cues": 1, "voice_leakage": 0.1, "rms_ratio_db": -3.0, "music_effects_loss_db": -120.0,
+        "leakage_floor": 0.0, "voice_rms_in_cues_db": -6.0, "wall_seconds": 1.0, "peak_vram_reserved_gib": None,
+        "peak_vram_allocated_gib": None, "peak_rss_gib": 1.0,
+    }
+    assert separation_bench.separation_total({"old": row})["mix_speech_in_cues"] is None

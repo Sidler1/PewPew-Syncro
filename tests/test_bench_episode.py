@@ -406,7 +406,7 @@ def test_the_separation_options_need_an_episode(capsys, flag):
 QUALITY_RATE = 1000
 QUALITY_SECONDS = 30
 QUALITY_LABEL = "cues: own ASR transcript, not a reference"
-QUALITY_METRICS = ("voice_leakage", "leakage_floor", "rms_ratio_db", "voice_rms_in_cues_db", "music_effects_loss_db")
+QUALITY_METRICS = ("voice_leakage", "mix_speech_in_cues", "leakage_floor", "rms_ratio_db", "voice_rms_in_cues_db", "music_effects_loss_db")
 
 
 def quality_mix(seconds=QUALITY_SECONDS):
@@ -453,10 +453,27 @@ def test_the_quality_of_the_stems_is_judged_against_the_merged_own_asr_segments(
     assert result["not_computed"] is None
     assert (result["cues"], result["cue_seconds"], result["audio_seconds"]) == (2, 6.0, 30.0)
     assert result["voice_leakage"] == pytest.approx(2 / 6)  # speech in 5-7 s of 6 s of cues
+    assert result["mix_speech_in_cues"] == pytest.approx(2 / 6)  # the same judge on the mix (the fake finds 5-7 s in both)
     assert result["leakage_floor"] == 0.0  # no speech outside the cues
     assert result["rms_ratio_db"] == pytest.approx(-20.0, abs=0.01)  # background at 0.1 inside the cues
     assert result["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)  # voice at 0.5 of the mix
     assert result["music_effects_loss_db"] == separation_metrics.DB_FLOOR  # background equals the mix outside the cues
+
+
+def test_the_mix_speech_is_the_leakage_judge_run_on_the_mix_and_differs_from_the_leakage_of_the_stem(quality, monkeypatch):
+    config, context = quality
+    write_quality_stems(config, [(5, 9)])
+    mix = quality_mix()
+    # the judge hears speech in 5-9 s of the mix (all of the cue) but only in 5-6 s of the quieted background
+    monkeypatch.setattr(
+        separation_metrics, "silero_speech_spans",
+        lambda signal, rate: [(5.0, 9.0)] if np.array_equal(signal, mix) else [(5.0, 6.0)],
+    )
+
+    result = separation_bench.episode_quality(config.input_video, config, context([Segment(5.0, 9.0, "あ")]))
+
+    assert result["mix_speech_in_cues"] == pytest.approx(1.0)
+    assert result["voice_leakage"] == pytest.approx(0.25)
 
 
 def test_a_line_the_vad_dropped_counts_as_outside_the_cues_and_raises_the_floor(quality, monkeypatch):
@@ -549,6 +566,7 @@ def test_the_block_and_the_json_of_a_separated_episode_have_the_five_metrics_wit
         assert found["not_computed"] is None and found["cues_label"] == QUALITY_LABEL
         assert (found["cues"], found["cue_seconds"]) == (1, 3.0)
         assert found["voice_leakage"] == pytest.approx(1 / 3)
+        assert found["mix_speech_in_cues"] == pytest.approx(1 / 3)  # the fake judge finds 1-2 s in every signal
         assert found["leakage_floor"] == 0.0
         assert found["rms_ratio_db"] == pytest.approx(-20.0, abs=0.01)
         assert found["voice_rms_in_cues_db"] == pytest.approx(-6.02, abs=0.01)
@@ -560,7 +578,7 @@ def test_the_block_and_the_json_of_a_separated_episode_have_the_five_metrics_wit
     rows = [line.split() for line in out.splitlines()]
     header = next(i for i, row in enumerate(rows) if row[:3] == ["clip", "cues", "cue"])
     assert rows[header][4:] == list(QUALITY_METRICS)
-    assert rows[header + 1] == ["ep01", "1", "3.0", "0.333", "0.000", "-20.0", "-6.0", "-120.0"]
+    assert rows[header + 1] == ["ep01", "1", "3.0", "0.333", "0.333", "0.000", "-20.0", "-6.0", "-120.0"]
 
 
 def test_an_episode_whose_stems_cannot_be_judged_is_reported_as_not_computed_and_still_succeeds(separated, capsys, monkeypatch):
