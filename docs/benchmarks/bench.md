@@ -326,6 +326,7 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | JSON field | Table column | Meaning |
 | --- | --- | --- |
 | `voice_leakage` | `leakage` | Share of the cue time in which Silero finds speech in the background stem, 0 to 1 |
+| `mix_speech_in_cues` | `mix_speech` | The same judge and settings as `voice_leakage` on the original mix instead of the background stem: the speech Silero hears in the cues before any separation, so the most leakage there could be. Per clip, the same for every model; also in the `separation_quality` of an episode run with `--separate-voice`. `null` (`n/a`) when the cues hold no time |
 | `rms_ratio_db` | `RMS in cues dB` | RMS of the background relative to the mix inside the cues |
 | `music_effects_loss_db` | `loss out of cues dB` | Energy of mix minus background relative to the mix outside the cues; -120 is the floor (nothing lost) |
 | `leakage_floor` | `leak_floor` | Share of the time outside the cues in which Silero finds speech in the same background stem, 0 to 1: the judge's false alarms |
@@ -342,6 +343,8 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `voice_leakage` | share, 0 to 1 | Towards 0 | 0 means Silero finds no speech in the background inside the cues, 1 means speech in all cue time. Silero is the judge, so quiet speech remnants below its threshold do not count; it says nothing about the sound quality. The 1930s clips have noisy, narrow-band audio, so Silero may also flag noise and music as speech and the value need not reach 0 |
 | `rms_ratio_db` | dB | Clearly below 0 | 0 dB means the background is as loud as the mix inside the cues (the voice was not removed), a negative value means the background there is quieter. Music and effects under the voice also count, so a very low value can mean that they were removed with the voice. Read it together with `music_effects_loss_db` |
 | `music_effects_loss_db` | dB | Towards -120 (the floor) | Outside the cues the background should equal the mix, so what is lost (mix minus background) should be small against the mix: -120 is nothing lost, 0 dB is all of it. A high value outside speech means music and effects were taken out with the voice, or the stem is shifted or distorted |
+
+**`mix_speech` without a separation.** It needs no model and no GPU, so one CPU run per clip serves every model: `uv run python -m pewpew_syncro.benchmarks.mix_speech --clips <name> [<name> ...]` (the clips fetched like for `--separation`; the local-only `dbz-goku-vs-vegeta` needs its file copied first) prints a table and one JSON line. Compare `leakage` with it: a `leakage` near `mix_speech` means the background kept all the speech Silero hears in the mix; a `mix_speech` that is itself low means Silero hears little speech in the cues of that clip to begin with.
 
 **Reading `leakage` with `leak_floor` and `voice_dB`.** `leakage` alone cannot say whether the speech Silero finds in the background is audible speech. The other two values give the context (all three are in the clip table and the JSON of every run; the `seam` block has them for the normal and the parted run, with deltas):
 

@@ -139,6 +139,18 @@ def voice_leakage(
     return min(1.0, _overlap_seconds(speech, inside) / cue_time)
 
 
+def mix_speech_in_cues(
+    mix: Any, sample_rate: int, cues: Sequence[Interval], vad: VadFunction | None = None
+) -> float | None:
+    """Share of the cue time in which the VAD finds speech in the original mix: the ceiling for `voice_leakage`.
+
+    It is `voice_leakage` applied to the mix, so the judge, its settings and the resampling are exactly the same: a
+    background stem whose leakage is near this value kept (nearly) all the speech the judge hears in the mix. It does
+    not depend on the separation model. None when the cues cover no time. `vad` defaults to `silero_speech_spans`.
+    """
+    return voice_leakage(mix, sample_rate, cues, vad=silero_speech_spans if vad is None else vad)
+
+
 def leakage_floor(
     background: Any, sample_rate: int, cues: Sequence[Interval], vad: VadFunction = silero_speech_spans
 ) -> float | None:

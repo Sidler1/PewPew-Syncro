@@ -1112,10 +1112,10 @@ def _separation_quality_table(sections: dict[str, dict[str, Any]]) -> str:
     def cell(value: float | None, digits: int) -> str:
         return "n/a" if value is None else f"{value:.{digits}f}"
 
-    digits = {"voice_leakage": 3, "leakage_floor": 3, "rms_ratio_db": 1, "voice_rms_in_cues_db": 1, "music_effects_loss_db": 1}
+    digits = {"voice_leakage": 3, "mix_speech_in_cues": 3, "leakage_floor": 3, "rms_ratio_db": 1, "voice_rms_in_cues_db": 1, "music_effects_loss_db": 1}
     shown = {name: s["separation_quality"] for name, s in sections.items() if s.get("separation_quality")}
     rows = [
-        [name, "n/a" if q["cues"] is None else str(q["cues"]), cell(q["cue_seconds"], 1), *(cell(q[key], d) for key, d in digits.items())]
+        [name, "n/a" if q["cues"] is None else str(q["cues"]), cell(q["cue_seconds"], 1), *(cell(q.get(key), d) for key, d in digits.items())]
         for name, q in shown.items()
     ]
     header = ["clip", "cues", "cue s", *digits]

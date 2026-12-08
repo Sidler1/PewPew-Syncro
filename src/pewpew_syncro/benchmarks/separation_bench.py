@@ -85,7 +85,12 @@ def _stem_metrics(
     }
 
 
-QUALITY_CUES_LABEL = "cues: own ASR transcript, not a reference"
+def mix_speech_metric(mix: Any, rate: int, cues: list[tuple[float, float]]) -> float | None:
+    """`mix_speech_in_cues` of a clip: the leakage judge on the original mix, once per clip and the same for every model."""
+    return separation_metrics.mix_speech_in_cues(mix, rate, cues)
+
+
+QUALITY_CUES_LABEL ="cues: own ASR transcript, not a reference"
 QUALITY_VAD_NOTE = "lines the VAD dropped count as outside the cues, which raises leakage_floor"
 
 
@@ -93,7 +98,8 @@ def quality_not_computed(reason: str) -> dict[str, Any]:
     """The `separation_quality` field of an episode whose metrics could not be computed, with the reason."""
     return {
         "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": reason,
-        "audio_seconds": None, "cues": None, "cue_seconds": None, **dict.fromkeys(SEPARATION_METRICS),
+        "audio_seconds": None, "cues": None, "cue_seconds": None, "mix_speech_in_cues": None,
+        **dict.fromkeys(SEPARATION_METRICS),
     }
 
 
@@ -135,6 +141,7 @@ def episode_quality(video: Path, config: Config, context: PipelineContext) -> di
     return {
         "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": None,
         "audio_seconds": round(duration, 3), "cues": len(cues), "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
+        "mix_speech_in_cues": mix_speech_metric(mix, rate, cues),
         **metrics,
     }
 
@@ -233,6 +240,7 @@ def separate_clip(
         "audio_seconds": round(duration, 3),
         "cues": len(cues),
         "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
+        "mix_speech_in_cues": mix_speech_metric(mix, rate, cues),  # once per clip: it does not depend on the model
         **_stem_metrics(background, voice, mix, rate, cues, duration),
         **{key: stats.get(key) for key in SEPARATION_STAT_KEYS},
         "excerpt_start_s": round(offset, 3),
@@ -280,6 +288,7 @@ def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         "clips": len(rows),
         "audio_seconds": sum(row["audio_seconds"] for row in rows),
         "cues": sum(row["cues"] for row in rows),
+        "mix_speech_in_cues": _mean([row.get("mix_speech_in_cues") for row in rows]),
         **{key: _mean([row[key] for row in rows]) for key in SEPARATION_METRICS},
         "wall_seconds": None if None in wall else sum(wall),
         "peak_vram_reserved_gib": _max([row["peak_vram_reserved_gib"] for row in rows]),
@@ -412,7 +421,7 @@ def render_separation_report(
     rows = [
         [
             name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
-            cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
+            cell(values.get("mix_speech_in_cues"), 3), cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
             cell(values["leakage_floor"], 3), cell(values["voice_rms_in_cues_db"], 1), cell(values["wall_seconds"], 1),
             cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
         ]
@@ -433,12 +442,16 @@ def render_separation_report(
     ]
     if rows:
         header = [
-            "clip", "audio s", "cues", "leakage", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
+            "clip", "audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
             "wall s", "peak VRAM GiB", "peak RSS GiB",
         ]
         lines += [
             "", format_table(header, rows), "",
             "leakage: share of the cue time with VAD speech in the background stem (0 = none left)",
+            (
+                "mix_speech: the same judge and settings on the original mix instead of the background stem (the most "
+                "leakage there could be; the same for every model, computed once per clip)"
+            ),
             "RMS in cues: background relative to the mix inside the cues in dB (the voice removed lowers it)",
             f"loss out of cues: energy of mix - background relative to the mix outside the cues in dB "
             f"({separation_metrics.DB_FLOOR:g} = floor, nothing lost; 0 = all lost)",
