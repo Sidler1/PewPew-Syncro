@@ -1119,7 +1119,7 @@ def test_the_firered_extra_part_fetches_its_weights_in_the_setup_only_when_it_ru
     assert not [call for call in calls_of(tmp_path / "other", "fetch") if "--cue-events" in call]
     assert not [call for call in calls_of(tmp_path / "no-episode", "fetch") if "--cue-events" in call]  # skipped part: nothing to fetch
     assert calls_of(tmp_path / "skipped", "fetch") == []
-    assert other.returncode == 0 and no_episode.returncode == 0 and skipped.returncode == 0
+    assert done.returncode == 0 and other.returncode == 0 and no_episode.returncode == 0 and skipped.returncode == 0
 
 
 def test_the_firered_extra_part_needs_both_the_dbz_clip_and_the_episode_file(tmp_path):
