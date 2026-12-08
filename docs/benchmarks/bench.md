@@ -438,6 +438,24 @@ uv run --extra cue-events pewpew-syncro-cue-events --output benchmarks/results/c
 
 The local-only clip `dbz-goku-vs-vegeta` is analysed only when its video is in its folder ([clips.md](clips.md)); otherwise a note says so and the run goes on with the others. A run takes seconds on the CPU. The [result and its reading](vocalizations.md#lost-cues-by-audio-event) are on the vocalization page.
 
+## Dub timing
+
+The dub-timing mode is a separate command, `python -m pewpew_syncro.benchmarks.dub_timing` (`src/pewpew_syncro/benchmarks/dub_timing.py`), not an option of `pewpew-syncro-bench`. It estimates how long each German cue takes to speak and divides that by the cue's slot (`end - start`). It runs on the CPU, standard library only: no ASR, translation, GPU, Ollama or media, and it changes no setting of the pipeline. The estimate is a German vowel-group syllable count over `SYLLABLES_PER_SECOND_DE` = 5.97 (Pellegrino, Coupé and Marsico 2011); method, source and limits are in [dub-timing.md](dub-timing.md#method).
+
+```bash
+python -m pewpew_syncro.benchmarks.dub_timing --top 5 --output benchmarks/results/dub-timing.md --json benchmarks/results/dub-timing.json
+```
+
+| Option | Meaning |
+| --- | --- |
+| `DE.SRT ...` | German SRT files, for example the output of an episode (default: `benchmarks/clips/*/de.srt`; a `ja.srt` next to it only adds the Japanese text and slot to the tables) |
+| `--clips NAME ...` | Only these clips of `benchmarks/clips` |
+| `--top N` | Longest-ratio cues listed per file and in total (default 5) |
+| `--output FILE` | Also write the markdown report to this file |
+| `--json FILE` | Also write the report as JSON |
+
+The report has, per file and in total, the cue count, the cues skipped as zero-length or empty, the median ratio, the shares of cues above 1.0, 1.2 and 1.5, and the longest ratios. It is an estimate from text, not a TTS measurement. The [baseline on the four clip references](dub-timing.md#result) is on its own page; the mode is not a part of `scripts/founder-measure.sh` because it needs no GPU and no founder run.
+
 ## Founder measurement script
 
 [`scripts/founder-measure.sh`](../../scripts/founder-measure.sh) is the one command for the measurements that are still open on the founder's RX 9070. The list is [open-measurements.md](open-measurements.md); the script has the same part ids in its `PART_TABLE` (part id, group, status, what it needs, file mode, command), the one place where a part is mapped to a command. It contains no measurement code: it calls [`scripts/bench-separation.sh`](#separation-script) and the existing `pewpew-syncro-bench` modes, `pewpew-syncro-fetch-clips`, `pewpew-syncro-fetch-models` and `ollama pull`, and needs only `uv`, `bash` and the basic tools (no system `ffmpeg` or `ffprobe`, no `git`).
