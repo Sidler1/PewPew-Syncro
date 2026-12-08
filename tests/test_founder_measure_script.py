@@ -92,6 +92,35 @@ echo "| --- | --- | --- |"
 echo "| 3 | a line from $HOME/.cache/x | speech |"
 """
 
+# `python` of the fakes: the dub_timing module is stubbed at the process boundary (it logs its arguments and the GPU variables
+# and writes a report and a JSON like the real one); every other `python -m ...` call runs the real interpreter.
+FAKE_PYTHON = """#!/usr/bin/env bash
+if [[ " $* " != *" pewpew_syncro.benchmarks.dub_timing "* ]]; then
+  exec "$REAL_PYTHON" "$@"
+fi
+echo "dubtiming $* [CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset} HIP_VISIBLE_DEVICES=${HIP_VISIBLE_DEVICES-unset}]" >>"$CALLS"
+args=("$@")
+srt="${args[2]}"
+output=""
+json=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+  [[ "${args[i]}" == --output ]] && output="${args[i + 1]}"
+  [[ "${args[i]}" == --json ]] && json="${args[i + 1]}"
+done
+[[ -f "$srt" ]] || { echo "cannot read $srt" >&2; exit 2; }
+report() {
+  echo "# Dub timing"
+  echo
+  echo "| file | cues | share above 1.0 |"
+  echo "| --- | --- | --- |"
+  echo "| ${srt##*/} | 2 | 0.50 |"
+  echo
+  echo "Read from $HOME/.cache/pewpew/episode and $PWD/$srt"
+}
+report | tee "$output"
+echo '{"files": []}' >"$json"
+"""
+
 FAKE_FETCH = """#!/usr/bin/env bash
 echo "fetch $(basename "$0") $*" >>"$CALLS"
 if [[ -n "$FAKE_FETCH_FAIL" && "$*" == *"$FAKE_FETCH_FAIL"* ]]; then
@@ -133,6 +162,8 @@ if [[ " $* " == *" --episode "* ]]; then
   echo '{"mode": "episode", "settings": {"language": "ja"'"$model_setting"'}, "clips": {"episode": {' \\
     '"separation_quality": {"voice_leakage": 0.2, "leakage_floor": 0.04, "voice_rms_in_cues_db": -4.0}}}}' >"$run_dir/episode.json"
   : >"$run_dir/excerpts/episode.background_seam1.wav"
+  mkdir -p "$run_dir/episode-best"
+  [[ -n "$FAKE_NO_DE_SRT" ]] || printf '1\\n00:00:01,000 --> 00:00:02,000\\nHallo\\n' >"$run_dir/episode-best/episode.de.srt"
 fi
 echo "The block is also saved as $run_dir/report-block.txt"
 cat "$run_dir/report-block.txt"
@@ -201,6 +232,7 @@ def run_script(
         "pewpew-syncro-fetch-clips": FAKE_FETCH,
         "pewpew-syncro-fetch-models": FAKE_FETCH,
         "ollama": FAKE_OLLAMA,
+        "python": FAKE_PYTHON,
     }.items():
         (fakes / name).write_text(text, encoding="utf-8")
         (fakes / name).chmod(0o755)
@@ -215,6 +247,7 @@ def run_script(
         "SEPARATION_EXTRA": "rocm",
         "FOUNDER_MEASURE_DATE": DATE,
         "PYTHONPATH": str(ROOT / "src"),
+        "REAL_PYTHON": str(tmp_path / "tools" / "python"),  # the same interpreter link as without the fake
         **env,
     }
     return subprocess.run(
@@ -265,6 +298,7 @@ DEFAULT_FILES = {
     "vad-rescue-gpu": ["bench_vad-rescue-off_", "bench_vad-rescue-on_"],
     "vad-extra-firered-gpu": ["bench_vad-extra-off_", "bench_vad-extra-on_", "bench_vad-extra-episode_"],
     "cue-events-dbz": ["bench_cue-events-dbz_"],
+    "dub-timing-episode": ["bench_dub-timing-episode_"],
 }
 
 
@@ -1260,3 +1294,103 @@ def test_the_vocalizations_page_says_the_dbz_number_comes_from_the_cue_events_pa
     section = section[: section.index("\n### ", 1)]
 
     assert CUE_PART in section and "open-measurements.md#cue-events-dbz" in section and "stays open until" in section
+
+
+DUB_PART = "dub-timing-episode"
+EPISODE_DE_SRT = "benchmarks/results/separation/20261231T000000Z-episode/episode-best/episode.de.srt"
+
+
+def dub_calls(tmp_path: Path) -> list[str]:
+    return calls_of(tmp_path, "dubtiming")
+
+
+def test_the_dub_timing_part_is_open_in_the_asr_group_and_needs_the_episode(tmp_path):
+    assert listed_parts(tmp_path)[DUB_PART] == ("open", "asr")
+    done = run_script(tmp_path / "listed", "--list")
+    (line,) = [line for line in done.stdout.splitlines() if line.startswith(DUB_PART + "\t")]
+    assert line.endswith("needs episode")
+
+
+def test_the_dub_timing_part_runs_on_the_cpu_on_the_episode_de_srt_after_the_episode_part_and_keeps_a_redacted_block(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{DUB_PART}")
+
+    assert done.returncode == 0, done.stderr
+    (call,) = dub_calls(tmp_path)
+    match = re.fullmatch(
+        rf"dubtiming -m pewpew_syncro\.benchmarks\.dub_timing {re.escape(EPISODE_DE_SRT)} --top 10 "
+        r"--output (\S+dub-timing-episode\.md) --json (\S+dub-timing-episode\.json) "
+        r"\[CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES=\]",  # no GPU is visible to it
+        call,
+    )
+    assert match, call
+    assert "uv run --extra rocm python -m pewpew_syncro.benchmarks.dub_timing" in done.stderr  # in the app environment
+    assert all("founder-measure" in path for path in match.groups())  # the raw files stay in the git-ignored results folder
+    assert [call.split()[0] for call in (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines() if call.split()[0] in ("separation", "dubtiming")] == ["separation", "dubtiming"]
+    name = f"bench_dub-timing-episode_{DATE}.md"
+    assert name in kept(tmp_path)
+    text = (tmp_path / "repo" / "docs" / "benchmarks" / name).read_text(encoding="utf-8")
+    assert text.startswith("# Dub timing\n") and "| episode.de.srt | 2 | 0.50 |" in text
+    assert "Read from <cache>/pewpew/episode and <repo>/" in text  # home, cache and repository prefixes are placeholders
+    assert "alice" not in text and "/home/" not in text
+    assert f"----- {name} -----" in done.stdout
+    assert re.search(rf"^  ok\s+{DUB_PART}\s.*{re.escape(EPISODE_DE_SRT)}.*kept as {re.escape(name)}", done.stdout, re.MULTILINE)
+    assert f"{name} (1 lines with a path prefix redacted)" in done.stdout or f"{name} (2 lines with a path prefix redacted)" in done.stdout
+    assert summary_row(summary_file(tmp_path), DUB_PART)[1] == "ok"
+    assert calls_of(tmp_path, "bench") == []  # no GPU bench ran for it
+
+
+def test_the_dub_timing_part_is_skipped_with_its_reason_when_the_episode_run_left_no_de_srt(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{DUB_PART},batch-spread", FAKE_NO_DE_SRT="1")
+
+    assert done.returncode == 0, done.stderr  # a missing de.srt never fails the script
+    assert dub_calls(tmp_path) == []
+    (not_run,) = [line for line in done.stdout.splitlines() if line.startswith(f"{DUB_PART} NOT RUN:")]
+    assert "no episode.de.srt in" in not_run and "episode-best/" in not_run
+    assert "/home/" not in not_run and "alice" not in not_run
+    row = summary_row(summary_file(tmp_path), DUB_PART)
+    assert row[1] == "skipped" and row[2] == "-" and "no episode.de.srt" in row[3]
+    assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+    assert not [name for name in kept(tmp_path) if "dub-timing" in name]
+
+
+def test_the_dub_timing_part_is_skipped_when_the_episode_part_failed(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{DUB_PART}", FAKE_SEPARATION_EXIT="1")
+
+    assert done.returncode == 1  # the episode part failed, the dub-timing part did not
+    assert dub_calls(tmp_path) == []
+    assert f"{DUB_PART} NOT RUN: no episode part of this run succeeded" in done.stdout
+    assert not [line for line in done.stdout.splitlines() if line.startswith(f"{DUB_PART} FAILED")]
+    assert summary_row(summary_file(tmp_path), DUB_PART)[1] == "skipped"
+
+
+def test_the_dub_timing_part_alone_or_without_the_episode_file_is_skipped_and_the_rest_runs(tmp_path):
+    alone = run_script(tmp_path / "alone", "--episode", "episode.mkv", "--only", f"{DUB_PART},batch-spread")
+    no_file = run_script(tmp_path / "nofile", "--only", f"{DUB_PART},batch-spread")
+
+    for done, directory in ((alone, "alone"), (no_file, "nofile")):
+        assert done.returncode == 0, done.stderr
+        assert dub_calls(tmp_path / directory) == []
+        assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+    assert f"{DUB_PART} NOT RUN: no episode part of this run succeeded" in alone.stdout
+    assert f"{DUB_PART} NOT RUN: needs the episode file: run the script again with --episode FILE" in no_file.stdout
+
+
+def test_a_default_run_with_the_episode_runs_the_dub_timing_hook_last_and_pulls_no_model_for_it(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    assert len(dub_calls(tmp_path)) == 1 and EPISODE_DE_SRT in dub_calls(tmp_path)[0]
+    assert re.search(rf"^  ok\s+{DUB_PART}\s", done.stdout, re.MULTILINE)
+    assert calls_of(tmp_path, "ollama") == ["ollama pull qwen3.5:9b"]  # the hook needs no Ollama model
+
+
+def test_the_open_measurements_page_lists_the_dub_timing_part_with_its_command_inputs_and_docs():
+    text = DOC.read_text(encoding="utf-8")
+    section = text[text.index(f"### `{DUB_PART}`") :]
+    section = section[: section.index("\n## ", 1)]
+
+    assert "pewpew_syncro.benchmarks.dub_timing <de.srt> --top 10 --output" in section and "--json" in section
+    assert "CPU only" in section and "Needs the episode file" in section and "separation-episode" in section
+    assert "bench_dub-timing-episode_<date>.md" in section and "docs/benchmarks/dub-timing.md" in section
+    assert "skipped with the reason" in section and "- **Status.** open." in section and "- **Docs to update.**" in section
