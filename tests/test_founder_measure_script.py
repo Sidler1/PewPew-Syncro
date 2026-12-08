@@ -76,6 +76,22 @@ echo "other: /home/someoneelse/work/file"
 echo "===== END REPORT ====="
 """
 
+FAKE_CUE_EVENTS = """#!/usr/bin/env bash
+echo "cue $* [CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset} HIP_VISIBLE_DEVICES=${HIP_VISIBLE_DEVICES-unset}]" >>"$CALLS"
+echo "Note: a clip was skipped" >&2
+if [[ -n "$FAKE_CUE_FAIL" ]]; then
+  echo "No clip was analysed: no report written." >&2
+  exit 1
+fi
+echo "# Cue events"
+echo
+echo "## dbz-goku-vs-vegeta"
+echo
+echo "| cue | text | kind |"
+echo "| --- | --- | --- |"
+echo "| 3 | a line from $HOME/.cache/x | speech |"
+"""
+
 FAKE_FETCH = """#!/usr/bin/env bash
 echo "fetch $(basename "$0") $*" >>"$CALLS"
 if [[ -n "$FAKE_FETCH_FAIL" && "$*" == *"$FAKE_FETCH_FAIL"* ]]; then
@@ -181,6 +197,7 @@ def run_script(
     for name, text in {
         "uv": FAKE_UV,
         "pewpew-syncro-bench": FAKE_BENCH,
+        "pewpew-syncro-cue-events": FAKE_CUE_EVENTS,
         "pewpew-syncro-fetch-clips": FAKE_FETCH,
         "pewpew-syncro-fetch-models": FAKE_FETCH,
         "ollama": FAKE_OLLAMA,
@@ -247,6 +264,7 @@ DEFAULT_FILES = {
     "asr-split-gaps-gpu": ["bench_split-off-run1_", "bench_split-on-run1_", "bench_split-off-run2_", "bench_split-on-run2_"],
     "vad-rescue-gpu": ["bench_vad-rescue-off_", "bench_vad-rescue-on_"],
     "vad-extra-firered-gpu": ["bench_vad-extra-off_", "bench_vad-extra-on_", "bench_vad-extra-episode_"],
+    "cue-events-dbz": ["bench_cue-events-dbz_"],
 }
 
 
@@ -1155,3 +1173,90 @@ def test_the_open_measurements_page_lists_the_firered_extra_part_with_its_comman
     assert "needs dbz" in section and "Vegeta-Vs-Goku.mp4" in section
     assert "- **Docs to update.**" in section and "- **Status.** open." in section
     assert "bench_vad-extra-off_<date>.md" in section and "bench_vad-extra-episode_<date>.md" in section
+
+
+CUE_PART = "cue-events-dbz"
+
+
+def test_the_cue_events_part_is_open_in_the_asr_group_and_needs_only_the_dbz_clip(tmp_path):
+    assert listed_parts(tmp_path)[CUE_PART] == ("open", "asr")
+    done = run_script(tmp_path / "listed", "--list")
+    (line,) = [line for line in done.stdout.splitlines() if line.startswith(CUE_PART + "\t")]
+    assert line.endswith("needs dbz")
+
+
+def test_the_cue_events_part_runs_the_analysis_on_the_dbz_clip_only_on_the_cpu_and_keeps_its_table(tmp_path):
+    done = run_script(tmp_path, "--only", CUE_PART)
+
+    assert done.returncode == 0, done.stderr
+    (call,) = calls_of(tmp_path, "cue")
+    assert call == "cue --clips dbz-goku-vs-vegeta [CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES=]"  # no GPU is visible to it
+    assert calls_of(tmp_path, "bench") == [] and calls_of(tmp_path, "ollama") == []  # no ASR, no translation
+    assert "uv run --extra rocm pewpew-syncro-cue-events" in done.stderr  # in the app environment, whose extra lists fireredvad
+    name = f"bench_cue-events-dbz_{DATE}.md"
+    assert name in kept(tmp_path)
+    text = (tmp_path / "repo" / "docs" / "benchmarks" / name).read_text(encoding="utf-8")
+    assert text.startswith("# Cue events\n") and "| 3 | a line from <cache>/x | speech |" in text  # whole table, redacted
+    assert "alice" not in text and "Note:" not in text  # the notes of stderr are not part of the table
+    assert f"----- {name} -----" in done.stdout  # in the paste block
+    assert re.search(rf"^  ok\s+{CUE_PART}\s.*the table is kept as {re.escape(name)}", done.stdout, re.MULTILINE)
+    assert f"{name} (1 lines with a path prefix redacted)" in done.stdout
+
+
+def test_the_cue_events_part_fetches_the_weights_once_with_the_other_firered_part(tmp_path):
+    alone = run_script(tmp_path / "alone", "--only", CUE_PART)
+    both = run_script(tmp_path / "both", "--only", f"{CUE_PART},{EXTRA_PART}", "--episode", "episode.mkv")
+    other = run_script(tmp_path / "other", "--only", "batch-spread")
+
+    fetch = "fetch pewpew-syncro-fetch-models --cue-events --only-cue-events"
+    assert alone.returncode == 0 and both.returncode == 0 and other.returncode == 0
+    assert calls_of(tmp_path / "alone", "fetch").count(fetch) == 1
+    assert calls_of(tmp_path / "both", "fetch").count(fetch) == 1
+    assert fetch not in calls_of(tmp_path / "other", "fetch")
+
+
+def test_the_cue_events_part_adds_the_cue_events_extra_only_without_an_app_extra(tmp_path):
+    cpu = run_script(tmp_path / "cpu", "--only", CUE_PART, SEPARATION_EXTRA="cpu")
+    gpu = run_script(tmp_path / "gpu", "--only", CUE_PART)
+
+    assert cpu.returncode == 0 and gpu.returncode == 0
+    assert "uv sync --extra cue-events" in "\n".join(calls_of(tmp_path / "cpu", "uv"))
+    assert "uv run --extra cue-events pewpew-syncro-cue-events" in cpu.stderr
+    assert not [call for call in calls_of(tmp_path / "gpu", "uv") if "--extra cue-events" in call]  # rocm lists fireredvad itself
+
+
+def test_the_cue_events_part_is_skipped_without_the_dbz_clip(tmp_path):
+    done = run_script(tmp_path, "--only", CUE_PART, dbz=False)
+
+    assert done.returncode == 0
+    assert f"{CUE_PART} NOT RUN: needs the dbz clip" in done.stdout
+    assert calls_of(tmp_path, "cue") == [] and calls_of(tmp_path, "fetch") == [fetch for fetch in calls_of(tmp_path, "fetch") if "--cue-events" not in fetch]
+    assert not [name for name in kept(tmp_path) if "cue-events" in name]
+
+
+def test_a_cue_events_run_without_a_table_fails_only_that_part(tmp_path):
+    done = run_script(tmp_path, "--only", f"{CUE_PART},batch-spread", FAKE_CUE_FAIL="1")
+
+    assert done.returncode == 1
+    assert f"{CUE_PART} FAILED (exit 1): No clip was analysed: no report written." in done.stdout.splitlines()
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+    assert not [name for name in kept(tmp_path) if "cue-events" in name and "summary" not in name]
+
+
+def test_the_open_measurements_page_lists_the_cue_events_part_with_its_command_inputs_and_docs():
+    text = DOC.read_text(encoding="utf-8")
+    section = text[text.index(f"### `{CUE_PART}`") :]
+    section = section[: section.index("\n### ", 1)]
+
+    assert "pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta" in section and "CPU only" in section
+    assert "needs dbz" in section.lower() and "Vegeta-Vs-Goku.mp4" in section
+    assert "bench_cue-events-dbz_<date>.md" in section and "vocalizations.md" in section
+    assert "- **Status.** open." in section and "- **Docs to update.**" in section
+
+
+def test_the_vocalizations_page_says_the_dbz_number_comes_from_the_cue_events_part_and_is_open():
+    text = (ROOT / "docs" / "benchmarks" / "vocalizations.md").read_text(encoding="utf-8")
+    section = text[text.index("### `dbz-goku-vs-vegeta`") :]
+    section = section[: section.index("\n### ", 1)]
+
+    assert CUE_PART in section and "open-measurements.md#cue-events-dbz" in section and "stays open until" in section

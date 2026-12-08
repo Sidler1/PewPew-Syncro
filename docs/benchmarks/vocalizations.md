@@ -139,7 +139,7 @@ Which of the annotated cues does the first VAD pass lose, and is the sound speec
 
 ### `dbz-goku-vs-vegeta`
 
-**Not run: the clip is still open.** Its video is local-only and copyrighted, it is not in git and was not in the worktree (`benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4`, [clips.md](clips.md)), so the mode skipped it with a note. No number exists for it. To fill it in, copy the file there and run `uv run --extra cue-events pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta`.
+**Not run: the clip is still open.** Its video is local-only and copyrighted, it is not in git and was not in the worktree (`benchmarks/clips/dbz-goku-vs-vegeta/Vegeta-Vs-Goku.mp4`, [clips.md](clips.md)), so the mode skipped it with a note. No number exists for it. The number comes from the part `cue-events-dbz` of the collected script ([open-measurements.md](open-measurements.md#cue-events-dbz): `scripts/founder-measure.sh --only cue-events-dbz --dbz Vegeta-Vs-Goku.mp4`, CPU only; it keeps the table as `bench_cue-events-dbz_<date>.md`), and stays open until that part has run. The command it runs is `uv run --extra rocm pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta`; `fireredvad` is in the `rocm`, `rocm-gfx110x` and `cuda` extras, and `--extra cue-events` is for an environment without them.
 
 ### Reading
 
