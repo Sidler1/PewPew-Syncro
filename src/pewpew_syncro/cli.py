@@ -14,6 +14,7 @@ from pewpew_syncro.config import (
     SEPARATION_EXTRAS,
     SEPARATION_MODELS,
     TRANSLATION_CONTEXT_MODES,
+    VAD_EXTRAS,
     Config,
 )
 from pewpew_syncro.library import Library
@@ -117,6 +118,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="opt-in second VAD pass at this lower threshold; speech it finds outside the first-pass windows is "
         "decoded with stricter guards (default: off)",
     )
+    parser.add_argument(
+        "--vad-extra", choices=VAD_EXTRAS,
+        help="opt-in extra speech pass: speech this second detector finds on the CPU outside the first-pass windows is "
+        "decoded with the rescue guards (default: off)",
+    )
     parser.add_argument("--output-dir", type=Path, default=Config(input_video=Path()).output_dir)
     parser.add_argument("--glossary", type=Path, help="file of fixed term translations, one 'ja = de' per line")
     parser.add_argument("--series", help="series of the library whose glossary and character register to use")
@@ -179,6 +185,7 @@ def config_from_args(args: argparse.Namespace) -> Config:
         skip_ending=args.ending,
         vad_merge_gap_s=args.vad_merge_gap_s,
         vad_rescue_threshold=args.vad_rescue_threshold,
+        vad_extra=args.vad_extra,
         separate_voice=args.separate_voice,
         separation_extra=args.separation_extra,
         separation_model=args.separation_model,

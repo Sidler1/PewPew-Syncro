@@ -8,7 +8,7 @@ import math
 import time
 import unicodedata
 from bisect import bisect_right
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from itertools import groupby
@@ -389,6 +389,47 @@ def rescue_spans(
         for start, end in second
         if end - start >= shortest and all(min(end, last) - max(start, begin) <= limit for begin, last in first)
     ]
+
+
+def _firered_spans(audio: Any) -> list[tuple[float, float]]:
+    """The speech spans of FireRedVAD's audio-event detector on the CPU, each at most one Whisper window long.
+
+    The module is imported here, so nothing of FireRedVAD loads unless the extra speech pass is on.
+    """
+    import numpy as np
+
+    # here, because cue_events imports this module
+    from pewpew_syncro.benchmarks import cue_events
+
+    detector = cue_events.FireRedEvents(cue_events.ensure_weights())
+    samples = np.clip(np.asarray(audio) * 32768, -32768, 32767).astype("int16")
+    found = sorted(detector.label(samples).get("speech", []))
+    del detector
+    spans = []
+    for start, end in found:
+        while end - start > MAX_SPAN_SECONDS:
+            spans.append((start, start + MAX_SPAN_SECONDS))
+            start += MAX_SPAN_SECONDS
+        spans.append((start, end))
+    return spans
+
+
+def extra_spans(
+    config: Config,
+    audio: Any,
+    windows: list[tuple[float, float]],
+    skip_ranges: Sequence[skip.SkipRange],
+) -> tuple[int, list[tuple[float, float]]]:
+    """The spans of the extra speech pass (`config.vad_extra`) to decode: how many it found, and the new ones.
+
+    `windows` are the first-pass windows and the rescue spans; the same rule as for the rescue pass keeps a span that
+    overlaps none of them by more than RESCUE_OVERLAP_MARGIN_S and lasts at least `vad_min_speech_ms`, so spans already
+    decoded are not decoded twice. Nothing is imported or run without the option.
+    """
+    if config.vad_extra is None:
+        return 0, []
+    found = skip.clip_spans(_firered_spans(audio), skip_ranges)
+    return len(found), rescue_spans(windows, found, config.vad_min_speech_ms)
 
 
 def snap_to_spans(segments: list[Segment], spans: list[tuple[float, float]]) -> list[Segment]:
@@ -910,6 +951,7 @@ class Transcribe:
             lower = replace(config, vad_threshold=config.vad_rescue_threshold, vad_rescue_threshold=None)
             second = skip.clip_spans(_speech_spans(audio, lower), context.skip_ranges)
             rescue = rescue_spans(spans, second, config.vad_min_speech_ms)
+        found_extra, extra = extra_spans(config, audio, [*spans, *rescue], context.skip_ranges)
         ctranslate2 = resolve_backend(config) == "ctranslate2"
         asr = None
         try:
@@ -923,10 +965,15 @@ class Transcribe:
             segments, batch_size = _decode_with_fallback(decode, asr, audio, spans, config)
             decode_counts = getattr(asr, "decode_counts", None)  # of the first pass only
             rescued: list[Segment] = []
+            extras: list[Segment] = []
+            decode_rescue = partial(_transcribe_ct2 if ctranslate2 else _transcribe, rescue=True)
             if rescue:  # in the same model load, from the batch size that worked
-                decode_rescue = partial(_transcribe_ct2 if ctranslate2 else _transcribe, rescue=True)
                 rescued, batch_size = _decode_with_fallback(
                     decode_rescue, asr, audio, rescue, replace(config, asr_batch_size=batch_size)
+                )
+            if extra:  # the same way, with the same rescue guards and drop rule
+                extras, batch_size = _decode_with_fallback(
+                    decode_rescue, asr, audio, extra, replace(config, asr_batch_size=batch_size)
                 )
             decode_end = time.perf_counter()
         except Exception as err:
@@ -953,4 +1000,8 @@ class Transcribe:
             rescued = _finish_rescued(rescued, rescue, config)
             segments = sorted([*segments, *rescued], key=lambda segment: segment.start)
             stats = replace(stats, rescued_spans=len(rescue), rescued_segments=len(rescued))
+        if config.vad_extra is not None:
+            extras = _finish_rescued(extras, extra, config)
+            segments = sorted([*segments, *extras], key=lambda segment: segment.start)
+            stats = replace(stats, extra_found=found_extra, extra_spans=len(extra), extra_segments=len(extras))
         return replace(context, segments=segments, asr_stats=stats)

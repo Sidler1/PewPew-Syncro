@@ -75,7 +75,10 @@ class AsrStats:
     `redecoded_spans` were decoded again by the span loop (only with `asr_redecode`); both are 0 on the other paths.
     `decode_counts` is None on ctranslate2, which does not count; a retry after out of memory starts it over.
     With the opt-in VAD rescue pass, `rescued_spans` are the extra windows it decoded and `rescued_segments` the
-    segments of them that passed its guards and the hallucination filter; all other figures are those of the first pass.
+    segments of them that passed its guards and the hallucination filter. With the opt-in extra speech pass (`vad_extra`),
+    `extra_found` are the speech spans of the second detector, `extra_spans` those of them decoded as extra windows
+    (outside the first-pass and rescue windows) and `extra_segments` the segments of them kept by the same rules.
+    All other figures are those of the first pass.
     """
 
     vad_spans: list[tuple[float, float]] = field(default_factory=list)
@@ -90,6 +93,9 @@ class AsrStats:
     decode_counts: DecodeCounts | None = None
     rescued_spans: int = 0
     rescued_segments: int = 0
+    extra_found: int = 0
+    extra_spans: int = 0
+    extra_segments: int = 0
 
 
 @dataclass
