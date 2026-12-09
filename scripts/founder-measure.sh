@@ -9,7 +9,7 @@
 # scripts/bench-separation.sh and the existing pewpew-syncro-bench / pewpew-syncro-fetch-* commands. There is no
 # measurement code in this script. It leaves out, and says so, the frozen tuning backlog, the parts on hold and the parts
 # that are done; the Ollama models it pulls are those of the presets the selected parts name.
-#   --episode FILE   the whole episode for separation-episode (and episode-merge-gap-3, which is on hold). separation-episode
+#   --episode FILE   the whole episode for separation-episode (and episode-merge-gap-3 and vad-extra-episode, which are on hold). separation-episode
 #                    runs scripts/bench-separation.sh --episode-only --episode FILE: no clip bench, unless separation-clips
 #                    is selected too, which runs once on its own without --episode.
 #   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet (the part
@@ -17,7 +17,7 @@
 #   --only IDS       run only these parts (also a done part, a backlog part or a part that is on hold)
 #   --skip IDS       leave these parts out
 #   --include-backlog  also run the frozen tuning backlog (group backlog), with the Ollama models it needs
-#   --include-hold   also run the parts that are on hold (episode-merge-gap-3)
+#   --include-hold   also run the parts that are on hold (episode-merge-gap-3, vad-extra-episode)
 #   --list           print the part ids with what they need and stop
 # A part whose input is missing is skipped with the reason. A failing part does not stop the others.
 # Every report block is saved verbatim as docs/benchmarks/bench_<mode>_<date>.md (an episode run also as .json), with home,
@@ -49,7 +49,7 @@ log() { echo "$*" >&2; }
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The part list: one line per command, fields separated by |
-#   id | group | status | needs | save | mode | command
+#   id | group | status | needs | save | mode | repeat | command
 # id     the part id of docs/benchmarks/open-measurements.md. Parts run in this order (the risky one last).
 # group  separation, regression and asr are current work; backlog is the frozen tuning backlog (only with --include-backlog
 #        or --only); hold only with --include-hold or --only.
@@ -59,6 +59,11 @@ log() { echo "$*" >&2; }
 # save   block (the report block, saved as bench_<mode>_<date>.md), block+json (also the --output JSON),
 #        none (a preparation step: pull, fetch)
 # mode   the <mode> of the file name; - for none
+# repeat  - or repeat. A command that an earlier part of the same invocation already ran (the same words once {OUT} is left out,
+#        so each part's own output file does not count) is not run again: the later part gets a copy of the earlier block (and
+#        result JSON) under its own name, inherits its status, and the summary says `reused from <part>`. `repeat` marks a
+#        deliberate repeat that always runs: the run2 of a pair (split-off-run2, split-on-run2, vad-pad-30-run2,
+#        vad-pad-200-run2) measures the run-to-run noise of the same command.
 # command  words split at spaces. A first word pewpew-* or python runs as `uv run [--extra X] ...`, other words run as they
 #        are. {OUT} is the --output file (benchmarks/results/founder-measure/<time>/<mode>.json), {EPISODE} the --episode
 #        file, {DE_SRT} the episode's de.srt and {REPORT} the markdown report file (<mode>.md next to {OUT}), both only for
@@ -76,48 +81,48 @@ log() { echo "$*" >&2; }
 #        skipped with the reason and the script goes on.
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
-  "separation-clips|separation|done|-|block|separation|scripts/bench-separation.sh"
-  "separation-clips-bandit-v2|separation|open|dbz|block|separation-bandit-v2|scripts/bench-separation.sh --separation-model bandit-v2-multi"
-  "separation-episode|separation|open|episode|block+json|separation-episode|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
-  "regression-baseline|regression|done|dbz|block|fast_best|pewpew-syncro-bench --preset fast best --output {OUT}"
-  "vad-on-off-gpu|backlog|done|dbz|none|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
-  "vad-on-off-gpu|backlog|done|dbz|block|vad-on|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output {OUT}"
-  "vad-on-off-gpu|backlog|done|dbz|block|vad-off|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --no-vad --output {OUT}"
-  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-0|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 0 --output {OUT}"
-  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-1|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 1 --output {OUT}"
-  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-30|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 30 --output {OUT}"
-  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-30-run1|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
-  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-200-run1|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
-  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-30-run2|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
-  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-200-run2|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
-  "translation-vram-gpu|backlog|done|-|none|-|ollama pull translategemma:12b"
-  "translation-vram-gpu|backlog|done|-|none|-|ollama pull qwen3:8b"
-  "translation-vram-gpu|backlog|done|-|block|translate-translategemma-12b|pewpew-syncro-bench --translate-only --translation-model translategemma:12b --output {OUT}"
-  "translation-vram-gpu|backlog|done|-|block|translate-qwen3-8b|pewpew-syncro-bench --translate-only --translation-model qwen3:8b --output {OUT}"
-  "translation-12b-quants|backlog|done|-|none|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS"
-  "translation-12b-quants|backlog|done|-|none|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M"
-  "translation-12b-quants|backlog|done|-|block|translate-12b-i1-IQ4_XS|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS --output {OUT}"
-  "translation-12b-quants|backlog|done|-|block|translate-12b-i1-Q3_K_M|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M --output {OUT}"
-  "translation-context-gpu|backlog|done|-|block|context-3-best|pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output {OUT}"
-  "translation-context-gpu|backlog|done|-|block|context-0-best|pewpew-syncro-bench --translate-only --preset best --translation-context 0 --output {OUT}"
-  "translation-context-gpu|backlog|done|-|block|context-3-fast|pewpew-syncro-bench --translate-only --preset fast --translation-context 3 --output {OUT}"
-  "translation-context-gpu|backlog|done|-|block|context-0-fast|pewpew-syncro-bench --translate-only --preset fast --translation-context 0 --output {OUT}"
-  "translation-swap|backlog|done|-|block|swap-best-4b|pewpew-syncro-bench --preset best --translation-model translategemma:4b --output {OUT}"
-  "translation-swap|backlog|done|-|block|swap-fast-9b|pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output {OUT}"
-  "asr-beams-batch1|backlog|done|-|block|beams5-batch1|pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output {OUT}"
-  "batch-spread|backlog|done|-|block|fast_best-batch2|pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output {OUT}"
-  "episode-merge-gap-3|hold|open|episode|block+json|episode-merge-gap-3|pewpew-syncro-bench --episode {EPISODE} --preset best --vad-merge-gap-s 3 --output {OUT}"
-  "asr-split-gaps-gpu|asr|open|-|block|split-off-run1|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
-  "asr-split-gaps-gpu|asr|open|-|block|split-on-run1|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
-  "asr-split-gaps-gpu|asr|open|-|block|split-off-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
-  "asr-split-gaps-gpu|asr|open|-|block|split-on-run2|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
-  "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-off|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
-  "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-on|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-rescue-threshold 0.3 --output {OUT}"
-  "vad-extra-firered-gpu|asr|open|dbz+episode|block|vad-extra-off|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
-  "vad-extra-firered-gpu|asr|open|dbz+episode|block|vad-extra-on|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
-  "vad-extra-firered-gpu|asr|open|dbz+episode|block+json|vad-extra-episode|pewpew-syncro-bench --episode {EPISODE} --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
-  "cue-events-dbz|asr|open|dbz|block|cue-events-dbz|pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta"
-  "dub-timing-episode|asr|open|episode|block|dub-timing-episode|python -m pewpew_syncro.benchmarks.dub_timing {DE_SRT} --top 10 --output {REPORT} --json {OUT}"
+  "separation-clips|separation|done|-|block|separation|-|scripts/bench-separation.sh"
+  "separation-clips-bandit-v2|separation|open|dbz|block|separation-bandit-v2|-|scripts/bench-separation.sh --separation-model bandit-v2-multi"
+  "separation-episode|separation|open|episode|block+json|separation-episode|-|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
+  "regression-baseline|regression|done|dbz|block|fast_best|-|pewpew-syncro-bench --preset fast best --output {OUT}"
+  "vad-on-off-gpu|backlog|done|dbz|none|-|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
+  "vad-on-off-gpu|backlog|done|dbz|block|vad-on|-|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output {OUT}"
+  "vad-on-off-gpu|backlog|done|dbz|block|vad-off|-|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --no-vad --output {OUT}"
+  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-0|-|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 0 --output {OUT}"
+  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-1|-|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 1 --output {OUT}"
+  "vad-merge-gap-gpu|backlog|done|dbz|block|vad-merge-gap-30|-|pewpew-syncro-bench --asr-only --preset best --vad-merge-gap-s 30 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-30-run1|-|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-200-run1|-|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-30-run2|repeat|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 30 --output {OUT}"
+  "vad-pad-gpu|backlog|done|dbz|block|vad-pad-200-run2|repeat|pewpew-syncro-bench --asr-only --preset fast best --vad-pad-ms 200 --output {OUT}"
+  "translation-vram-gpu|backlog|done|-|none|-|-|ollama pull translategemma:12b"
+  "translation-vram-gpu|backlog|done|-|none|-|-|ollama pull qwen3:8b"
+  "translation-vram-gpu|backlog|done|-|block|translate-translategemma-12b|-|pewpew-syncro-bench --translate-only --translation-model translategemma:12b --output {OUT}"
+  "translation-vram-gpu|backlog|done|-|block|translate-qwen3-8b|-|pewpew-syncro-bench --translate-only --translation-model qwen3:8b --output {OUT}"
+  "translation-12b-quants|backlog|done|-|none|-|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS"
+  "translation-12b-quants|backlog|done|-|none|-|-|ollama pull hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M"
+  "translation-12b-quants|backlog|done|-|block|translate-12b-i1-IQ4_XS|-|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-IQ4_XS --output {OUT}"
+  "translation-12b-quants|backlog|done|-|block|translate-12b-i1-Q3_K_M|-|pewpew-syncro-bench --translate-only --translation-model hf.co/mradermacher/translategemma-12b-it-i1-GGUF:i1-Q3_K_M --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-3-best|-|pewpew-syncro-bench --translate-only --preset best --translation-context 3 --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-0-best|-|pewpew-syncro-bench --translate-only --preset best --translation-context 0 --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-3-fast|-|pewpew-syncro-bench --translate-only --preset fast --translation-context 3 --output {OUT}"
+  "translation-context-gpu|backlog|done|-|block|context-0-fast|-|pewpew-syncro-bench --translate-only --preset fast --translation-context 0 --output {OUT}"
+  "translation-swap|backlog|done|-|block|swap-best-4b|-|pewpew-syncro-bench --preset best --translation-model translategemma:4b --output {OUT}"
+  "translation-swap|backlog|done|-|block|swap-fast-9b|-|pewpew-syncro-bench --preset fast --translation-model qwen3.5:9b --output {OUT}"
+  "asr-beams-batch1|backlog|done|-|block|beams5-batch1|-|pewpew-syncro-bench --preset best --asr-beams 5 --asr-batch-size 1 --output {OUT}"
+  "batch-spread|backlog|done|-|block|fast_best-batch2|-|pewpew-syncro-bench --preset fast best --asr-batch-size 2 --output {OUT}"
+  "episode-merge-gap-3|hold|open|episode|block+json|episode-merge-gap-3|-|pewpew-syncro-bench --episode {EPISODE} --preset best --vad-merge-gap-s 3 --output {OUT}"
+  "vad-extra-episode|hold|open|episode|block+json|vad-extra-episode|-|pewpew-syncro-bench --episode {EPISODE} --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-off-run1|-|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-on-run1|-|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-off-run2|repeat|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "asr-split-gaps-gpu|asr|open|-|block|split-on-run2|repeat|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --asr-split-at-gaps --output {OUT}"
+  "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-off|-|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "vad-rescue-gpu|asr|open|dbz|block|vad-rescue-on|-|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-rescue-threshold 0.3 --output {OUT}"
+  "vad-extra-firered-gpu|asr|open|dbz|block|vad-extra-off|-|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --output {OUT}"
+  "vad-extra-firered-gpu|asr|open|dbz|block|vad-extra-on|-|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
+  "cue-events-dbz|asr|open|dbz|block|cue-events-dbz|-|pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta"
+  "dub-timing-episode|asr|open|episode|block|dub-timing-episode|-|python -m pewpew_syncro.benchmarks.dub_timing {DE_SRT} --top 10 --output {REPORT} --json {OUT}"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
@@ -263,7 +268,7 @@ part_models() { # part_models ID : the Ollama models of the presets that the tra
   local id="$1" line lid save cmd token collecting
   local tokens=() presets=()
   for line in "${PART_TABLE[@]}"; do
-    IFS='|' read -r lid _ _ _ save _ cmd <<<"$line"
+    IFS='|' read -r lid _ _ _ save _ _ cmd <<<"$line"
     [[ "$lid" == "$id" && "$save" != none ]] || continue
     read -ra tokens <<<"$cmd"
     presets=()
@@ -472,7 +477,7 @@ else
     setup_failures+=("ollama pull: ollama is not installed or not on the PATH")
     log "ollama is not on the PATH: the parts that translate will fail"
   fi
-  for firered_part in vad-extra-firered-gpu cue-events-dbz; do # both need the FireRedVAD weights; fetched once
+  for firered_part in vad-extra-firered-gpu vad-extra-episode cue-events-dbz; do # both need the FireRedVAD weights; fetched once
     if selected "$firered_part" && [[ -z "$(missing_input "$firered_part")" ]]; then
       log "== Setup (for the part $firered_part) FireRedVAD weights (2.4 MB)"
       setup_step fetch-firered pewpew-syncro-fetch-models --cue-events --only-cue-events
@@ -538,6 +543,12 @@ build_words() { # build_words COMMAND OUTFILE : words of the command in the arra
   done
 }
 
+# The commands this invocation has run, to run none twice: the key is the command words with the {OUT} file left out.
+seen_keys=()
+seen_part=()
+seen_mode=()
+seen_status=()
+seen_error=()
 episode_results=() # the result JSONs of the episode parts of this run that succeeded, for dub-timing-episode
 de_srt=""
 de_srt_reason=""
@@ -548,7 +559,7 @@ find_episode_srt() { # find_episode_srt : sets de_srt to the episode's de.srt ne
   name="$(basename "$episode")"
   name="${name%.*}"
   if [[ "${#episode_results[@]}" -eq 0 ]]; then
-    de_srt_reason="no episode part of this run succeeded, so there is no episode de.srt (separation-episode or vad-extra-firered-gpu must run and succeed first)"
+    de_srt_reason="no episode part of this run succeeded, so there is no episode de.srt (separation-episode, or an episode part on hold such as vad-extra-episode, must run and succeed first)"
     return
   fi
   for json in "${episode_results[@]}"; do
@@ -562,8 +573,23 @@ find_episode_srt() { # find_episode_srt : sets de_srt to the episode's de.srt ne
   de_srt_reason="$(printf '%s' "no $name.de.srt in ${episode_results[0]%.json}-best/ (the episode run wrote none)" | sed -f "$redact_script")"
 }
 
+command_key() { # command_key OUTFILE : the words of the command with the {OUT} and {REPORT} files replaced by fixed tokens
+  local key="${words[*]}" out_token='{OUT}' report_token='{REPORT}'
+  key="${key//"${1%.json}.md"/"$report_token"}"
+  printf '%s' "${key//"$1"/"$out_token"}"
+}
+seen_index() { # seen_index KEY : prints the index of the first run of that command, nothing when it was not run yet
+  local i
+  for i in "${!seen_keys[@]}"; do
+    if [[ "${seen_keys[i]}" == "$1" ]]; then
+      echo "$i"
+      return
+    fi
+  done
+}
+
 run_part() { # run_part ID
-  local id="$1" line lid needs save mode cmd part_failed=0 part_error="" runs=0 ok_runs=0 prepared=1 skip_reason=""
+  local id="$1" line lid needs save mode repeat cmd part_failed=0 reuse_text="" part_error="" runs=0 ok_runs=0 prepared=1 skip_reason=""
   local first_code="" first_last=""
   skip_reason="$(missing_input "$id")"
   if [[ -n "$skip_reason" ]]; then
@@ -578,7 +604,7 @@ run_part() { # run_part ID
     fi
   fi
   for line in "${PART_TABLE[@]}"; do
-    IFS='|' read -r lid _ _ needs save mode cmd <<<"$line"
+    IFS='|' read -r lid _ _ needs save mode repeat cmd <<<"$line"
     [[ "$lid" == "$id" ]] || continue
     if [[ "$prepared" == 0 ]]; then
       continue # a preparation step of this part failed: its measurements cannot run
@@ -597,39 +623,60 @@ run_part() { # run_part ID
       continue
     fi
     runs=$((runs + 1))
-    if [[ "$id" == cue-events-dbz || "$id" == dub-timing-episode ]]; then # CPU only: no GPU is visible to it
-      CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" run_command "$mode" "${words[@]}"
+    local block_file="$out_dir/$mode.block" json_file="" key seen=""
+    key="$(command_key "$out_file")"
+    [[ "$repeat" == repeat ]] || seen="$(seen_index "$key")"
+    if [[ -n "$seen" ]]; then
+      # The same command was already run in this invocation: not run again. This part gets a copy of that block (and result
+      # JSON) under its own name and the status of that run; save_block below redacts the copy like any block.
+      reuse_text+=", reused from ${seen_part[seen]} (${seen_mode[seen]})"
+      log "== $mode: the same command as ${seen_mode[seen]} of ${seen_part[seen]}, not run again (its block and status are reused)"
+      cp "$out_dir/${seen_mode[seen]}.block" "$block_file" 2>/dev/null || : >"$block_file"
+      [[ "$save" != block+json ]] || cp "$out_dir/${seen_mode[seen]}.json" "$out_file" 2>/dev/null || :
+      [[ "$save" != block+json ]] || json_file="$out_file"
+      run_status="${seen_status[seen]}"
+      run_error="${seen_error[seen]}"
     else
-      run_command "$mode" "${words[@]}"
-    fi
-    local block_file="$out_dir/$mode.block" json_file=""
-    if [[ "$id" == cue-events-dbz ]]; then
-      cp "$run_out" "$block_file" # the whole stdout is the markdown table; notes go to stderr
-    elif [[ "$id" == dub-timing-episode ]]; then
-      cp "${out_file%.json}.md" "$block_file" 2>/dev/null || : >"$block_file" # the report file of --output
-    elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode ]]; then
-      # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
-      local saved_as
-      saved_as="$(sed -n 's/^The block is also saved as //p' "$run_out" | head -n 1)"
-      if [[ -n "$saved_as" && -f "$saved_as" ]]; then cp "$saved_as" "$block_file"; else marked_block "$run_out" >"$block_file"; fi
-      if grep -q 'Result JSON: .*episode\.json' "$run_out"; then
-        json_file="$(sed -n 's/^ *Result JSON: \(.*episode\.json\)$/\1/p' "$run_out" | head -n 1)"
+      if [[ "$id" == cue-events-dbz || "$id" == dub-timing-episode ]]; then # CPU only: no GPU is visible to it
+        CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" run_command "$mode" "${words[@]}"
+      else
+        run_command "$mode" "${words[@]}"
       fi
-      # The result JSONs of this run, for the listening sheet (a clip run prints `Result JSON: .../result.json`, an
-      # --episode-only run only the episode one).
-      local clips_json
-      clips_json="$(sed -n 's/^Result JSON: \(.*result\.json\)$/\1/p' "$run_out" | head -n 1)"
-      [[ -z "$clips_json" || ! -f "$clips_json" ]] || sheet_inputs+=("$clips_json")
-      [[ -z "$json_file" || ! -f "$json_file" ]] || sheet_inputs+=("$json_file")
-    else
-      marked_block "$run_out" >"$block_file"
-      [[ "$save" == block+json ]] && json_file="$out_file"
+      if [[ "$id" == cue-events-dbz ]]; then
+        cp "$run_out" "$block_file" # the whole stdout is the markdown table; notes go to stderr
+      elif [[ "$id" == dub-timing-episode ]]; then
+        cp "${out_file%.json}.md" "$block_file" 2>/dev/null || : >"$block_file" # the report file of --output
+      elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode ]]; then
+        # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
+        local saved_as
+        saved_as="$(sed -n 's/^The block is also saved as //p' "$run_out" | head -n 1)"
+        if [[ -n "$saved_as" && -f "$saved_as" ]]; then cp "$saved_as" "$block_file"; else marked_block "$run_out" >"$block_file"; fi
+        if grep -q 'Result JSON: .*episode\.json' "$run_out"; then
+          json_file="$(sed -n 's/^ *Result JSON: \(.*episode\.json\)$/\1/p' "$run_out" | head -n 1)"
+        fi
+        # The result JSONs of this run, for the listening sheet (a clip run prints `Result JSON: .../result.json`, an
+        # --episode-only run only the episode one).
+        local clips_json
+        clips_json="$(sed -n 's/^Result JSON: \(.*result\.json\)$/\1/p' "$run_out" | head -n 1)"
+        [[ -z "$clips_json" || ! -f "$clips_json" ]] || sheet_inputs+=("$clips_json")
+        [[ -z "$json_file" || ! -f "$json_file" ]] || sheet_inputs+=("$json_file")
+      else
+        marked_block "$run_out" >"$block_file"
+        [[ "$save" == block+json ]] && json_file="$out_file"
+      fi
     fi
     if save_block "$mode" "$block_file" "$json_file"; then
       [[ -z "$save_note" ]] || log "note: $save_note"
     elif [[ "$run_status" -eq 0 ]]; then
       run_status=1 # exit 0 without a report block is not a measurement
       run_error="$save_note"
+    fi
+    if [[ -z "$seen" ]]; then # a command that ran is remembered; a later part with the same words reuses it
+      seen_keys+=("$key")
+      seen_part+=("$id")
+      seen_mode+=("$mode")
+      seen_status+=("$run_status")
+      seen_error+=("$run_error")
     fi
     if [[ "$run_status" -ne 0 ]]; then
       part_failed=1
@@ -640,21 +687,21 @@ run_part() { # run_part ID
       fi
     else
       ok_runs=$((ok_runs + 1))
-      if [[ "$needs" == *episode* && "$save" == block+json && -n "$json_file" && -f "$json_file" ]]; then
+      if [[ -z "$seen" && "$needs" == *episode* && "$save" == block+json && -n "$json_file" && -f "$json_file" ]]; then
         episode_results+=("$json_file") # an episode run that succeeded: dub-timing-episode reads its de.srt
       fi
     fi
   done
   if [[ "$part_failed" == 1 && "$prepared" == 0 ]]; then
-    set_result "$id" failed "$part_error (preparation failed; $ok_runs of its runs ran ok)" "$first_code" "$first_last"
+    set_result "$id" failed "$part_error (preparation failed; $ok_runs of its runs ran ok)$reuse_text" "$first_code" "$first_last"
   elif [[ "$part_failed" == 1 ]]; then
-    set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)" "$first_code" "$first_last"
+    set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)$reuse_text" "$first_code" "$first_last"
   elif [[ "$id" == cue-events-dbz ]]; then
-    set_result "$id" ok "1 run, the table is kept as $save_name.md"
+    set_result "$id" ok "1 run, the table is kept as $save_name.md$reuse_text"
   elif [[ "$id" == dub-timing-episode ]]; then
-    set_result "$id" ok "1 run on $de_srt, the report is kept as $save_name.md"
+    set_result "$id" ok "1 run on $de_srt, the report is kept as $save_name.md$reuse_text"
   else
-    set_result "$id" ok "$runs run$([[ "$runs" -eq 1 ]] || echo s)"
+    set_result "$id" ok "$runs run$([[ "$runs" -eq 1 ]] || echo s)$reuse_text"
   fi
 }
 
