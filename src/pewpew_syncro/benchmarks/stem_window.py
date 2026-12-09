@@ -1,0 +1,193 @@
+"""Per-stem check of the voice separation on one short window of each clip, on the CPU (no GPU, no pipeline step).
+
+For each clip the window of `--window-seconds` that holds the most cue time is cut from the clip's Japanese track, the
+separation worker (BandIt Plus unless `--separation-model` says otherwise) separates it with `--cpu --stems-dir`, and each of
+the three stems (speech, music, effects) is scored inside the window's cues: RMS relative to the mix (dB) and the share of
+the cue time in which the Silero judge finds speech. The mix gets the same Silero share as a reference.
+
+    uv run python -m pewpew_syncro.benchmarks.stem_window --clips <name> [<name> ...] --out benchmarks/results/stem-window
+
+The judge, its settings and the metrics are those of `separation_metrics` (the separation bench and `mix_speech`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from pewpew_syncro.benchmarks import separation_metrics
+from pewpew_syncro.benchmarks.bench import find_clips
+from pewpew_syncro.benchmarks.fetch import CLIPS_DIR, DEFAULT_DEST
+from pewpew_syncro.benchmarks.report_common import display_path, format_table
+from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_MODELS
+from pewpew_syncro.separation import WORKER_MODULE, env_python, model_dir
+from pewpew_syncro.separation_worker import extract_track
+from pewpew_syncro.tools import check_ffmpeg
+
+Interval = tuple[float, float]
+WINDOW_SECONDS = 30.0
+STEMS = ("speech", "music", "effects")
+
+
+def densest_window(cues: Sequence[Interval], duration: float, length: float = WINDOW_SECONDS) -> Interval:
+    """The window (start, end) of `length` seconds inside [0, duration] that holds the most cue time.
+
+    The cues are merged first, so overlapping cues count once. The best start is always a cue start or one `length`
+    before a cue end (or an edge of the clip); among equal windows the earliest wins. A clip shorter than `length` gives
+    the whole clip. The bounds are rounded to milliseconds.
+    """
+    merged = separation_metrics.merge_intervals(cues, duration)
+    if duration <= length:
+        return 0.0, round(duration, 3)
+    last_start = duration - length
+    candidates = {0.0, last_start}
+    for start, end in merged:
+        candidates.update((start, end - length))
+    best_start, best_time = 0.0, -1.0
+    for start in sorted(min(max(c, 0.0), last_start) for c in candidates):
+        covered = sum(max(0.0, min(end, start + length) - max(begin, start)) for begin, end in merged)
+        if covered > best_time + 1e-9:
+            best_start, best_time = start, covered
+    start = round(best_start, 3)
+    return start, round(start + length, 3)
+
+
+def cues_in_window(cues: Sequence[Interval], start: float, end: float) -> list[Interval]:
+    """The cues clipped to [start, end] and moved so that the window starts at 0 (what the window's stems are timed in)."""
+    clipped = separation_metrics.merge_intervals(cues, float("inf"))
+    inside = [(max(a, start) - start, min(b, end) - start) for a, b in clipped if b > start and a < end]
+    return separation_metrics.merge_intervals(inside, end - start)
+
+
+def stem_row(stem: Any, mix: Any, rate: int, cues: Sequence[Interval]) -> dict[str, float | None]:
+    """RMS of a stem inside the cues relative to the mix (dB) and the Silero speech share of the cue time in that stem."""
+    return {
+        "rms_in_cues_db": separation_metrics.rms_ratio_db(stem, mix, rate, cues),
+        "silero_share": separation_metrics.voice_leakage(stem, rate, cues, vad=separation_metrics.silero_speech_spans),
+    }
+
+
+def window_row(stems: dict[str, Any], mix: Any, rate: int, cues: Sequence[Interval]) -> dict[str, Any]:
+    """The rows of the three stems and the mix's own Silero share, of one window with its cues."""
+    return {
+        "cues": len(cues),
+        "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
+        "mix_silero_share": separation_metrics.mix_speech_in_cues(mix, rate, cues),
+        "stems": {name: stem_row(stems[name], mix, rate, cues) for name in STEMS},
+    }
+
+
+def worker_command(
+    python: Path, source: Path, ffmpeg: str, folder: Path, outputs: Path, model: str = DEFAULT_SEPARATION_MODEL
+) -> list[str]:
+    """The worker's command line: CPU only, the speech stem to `outputs`, the raw music and effects stems to `outputs/stems`."""
+    return [
+        str(python), "-m", WORKER_MODULE, str(source), "--language", "ja", "--ffmpeg", ffmpeg, "--model-dir", str(folder),
+        "--voice-out", str(outputs / "speech.wav"), "--background-out", str(outputs / "background.wav"), "--cpu",
+        *([] if model == DEFAULT_SEPARATION_MODEL else ["--separation-model", model]),
+        "--stems-dir", str(outputs / "stems"),
+    ]
+
+
+def worker_stats(stdout: str) -> dict[str, Any]:
+    """The JSON line the worker prints last; ValueError when there is none, TypeError when it is not an object."""
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    try:
+        stats = json.loads(lines[-1])
+    except (IndexError, json.JSONDecodeError) as err:
+        raise ValueError("the worker printed no stats line") from err
+    if not isinstance(stats, dict):
+        raise TypeError("the worker's last line is not a JSON object")
+    return stats
+
+
+def render(rows: dict[str, dict[str, Any]]) -> str:
+    """Per clip and stem the RMS and share, with the mix's share and the window bounds; then the rows as one JSON line."""
+
+    def cell(value: float | None, digits: int = 3) -> str:
+        return "n/a" if value is None else f"{value:.{digits}f}"
+
+    table = []
+    for name, row in rows.items():
+        for stem in STEMS:
+            values = row["stems"][stem]
+            table.append([
+                name, f"{row['window_start_s']:.1f}-{row['window_end_s']:.1f}", str(row["cues"]), f"{row['cue_seconds']:.1f}", stem,
+                cell(values["rms_in_cues_db"], 1), cell(values["silero_share"]), cell(row["mix_silero_share"]),
+            ])
+    text = format_table(["clip", "window s", "cues", "cue s", "stem", "RMS dB", "silero", "mix silero"], table)
+    note = "RMS dB: stem RMS in the cues relative to the mix RMS there; silero: share of the cue time with speech by the Silero judge"
+    return "\n".join([text, "", note, json.dumps(rows, ensure_ascii=False, separators=(",", ":"))]) + "\n"
+
+
+def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ffmpeg: str, model: str) -> dict[str, Any]:
+    """Cut the densest window of `clip`, separate it on the CPU and score the three stems; the files go to `out/<clip>`."""
+    import soundfile
+
+    outputs = out / clip.name
+    outputs.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="pewpew-stem-window-") as scratch:
+        track = Path(scratch) / "track.wav"
+        extract_track(ffmpeg, clip.video, track, "ja")
+        info = soundfile.info(str(track))
+        cues = separation_metrics.merge_intervals(((cue.start, cue.end) for cue in clip.ja), info.duration)
+        start, end = densest_window(cues, info.duration, length)
+        rate = info.samplerate
+        mix, _ = soundfile.read(str(track), start=round(start * rate), stop=round(end * rate), dtype="float32", always_2d=True)
+    window = outputs / "window.wav"
+    soundfile.write(str(window), mix, rate, subtype="PCM_16")
+    mix, _ = soundfile.read(str(window), dtype="float32", always_2d=True)  # what the worker reads, so mix and stems line up
+    result = subprocess.run(
+        worker_command(python, window, ffmpeg, folder, outputs, model), check=False, capture_output=True, text=True, errors="replace"
+    )
+    (outputs / "worker.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    if result.returncode != 0:
+        raise RuntimeError(f"the separation worker failed with exit code {result.returncode} ({display_path(outputs / 'worker.log')})")
+    stats = worker_stats(result.stdout)
+    stems = {}
+    for name, path in (("speech", outputs / "speech.wav"), ("music", outputs / "stems" / "music.wav"), ("effects", outputs / "stems" / "effects.wav")):
+        stems[name], stem_rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+        if stem_rate != rate:
+            raise RuntimeError(f"the {name} stem has {stem_rate} Hz, the window {rate} Hz")
+    window_cues = cues_in_window(cues, start, end)
+    return {
+        "window_start_s": start, "window_end_s": end,
+        **window_row(stems, mix, rate, window_cues),
+        "worker": {key: stats.get(key) for key in ("wall_seconds", "extract_seconds", "model_seconds", "mix_seconds", "peak_rss_gib")},
+        "outputs": display_path(outputs),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Per-stem RMS and Silero share of the separation on the densest window of each clip (CPU only).")
+    parser.add_argument("--media", type=Path, default=DEFAULT_DEST, help="folder of the fetched clips (default: %(default)s)")
+    parser.add_argument("--clips", nargs="+", metavar="NAME", help="only these clips")
+    parser.add_argument("--window-seconds", type=float, default=WINDOW_SECONDS, help="length of the window (default: %(default)s)")
+    parser.add_argument("--out", type=Path, required=True, help="folder for the windows, stems and worker logs (git-ignored benchmarks/results/...)")
+    parser.add_argument("--separation-model", choices=SEPARATION_MODELS, default=DEFAULT_SEPARATION_MODEL)
+    args = parser.parse_args(argv)
+    if args.window_seconds <= 0:
+        parser.error("--window-seconds must be positive")
+    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, asr_only=True)  # only ja.srt is needed
+    for name, why in skipped.items():
+        print(f"Note: {name}: skipped, {why}", file=sys.stderr)
+    ffmpeg = check_ffmpeg()
+    rows: dict[str, dict[str, Any]] = {}
+    for clip in clips:
+        print(f"stem window: {clip.name}", file=sys.stderr, flush=True)
+        rows[clip.name] = run_clip(clip, args.window_seconds, args.out, env_python(), model_dir(args.separation_model), ffmpeg, args.separation_model)
+    if not rows:
+        print("No clip was measured.", file=sys.stderr)
+        return 1
+    print(render(rows), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
