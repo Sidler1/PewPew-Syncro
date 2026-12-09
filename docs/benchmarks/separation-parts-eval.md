@@ -1,6 +1,6 @@
 # Evaluation: part-wise voice separation on the RX 9070
 
-What the founder's run of `scripts/founder-measure.sh` (2026-12-07, commit 31c6130) says about the part-wise voice separation (BandIt Plus, parts of 300 s with 5 s overlap, [usage.md](../usage.md#voice-separation)). Only the committed result files were used; nothing was measured, estimated or edited. A value that the files do not hold is marked **absent**.
+What the founder's run of `scripts/founder-measure.sh` (2026-12-07, commit 31c6130) says about the part-wise voice separation (BandIt Plus, parts of 300 s with 5 s overlap, [usage.md](../usage.md#voice-separation)). Sections 1 to 5 use only the committed result files; nothing in them was measured, estimated or edited, and a value that the files do not hold is marked **absent**. Section 6 is the exception: a CPU measurement made for this page.
 
 Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-report-blocks)):
 
@@ -17,6 +17,7 @@ Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-
 | Seams | Measured with parts of 45 s and 5 s overlap, not 300 s: 19 seams, largest sample difference 0.3497, metrics unchanged within 0.8 dB. 300 s with 5 s overlap is **neither confirmed nor refuted**; the numbers do not point to a longer overlap, and the one large value needs listening (section 3) |
 | Failures | Separation: the episode part is missing; the cause is not in the files. Same run, outside separation: `split-on-run1` and `split-on-run2` crashed (section 4; fixed since commit `9d6884e`) |
 | Listening verdict | **Pending** (section 5) |
+| Which stem holds the speech (CPU, 30 s windows, 5 public clips) | On 4 of 5 clips the `effects` stem, not `speech`, holds most of the speech the Silero judge hears in the cues; only `mr-thank-you-1936` has it in `speech` ([section 6](#6-per-stem-check-on-30-s-windows-cpu)) |
 
 ## 1. Stability: runtime, peak VRAM, peak RAM
 
@@ -116,3 +117,66 @@ The other 25 blocks of the run, the separation block among them, have `status: o
 | Seam audible at 82.5 s of `dbz-goku-vs-vegeta` and `mr-thank-you-1936` | pending, excerpt missing |
 | Voice removed, music and effects kept (background excerpts) | pending |
 | Background track of an episode | pending, no episode run |
+
+## 6. Per-stem check on 30 s windows (CPU)
+
+Question: the background stem is `music` plus `effects` ([usage.md](../usage.md#voice-separation)); the clip table of section 2 shows that it keeps the speech the judge hears in the mix. Which of the three BandIt Plus stems holds that speech? This is measured on the CPU on a short window of each of the five public clips, with the stems written one by one (`--stems-dir` of the separation worker). It is not a GPU run, no founder run was needed, and nothing in the pipeline or its defaults changed. `dbz-goku-vs-vegeta` is local-only and not part of it.
+
+**Ran on:** commit `16c176b` (the analysis module `src/pewpew_syncro/benchmarks/stem_window.py`; the commit that adds this section changes no code). BandIt Plus weights `model_bandit_plus_dnr_sdr_11.47.chpt` from the model cache (`<cache>/pewpew-syncro/bandit-plus`; no download was needed), separation environment `.venv-separation` with torch 2.11.0+cpu, `--cpu`, parts of 300 s (so every 30 s window is one part, no seam).
+
+**Window rule.** The window is 30 s long and lies inside the clip. It is the one with the most cue time: the cues of the clip's `ja.srt` are merged (overlaps count once), and the window start is tried at every cue start, at every cue end minus 30 s and at both clip edges; the window with the largest cue time wins, the earliest one on a tie (`densest_window`, checked against a 0.02 s grid search on the five clips, which found nothing larger). The window is cut from the same 44.1 kHz stereo track the separation step extracts (`extract_track`, Japanese track, aligned with the video), written as 16-bit WAV and separated; the cues are clipped to the window and moved to start at 0.
+
+**Metrics** (the helpers of the separation bench, [bench.md](bench.md#separation-quality); nothing new in the definitions): *RMS in cues* is the RMS of the stem inside the window's cues relative to the RMS of the mix there, in dB (0 dB = as loud as the mix; -100 dB and lower = silent). *Silero share* is the share of the cue time in which the Silero judge, with the settings of `voice_leakage`, finds speech in that stem; the *mix* column is the same judge on the window's mix (`mix_speech_in_cues` of the window). The shares of the three stems are separate judge runs on separate signals: they do not add up to the mix share, and a stem can have speech at the same time as another.
+
+**Commands** (repository root; `uv run` is the project's way and does the same as the environment's own Python that was used here, because `uv` was not on this machine's path; the home and cache prefixes are left out):
+
+```bash
+uv run pewpew-syncro-fetch-clips --only humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936
+for clip in humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936; do
+  uv run python -m pewpew_syncro.benchmarks.stem_window --clips "$clip" --out benchmarks/results/stem-window
+done
+```
+
+Each call runs the worker as `python -m pewpew_syncro.separation_worker <window.wav> --language ja --ffmpeg ffmpeg --model-dir <cache>/pewpew-syncro/bandit-plus --voice-out <out>/<clip>/speech.wav --background-out <out>/<clip>/background.wav --cpu --stems-dir <out>/<clip>/stems`, then scores `speech.wav`, `stems/music.wav` and `stems/effects.wav`. The windows, stems, worker logs and the result JSON line are in the git-ignored `benchmarks/results/` and are not committed.
+
+**Windows and runtime** (CPU, the five clips one after the other with nothing else of mine running; the host is shared and its load average was about 14 at the start, so the seconds are indicative):
+
+| Clip | Window (s) | Cues | Cue seconds | Worker wall (s) | Model (s) | Peak RAM (GiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 0.000 to 30.000 | 10 | 22.50 | 259.4 | 259.2 | 1.77 |
+| mr-thank-you-1936 | 0.000 to 30.000 | 9 | 19.69 | 258.4 | 258.3 | 1.80 |
+| priest-of-darkness-fight-1936 | 116.920 to 146.920 | 3 | 13.16 | 255.9 | 255.7 | 1.77 |
+| sisters-gion-1936 | 44.200 to 74.200 | 12 | 23.80 | 259.8 | 259.6 | 1.76 |
+| sisters-gion-quiet-1936 | 27.200 to 57.200 | 8 | 19.65 | 257.3 | 257.1 | 1.79 |
+
+The CPU separates 30 s of audio in 256 to 260 s (about 8.6 times slower than real time; 1290.8 s for the five windows); a 24-minute episode would take about 3.4 hours by simple scaling (not measured). The figures above are from runs with nothing else of mine running. A first run of `humanity-balloons-1937` made while the host was busier took 322 s with the same metrics, and runs that overlapped each other were slower still, so a runtime of this kind depends on the load of the machine.
+
+**Per-stem table** (RMS in cues relative to the mix, in dB, and Silero share of the cue time; the metrics were the same in every run of a clip):
+
+| Clip | Stem | RMS in cues rel. mix (dB) | Silero share in cues | Mix Silero share (same window) |
+| --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | speech | -4.1 | 0.467 | 0.827 |
+| | music | -7.8 | 0.384 | |
+| | effects | -6.1 | 0.676 | |
+| mr-thank-you-1936 | speech | -1.7 | 0.786 | 0.822 |
+| | music | -7.1 | 0.050 | |
+| | effects | -13.7 | 0.000 | |
+| priest-of-darkness-fight-1936 | speech | -48.0 | 0.030 | 0.122 |
+| | music | -101.6 | 0.000 | |
+| | effects | -0.0 | 0.114 | |
+| sisters-gion-1936 | speech | -5.8 | 0.312 | 0.953 |
+| | music | -5.5 | 0.574 | |
+| | effects | -6.7 | 0.716 | |
+| sisters-gion-quiet-1936 | speech | -103.1 | 0.000 | 0.839 |
+| | music | -32.1 | 0.056 | |
+| | effects | -0.1 | 0.839 | |
+
+**Reading** (what the numbers show; whether the speech is audible is a listening question, and the judge may also fire on the noise of 1930s films, [section 2](#2-quality-per-clip)):
+
+- **Yes: a stem other than `speech` holds most of the speech on 4 of 5 clips, and it is `effects`.** Its Silero share is 0.68 against 0.83 of the mix on `humanity-balloons-1937` (82 % of what the mix has), 0.11 against 0.12 on `priest-of-darkness-fight-1936` (94 %), 0.72 against 0.95 on `sisters-gion-1936` (75 %) and 0.84 against 0.84 on `sisters-gion-quiet-1936` (all of it). In both of the last two the `speech` stem has less: 0.31 (33 % of the mix share) on `sisters-gion-1936` and 0.00 on the quiet one.
+- **Two clips show the extreme.** On `sisters-gion-quiet-1936` the `speech` stem is silent in the cues (-103 dB) and the `effects` stem is as loud as the mix (-0.1 dB). On `priest-of-darkness-fight-1936` the `speech` stem is 48 dB below the mix and `effects` is at -0.0 dB, while `music` is silent (-102 dB). The stem called `effects` carries the whole signal here.
+- **`music` is second on `sisters-gion-1936`** (0.574, 60 % of the mix share, against 0.312 for `speech`). On `humanity-balloons-1937` it has 0.384; elsewhere it has next to none (0.000 to 0.056).
+- **`mr-thank-you-1936` is the exception:** `speech` has 0.786 (96 % of the mix's 0.822) at -1.7 dB, `music` 0.050 and `effects` 0.000. There the voice is in the stem that is called speech.
+- **`humanity-balloons-1937` is mixed:** `speech` has 0.467 (56 % of the mix share), `effects` has more (0.676), and the two overlap, so the same cue time is counted in both.
+- **Fits section 2.** The GPU run found that the background (music plus effects) keeps 96 to 100 % of the mix's speech share on the five clips; here the stem that carries it in most clips is `effects`. The stem names are not swapped in the worker: `STEM_NAMES` matches the stem order of msst 0.1.0 for BandIt Plus (task 965a0894, verify-only), so what the table shows is where the model puts the sound, not a labelling error of the worker.
+- **Limits.** One window of 30 s per clip (3 to 12 cues, 13 to 24 cue seconds), one model run each, one device. The shares are of Silero's judgement, not of audible speech. It does not decide how the stems are to be used: the mapping of the stems to voice and background is left to a later task.
