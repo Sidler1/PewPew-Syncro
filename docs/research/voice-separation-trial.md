@@ -380,7 +380,7 @@ Next:
 
 ## Bandit v2 `multi`: feasibility and licence
 
-Checked on 2026-12-07 on the CPU, without a GPU, a bench or a founder run, as the preparation for the measurement named in [state-of-the-art.md](state-of-the-art.md). No app code was changed.
+Checked on 2026-12-07 on the CPU, without a GPU, a bench or a founder run, as the preparation for the measurement named in [state-of-the-art.md](state-of-the-art.md). No app code was changed. The model is still not measured on the GPU; a later CPU check of where it puts the speech on 30 s windows of the five public clips is in [separation-parts-eval.md, section 8](../benchmarks/separation-parts-eval.md#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu).
 
 **Premise.** The app has no Bandit v2 support: a search of `src/`, `scripts/` and `tests/` for `bandit v2`, `bandit_v2`, `bandit-v2` and `banditv2` finds nothing. The only places are research text in `docs/research/`. The worker loads BandIt Plus only: `separation_worker.py:107-115` calls `msst.Separator(..., model_type="bandit")`, and `separation.py:31-37` names the BandIt Plus release, checkpoint, config and SHA-256.
 
