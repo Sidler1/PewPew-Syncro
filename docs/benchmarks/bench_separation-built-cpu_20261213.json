@@ -1,0 +1,104 @@
+{
+  "timestamp": "2026-12-13T11:16:00+00:00",
+  "mode": "separation",
+  "settings": {
+    "separation_extra": "cpu",
+    "language": "ja",
+    "part_seconds": 300.0,
+    "overlap_seconds": 5.0,
+    "excerpt_seconds": 20.0
+  },
+  "system": {
+    "commit": "1b8da2e-dirty",
+    "modified": "docs/benchmarks/open-measurements.md, scripts/founder-measure.sh",
+    "date": "2026-12-13T12:24:06+01:00",
+    "gpu": "unknown",
+    "vram_total": "unknown",
+    "torch": "2.15.0+cu132",
+    "torch_hip": "none",
+    "torch_cuda": "13.2",
+    "rocm": "10.2.0",
+    "env": "none",
+    "cpu_model": "Intel(R) Core(TM) i5-14600KF",
+    "cpu_cores": "14 physical / 20 logical",
+    "ram_total": "62.3 GiB",
+    "os": "Linux 7.3.7-2-cachyos",
+    "ollama": "unknown"
+  },
+  "clips": {
+    "built-inakura-terraces": {
+      "audio_seconds": 60.0,
+      "cues": 8,
+      "cue_seconds": 39.4,
+      "mix_speech_in_cues": 0.9038071065989848,
+      "voice_leakage": 0.0,
+      "rms_ratio_db": -7.461512385983321,
+      "music_effects_loss_db": -39.530799860903194,
+      "leakage_floor": 0.0,
+      "voice_rms_in_cues_db": -0.9022491760209592,
+      "si_sdr_voice_db": 23.99882234815553,
+      "si_sdr_background_db": 18.311918917253568,
+      "speech_in_background_db": -47.14437175294676,
+      "stems": {
+        "background": {
+          "rms_in_cues_db": -7.461512385983321,
+          "leakage": 0.0
+        },
+        "music": {
+          "rms_in_cues_db": -9.999296838569471,
+          "leakage": 0.03299492385786802
+        },
+        "effects": {
+          "rms_in_cues_db": -11.31178285438811,
+          "leakage": 0.0
+        }
+      },
+      "wall_seconds": 480.65,
+      "extract_seconds": 0.07,
+      "model_seconds": 480.48,
+      "mix_seconds": 0.09,
+      "peak_vram_reserved_gib": null,
+      "peak_vram_allocated_gib": null,
+      "peak_rss_gib": 1.93,
+      "excerpt_start_s": 1.8,
+      "excerpts": {
+        "mix": "excerpts/built-inakura-terraces.mix.wav",
+        "background": "excerpts/built-inakura-terraces.background.wav"
+      }
+    }
+  },
+  "total": {
+    "clips": 1,
+    "audio_seconds": 60.0,
+    "cues": 8,
+    "mix_speech_in_cues": 0.9038071065989848,
+    "stems": {
+      "background": {
+        "rms_in_cues_db": -7.461512385983321,
+        "leakage": 0.0
+      },
+      "music": {
+        "rms_in_cues_db": -9.999296838569471,
+        "leakage": 0.03299492385786802
+      },
+      "effects": {
+        "rms_in_cues_db": -11.31178285438811,
+        "leakage": 0.0
+      }
+    },
+    "voice_leakage": 0.0,
+    "rms_ratio_db": -7.461512385983321,
+    "music_effects_loss_db": -39.530799860903194,
+    "leakage_floor": 0.0,
+    "voice_rms_in_cues_db": -0.9022491760209592,
+    "si_sdr_voice_db": 23.99882234815553,
+    "si_sdr_background_db": 18.311918917253568,
+    "speech_in_background_db": -47.14437175294676,
+    "wall_seconds": 480.65,
+    "peak_vram_reserved_gib": null,
+    "peak_vram_allocated_gib": null,
+    "peak_rss_gib": 1.93
+  },
+  "skipped": {},
+  "failed": {}
+}
