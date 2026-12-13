@@ -1,6 +1,6 @@
 # Benchmark clips
 
-Five short, freely usable Japanese clips for benchmarking the pipeline (ASR, translation, subtitles), and one local clip. No media is tracked in the repository: each of the five is described in `benchmarks/clips/<name>/metadata.json` and fetched by a script. The local clip, `dbz-goku-vs-vegeta`, is a copyrighted file for local testing only (`"local_only": true` in its metadata, so the fetch command skips it). It is not in git and cannot be fetched: put your own copy of `Vegeta-Vs-Goku.mp4` (size and SHA-256 are in its `metadata.json`) into `benchmarks/clips/dbz-goku-vs-vegeta/`. The `.gitignore` entries `benchmarks/clips/*/*.mp4`, `*.mkv` and `*.webm` keep such a file out of commits; the bench finds a single video in a clip's folder when no fetched cut exists. Without the file the clip is skipped by the bench.
+Five short, freely usable Japanese clips for benchmarking the pipeline (ASR, translation, subtitles), one [built clip](#built-clip-with-true-stems) with true speech and background stems, and one local clip. No media is tracked in the repository: each of the six is described in `benchmarks/clips/<name>/metadata.json` and fetched or built by a script. The local clip, `dbz-goku-vs-vegeta`, is a copyrighted file for local testing only (`"local_only": true` in its metadata, so the fetch command skips it). It is not in git and cannot be fetched: put your own copy of `Vegeta-Vs-Goku.mp4` (size and SHA-256 are in its `metadata.json`) into `benchmarks/clips/dbz-goku-vs-vegeta/`. The `.gitignore` entries `benchmarks/clips/*/*.mp4`, `*.mkv` and `*.webm` keep such a file out of commits; the bench finds a single video in a clip's folder when no fetched cut exists. Without the file the clip is skipped by the bench.
 
 ## Fetch
 
@@ -18,7 +18,7 @@ For each clip the command downloads the source in chunks into `benchmarks/media/
 | `--pin` | Write the SHA-256 of the source into `metadata.json` when it is still `null` |
 | `--probe` | Print the silent share and number of pauses of each cut, to check the range |
 
-The sources are large (about 3.6 GB in total, mostly the two 1936 films); `--only` fetches a subset. The command also runs as `python -m pewpew_syncro.benchmarks.fetch`.
+The same command builds the [built clip](#built-clip-with-true-stems); `--pin` and `--probe` do not apply to it. The sources are large (about 3.6 GB in total, mostly the two 1936 films; the built clip needs 5 MB); `--only` fetches a subset. The command also runs as `python -m pewpew_syncro.benchmarks.fetch`.
 
 ## Checksums
 
@@ -54,11 +54,55 @@ The evidence is in [high-cer-clips.md](high-cer-clips.md); nobody has listened t
 | `sisters-gion-1936` | Sisters of the Gion (1936) | 2:30 | Dense dialogue, restored sound |
 | `sisters-gion-quiet-1936` | Sisters of the Gion (1936), 31:00 to 33:30 | 2:30 | Quiet passage: low level, sparse low-voiced speech, long pauses (18 cues) |
 | `priest-of-darkness-fight-1936` | Priest of Darkness (1936), 1:18:00 to 1:20:30 | 2:30 | Fight scene: brawl in a dark house and alley, impact sounds under speech; `ja.srt` and `vocalizations.tsv` are unchecked machine drafts, vocalizations not confirmed ([format](vocalizations.md)) |
+| `built-inakura-terraces` | Built from a Wikipedia reading, a music bed and effects ([below](#built-clip-with-true-stems)) | 1:00 | One clean speaker with pauses over music and effects, with the exact true speech and background stems; no `de.srt`, so only the separation bench and the ASR-only runs use it |
 | `dbz-goku-vs-vegeta` | Dragon Ball Z fight, provided by the founder (local file, git-ignored, not redistributable) | 3:15 | Anime fight with music and effects, spoken lines, screams, a laugh and grunts; `ja.srt` and `vocalizations.tsv` are unchecked machine drafts ([format](vocalizations.md)) |
 
 The five fetched clips are public domain films hosted on Wikimedia Commons (template PD-Japan-film; the proof quote is in each `metadata.json`). The licence reasoning is the project's reading of the Commons statement, not legal advice.
 
 `sisters-gion-quiet-1936` is cut from the same source file as `sisters-gion-1936` (`source.cache_name` in its `metadata.json` makes both use one download) and does not overlap it. It was chosen by an audio probe of the whole film: 150 s windows with a low level (median -48 dB) and sparse speech.
+
+## Built clip with true stems
+
+`built-inakura-terraces` is not cut from a film. The recipe (`pewpew_syncro.benchmarks.built_clip`, the `build` section of its `metadata.json`) places eight sentences of a spoken Wikipedia article with pauses over 60 s, mixes a music bed and three effects under them at fixed levels and writes the mix together with the stems it is made of. The speech and the background are therefore known exactly, and the separation bench can score a model against them (`"references"` key, see [bench.md](bench.md#reference-based-values)). Build it with the fetch command:
+
+```bash
+uv run --extra rocm pewpew-syncro-fetch-clips --only built-inakura-terraces
+```
+
+It downloads the four sources (5 MB, checked by size, SHA-1 and SHA-256) into the same cache as the other clips, renders, and writes:
+
+| File | What |
+| --- | --- |
+| `benchmarks/media/built-inakura-terraces/clip.mkv` | The mix as FLAC (lossless) with a black 640x360 picture, 60.0 s, 44.1 kHz stereo; what the bench reads like any other clip |
+| `benchmarks/clips/built-inakura-terraces/reference-speech.wav` | True speech, 16-bit PCM, 44.1 kHz stereo, same length as the mix, sample 0 is sample 0 of the mix |
+| `benchmarks/clips/built-inakura-terraces/reference-background.wav` | True background (music and effects), same format |
+
+Both WAV files are git-ignored like the media. `metadata.json`, `ja.srt` and the recipe are committed. The command checks that the clip file holds exactly speech + background (the integer samples add up with no difference) and that the speech-to-background ratio equals the value in `metadata.json` within 0.05 dB. A second run is skipped without any network access; a changed `build` section rebuilds.
+
+Sources (all on Wikimedia Commons; the files, URLs, checksums and used ranges are in `build.sources`):
+
+| Role | Source | Author | Licence |
+| --- | --- | --- | --- |
+| Speech | *日本語版ウィキペディア 録音記事「稲倉の棚田」2026年11月11日10時18分*, 12.12 s to 58.81 s | 麦茶亭しげちー (reading); authors of the Wikipedia article (text) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Music bed | *Superconnected sleep*, first 60 s | Soft and Furious | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Effect | *Sound Effect - Door Bell*, twice | Amada44 | CC0 1.0 |
+| Effect | *Windglockenspiel.Koshi*, first 6 s | Membeth | CC0 1.0 |
+
+The mix is a derivative of the CC BY-SA speech, so the clip and its two stems are released under CC BY-SA 4.0 with the attribution text in `licence.attribution` of `metadata.json`. The licence reasoning is the project's reading, not legal advice. The JVS corpus was not used: its terms are not clear for redistributing a derived mix.
+
+Levels are constants of the recipe (`build.levels` and the entries of `build.utterances`, `build.music` and `build.effects`), applied to the decoded source samples without any normalisation:
+
+| Item | Gain |
+| --- | --- |
+| Speech | 0 dB |
+| Music bed | -19 dB, 2 s fade in, 4 s fade out |
+| Door bell (0.3 s and 50.5 s) | -6 dB |
+| Wind chime (23.0 s) | +3 dB |
+| Speech-to-background energy ratio over the whole clip | +5.21 dB |
+
+The build is deterministic: no random numbers, no resampling (all sources are 44.1 kHz; the resampler settings are fixed anyway), 10 ms fades at the cut edges, background = mix minus speech after rounding to 16 bits. `build.output_sha256` holds the SHA-256 of the mix and the two stem files as written by the build; the command reports a difference (a decoder of another ffmpeg version may round a sample otherwise) but does not fail on it.
+
+`ja.srt` has one cue per utterance, with the placement times of the recipe (so they are exact). The text is a Whisper large-v3 transcript of each utterance and is **not checked**: the article was not reachable to compare, nobody has listened to it, and cues 3, 7 and 8 contain words that look misrecognised. The separation bench uses only the cue times. `glossary.txt` has four place names and terms with a German side written by hand (nothing to compare with). There is no `de.srt`, so the normal bench skips the clip (it needs both files) and the translation totals do not change; `--asr-only` and `--separation` use it.
 
 ## Coverage
 
@@ -70,6 +114,7 @@ The five fetched clips are public domain films hosted on Wikimedia Commons (temp
 | Dense dialogue, restored sound | `sisters-gion-1936` |
 | Quiet passage | `sisters-gion-quiet-1936` |
 | Fight scene (impacts, calls under speech) | `priest-of-darkness-fight-1936` (references and annotation unchecked) |
+| Separation scored against true stems | `built-inakura-terraces` (SI-SDR and speech leak, [bench.md](bench.md#reference-based-values)) |
 | Anime fight with speech, music, effects and vocalizations | `dbz-goku-vs-vegeta` (local, copyrighted; references unchecked) |
 
 ## Open points
