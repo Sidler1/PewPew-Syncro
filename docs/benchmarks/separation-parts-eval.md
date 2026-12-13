@@ -1,6 +1,6 @@
 # Evaluation: part-wise voice separation on the RX 9070
 
-What the founder's run of `scripts/founder-measure.sh` (2026-12-07, commit 31c6130) says about the part-wise voice separation (BandIt Plus, parts of 300 s with 5 s overlap, [usage.md](../usage.md#voice-separation)). Sections 1 to 5 use only the committed result files; nothing in them was measured, estimated or edited, and a value that the files do not hold is marked **absent**. Section 6 is the exception: a CPU measurement made for this page.
+What the founder's run of `scripts/founder-measure.sh` (2026-12-07, commit 31c6130) says about the part-wise voice separation (BandIt Plus, parts of 300 s with 5 s overlap, [usage.md](../usage.md#voice-separation)). Sections 1 to 5 use only the committed result files; nothing in them was measured, estimated or edited, and a value that the files do not hold is marked **absent**. Sections 6 and 8 are the exception: CPU measurements made for this page (BandIt Plus in section 6, Bandit v2 `multi` in section 8).
 
 Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-report-blocks)):
 
@@ -18,6 +18,7 @@ Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-
 | Failures | Separation: the episode part is missing; the cause is not in the files. Same run, outside separation: `split-on-run1` and `split-on-run2` crashed (section 4; fixed since commit `9d6884e`) |
 | Listening verdict | **Pending** (section 5) |
 | Which stem holds the speech (CPU, 30 s windows, 5 public clips) | On 4 of 5 clips the `effects` stem, not `speech`, holds most of the speech the Silero judge hears in the cues; only `mr-thank-you-1936` has it in `speech` ([section 6](#6-per-stem-check-on-30-s-windows-cpu)). The stem names are not swapped, so this is the model's behaviour on 1930s audio and the starting point for the Bandit v2 comparison ([section 7](#7-finding-speech-is-not-separated-on-1930s-audio)) |
+| Bandit v2 `multi` per stem (CPU, same 30 s windows) | Silero judge, one window per clip: v2 moves the speech into `speech` clearly on `sisters-gion-1936` (0.747 against 0.312 of BandIt Plus) and partly on `humanity-balloons-1937` (0.556 against 0.467); not on `sisters-gion-quiet-1936` (0.081) and `priest-of-darkness-fight-1936` (0.030, unchanged). 339 to 355 s per window, 9.7 to 11.2 GiB peak RAM ([section 8](#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu)). Nobody listened; no GPU value |
 
 ## 1. Stability: runtime, peak VRAM, peak RAM
 
@@ -196,3 +197,79 @@ The CPU separates 30 s of audio in 256 to 260 s (about 8.6 times slower than rea
 - **Caveat.** The checkpoint weights were not read, so that the head named `speech` is the one trained on speech rests on the name-based loading of msst and on the measurements (voice leakage 0.008 on `dbz-goku-vs-vegeta`, `speech` at 0.786 on `mr-thank-you-1936`).
 
 **Starting point for the Bandit v2 comparison and the later model choice.** The comparison of the opt-in `bandit-v2-multi` ([open-measurements.md](open-measurements.md#separation-clips-bandit-v2), part `separation-clips-bandit-v2` of the collected run) should be read against these BandIt Plus values, per clip: leakage / `mix_speech_in_cues` of 0.96 to 1.00 and, from section 6, the Silero share of `speech` against the mix (0.47 / 0.83, 0.79 / 0.82, 0.03 / 0.12, 0.31 / 0.95 and 0.00 / 0.84 on the clips in table order). A model counts as better for this material only if it moves the speech out of the background on the clips where BandIt Plus fails (`sisters-gion-quiet-1936`, `priest-of-darkness-fight-1936`, `sisters-gion-1936`, `humanity-balloons-1937`), not on `mr-thank-you-1936`, where it already works. Bandit v2 has the stems `speech, music, sfx` (same order of the names), so `join_stems` needs no change for it. No default, VRAM use or pipeline step is changed by this finding.
+
+## 8. Bandit v2 multi per stem on 30 s windows (CPU)
+
+Question: does the opt-in `bandit-v2-multi` ([usage.md](../usage.md#voice-separation)) put the speech of the 1930s clips into its `speech` stem on the clips where BandIt Plus did not ([section 6](#6-per-stem-check-on-30-s-windows-cpu), [section 7](#7-finding-speech-is-not-separated-on-1930s-audio))? This is the same per-stem check as section 6 with the other model, on the CPU. It is not a GPU run, no founder run was needed, and nothing in the pipeline, its defaults or the model choice changed. `dbz-goku-vs-vegeta` and the built clip are not part of it. BandIt Plus was not run again: its values are those of section 6.
+
+**Ran on:** commit `467c368` plus these docs (no code change). Bandit v2 `multi` weights fetched with `pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation` (no host was blocked; `zenodo.org` and `raw.githubusercontent.com`), separation environment `.venv-separation` with torch 2.11.0+cpu, `--cpu`, parts of 300 s (one part per window, no seam). Host: Intel i5-14600KF, 20 logical cores, 62 GiB RAM, shared; the load average was about 12 at the start, so the seconds are indicative.
+
+**Command** (same options as section 6 except the model; the five clips in one call, the paths are relative to the repository):
+
+```bash
+pewpew-syncro-fetch-clips --only humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936
+python -m pewpew_syncro.benchmarks.stem_window --separation-model bandit-v2-multi \
+  --clips humanity-balloons-1937 mr-thank-you-1936 priest-of-darkness-fight-1936 sisters-gion-1936 sisters-gion-quiet-1936 \
+  --out benchmarks/results/stem-window-v2
+```
+
+**Kept output.** The whole standard output of the run (table, note and the result JSON line) is committed unchanged as [bench_stem-window-v2_20261213.md](bench_stem-window-v2_20261213.md); the JSON line alone is [bench_stem-window-v2_20261213.json](bench_stem-window-v2_20261213.json). It holds no local path (the `outputs` fields are relative). The standard error of the run was the progress lines `stem window: <clip>` for the five clips and one warning of torch, which is kept here with the repository prefix replaced by `<repo>` (the only change):
+
+```text
+stem window: humanity-balloons-1937
+<repo>/.venv/lib/python3.12/site-packages/torch/jit/_serialization.py:176: FutureWarning: `torch.jit.load` is deprecated. Please switch to `torch.export`.
+  warnings.warn(
+stem window: mr-thank-you-1936
+stem window: priest-of-darkness-fight-1936
+stem window: sisters-gion-1936
+stem window: sisters-gion-quiet-1936
+```
+
+The windows, stems and worker logs are in the git-ignored `benchmarks/results/` and are not committed.
+
+**Windows (same as section 6).** The tool picks the densest 30 s window by the rule of section 6. Per clip, the start and end equal those of the section 6 table: `humanity-balloons-1937` 0.000 to 30.000 s, `mr-thank-you-1936` 0.000 to 30.000 s, `priest-of-darkness-fight-1936` 116.920 to 146.920 s, `sisters-gion-1936` 44.200 to 74.200 s, `sisters-gion-quiet-1936` 27.200 to 57.200 s, with the same cue counts (10, 9, 3, 12, 8) and cue seconds (22.50, 19.69, 13.16, 23.80, 19.65). The mix's Silero share is therefore the same as in section 6 (0.827, 0.822, 0.122, 0.953, 0.839).
+
+**Per-stem table** (RMS in cues relative to the mix, in dB, and Silero share of the cue time; Bandit v2 stems are `speech`, `music`, `sfx`, which the tool reports under the name `effects`; the BandIt Plus values are copied from section 6):
+
+| Clip | Stem | Bandit v2 RMS (dB) | Bandit v2 Silero | BandIt Plus RMS (dB) | BandIt Plus Silero | Mix Silero |
+| --- | --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | speech | -1.7 | 0.556 | -4.1 | 0.467 | 0.827 |
+| | music | -22.0 | 0.000 | -7.8 | 0.384 | |
+| | effects | -6.2 | 0.373 | -6.1 | 0.676 | |
+| mr-thank-you-1936 | speech | -1.6 | 0.795 | -1.7 | 0.786 | 0.822 |
+| | music | -5.6 | 0.000 | -7.1 | 0.050 | |
+| | effects | -59.2 | 0.000 | -13.7 | 0.000 | |
+| priest-of-darkness-fight-1936 | speech | -60.7 | 0.030 | -48.0 | 0.030 | 0.122 |
+| | music | -42.3 | 0.000 | -101.6 | 0.000 | |
+| | effects | 0.0 | 0.106 | -0.0 | 0.114 | |
+| sisters-gion-1936 | speech | -1.9 | 0.747 | -5.8 | 0.312 | 0.953 |
+| | music | -6.2 | 0.300 | -5.5 | 0.574 | |
+| | effects | -17.8 | 0.050 | -6.7 | 0.716 | |
+| sisters-gion-quiet-1936 | speech | -25.0 | 0.081 | -103.1 | 0.000 | 0.839 |
+| | music | -42.6 | 0.000 | -32.1 | 0.056 | |
+| | effects | -0.1 | 0.842 | -0.1 | 0.839 | |
+
+**CPU runtime and peak RAM** (worker, per window; peak RAM is the `peak_rss_gib` the worker reports, the same figure as in section 6; `/usr/bin/time` is not installed on this machine, so there is no second measurement):
+
+| Clip | Worker wall (s) | Model (s) | Peak RAM (GiB) | BandIt Plus wall (s) | BandIt Plus peak RAM (GiB) |
+| --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 347.7 | 347.5 | 11.15 | 259.4 | 1.77 |
+| mr-thank-you-1936 | 354.8 | 354.6 | 9.69 | 258.4 | 1.80 |
+| priest-of-darkness-fight-1936 | 345.2 | 345.0 | 11.15 | 255.9 | 1.77 |
+| sisters-gion-1936 | 342.5 | 342.3 | 9.78 | 259.8 | 1.76 |
+| sisters-gion-quiet-1936 | 338.6 | 338.4 | 9.78 | 257.3 | 1.79 |
+
+The five windows took 1728.7 s (BandIt Plus: 1290.8 s), about 1.3 times as long, 339 to 355 s per 30 s window (about 11.5 times slower than real time). The peak RAM is 9.7 to 11.2 GiB, about 5.4 to 6.3 times that of BandIt Plus. The model load took about 8 s. A run on a busier or quieter host will differ.
+
+**Verdict on the four clips where BandIt Plus fails.** Silero share of the `speech` stem against the mix share, Bandit v2 next to BandIt Plus:
+
+| Clip | Bandit v2 `speech` / mix | BandIt Plus `speech` / mix | Does v2 move the speech into `speech`? |
+| --- | --- | --- | --- |
+| sisters-gion-1936 | 0.747 / 0.953 (78 %) | 0.312 / 0.953 (33 %) | **Yes, mostly.** `speech` is now the stem with the most, `music` has 0.300 and `effects` 0.050 (BandIt Plus: 0.574 and 0.716) |
+| humanity-balloons-1937 | 0.556 / 0.827 (67 %) | 0.467 / 0.827 (56 %) | **Partly.** `speech` is the largest stem, but 0.373 stays in `effects` (BandIt Plus: 0.676) and the stems overlap, so the cue time can be counted in both; `music` is silent (0.000, BandIt Plus 0.384) |
+| sisters-gion-quiet-1936 | 0.081 / 0.839 (10 %) | 0.000 / 0.839 (0 %) | **No.** `effects` is still as loud as the mix (-0.1 dB) with 0.842; the `speech` stem is no longer silent (-25.0 dB against -103.1 dB) but the judge finds little speech in it |
+| priest-of-darkness-fight-1936 | 0.030 / 0.122 (25 %) | 0.030 / 0.122 (25 %) | **No.** Unchanged: `effects` carries the whole signal (0.0 dB, 0.106), `speech` is at -60.7 dB |
+
+`mr-thank-you-1936`, where BandIt Plus already works, stays as it was: `speech` 0.795 (97 % of the mix's 0.822) against 0.786, and `music` and `effects` have none. So on these windows Bandit v2 moves the speech into `speech` on 1 of the 4 failing clips clearly (`sisters-gion-1936`) and on 1 partly (`humanity-balloons-1937`), and does not on the other two (`sisters-gion-quiet-1936`, `priest-of-darkness-fight-1936`).
+
+**Limits.** Silero is the judge and may also fire on the noise of 1930s films; the shares are not audible speech and nobody listened to the stems. One 30 s window per clip (3 to 12 cues, 13 to 24 cue seconds; `priest-of-darkness-fight-1936` has 13.2 s of cues and a mix share of only 0.122, so 0.030 is about 0.4 s), one run each, on the CPU only; no GPU value, no full clip, no seam, no voice leakage of the joined background (`music` plus `sfx`) and no reference-based value is part of it. The runtime and RAM are of one shared CPU host. This section states these numbers only: it does not change the default model and proposes no switch. The values to compare with the GPU run of the part [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2) are the voice leakage per clip and the peak VRAM.
