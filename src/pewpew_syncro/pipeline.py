@@ -8,7 +8,12 @@ from functools import partial
 
 from pewpew_syncro import skip
 from pewpew_syncro.config import Config
-from pewpew_syncro.separation import SeparateVoice, check_separation
+from pewpew_syncro.separation import (
+    SeparateVoice,
+    SeparateVoiceFailed,
+    SeparationError,
+    check_separation,
+)
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import PipelineContext, Step
 from pewpew_syncro.steps.ffmpeg import AddBackgroundTrack, ExtractAudio, MuxSubtitles
@@ -32,6 +37,7 @@ class Pipeline:
     Checks run before the first step, so a missing tool fails before any work is done.
     After the audio step (before the first step when there is none) the skip ranges are set: the manual
     ranges of the config plus those of the detectors, the best source per kind (manual > chapter > auto).
+    A SeparationError of the `separate_voice` step is raised as SeparateVoiceFailed, with the context before the step.
     """
 
     def __init__(
@@ -73,7 +79,12 @@ class Pipeline:
         for number, step in enumerate(self.steps, start=1):
             if progress is not None:
                 progress(number, total, step.name)
-            context = step.run(context)
+            try:
+                context = step.run(context)
+            except SeparationError as err:
+                if step.name != SeparateVoice.name:
+                    raise
+                raise SeparateVoiceFailed(str(err), context) from err
             if step.name == DETECT_AFTER:
                 context = self._detect_skip_ranges(context)
         return context

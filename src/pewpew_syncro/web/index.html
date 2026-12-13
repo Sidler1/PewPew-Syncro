@@ -298,7 +298,8 @@ function jobCard(job) {
     if (job.source_srt_path) downloads.append(link(job, "source-srt", `.${job.source_lang}.srt`));
     downloads.append(link(job, "mkv"));
     card.append(downloads);
-    if (job.separate_voice) card.append(separationInfo(job));
+    if (job.separation_error) card.append(element("div", "errbox", `Voice separation failed: ${job.separation_error}`));
+    else if (job.separate_voice) card.append(separationInfo(job));
   }
   if (job.status === "failed") card.append(element("div", "errbox", job.error || "Failed"));
   return card;

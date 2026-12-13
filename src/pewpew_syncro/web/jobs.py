@@ -22,7 +22,7 @@ from pewpew_syncro.cli import EXPECTED_ERRORS
 from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
-from pewpew_syncro.separation import check_separation, format_stats
+from pewpew_syncro.separation import SeparateVoiceFailed, check_separation, format_stats
 from pewpew_syncro.steps.base import PipelineContext, SeparationStats
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,8 @@ class Job:
     # The separation step's figures, filled when the job is done and the step reported them: the
     # SeparationStats fields (seconds and GiB, None where not measured) plus "summary" (format_stats).
     separation: dict | None = None
+    # Why the separation step failed on a job that is done all the same (the subtitles and the video are available).
+    separation_error: str | None = None
 
     def to_dict(self) -> dict:
         """JSON-safe copy: the status is a plain string, paths are strings."""
@@ -389,22 +391,36 @@ class JobQueue:
             if config.glossary_path:
                 glossary.load(config.glossary_path)  # fail on a bad file before the slow steps
             context = self._pipeline_factory(config).run(PipelineContext(config), progress)
+        except SeparateVoiceFailed as err:
+            # The subtitles and the video were written before the step; they stay available.
+            written = err.context
+            if all(path is not None and path.is_file() for path in (written.srt_path, written.output_video)):
+                self._finish(job_id, config, written, separation_error=str(err))
+            else:
+                self._fail(job_id, str(err))
         except EXPECTED_ERRORS as err:
             self._fail(job_id, str(err))
         except Exception as err:
             log.exception("Job %s failed unexpectedly", job_id)
             self._fail(job_id, f"Unexpected error: {type(err).__name__}: {err}")
         else:
-            self._update(
-                job_id,
-                status=JobStatus.DONE,
-                step=None,
-                srt_path=context.srt_path,
-                source_srt_path=config.source_srt_path if config.source_srt_path.is_file() else None,
-                mkv_path=context.output_video,
-                skip_ranges=[found.to_dict() for found in context.skip_ranges],
-                voice_path=context.artifacts.get("voice"),
-                background_path=context.artifacts.get("background"),
-                separation=_separation_figures(context.separation_stats),
-                finished_at=time.time(),
-            )
+            self._finish(job_id, config, context)
+
+    def _finish(
+        self, job_id: str, config: Config, context: PipelineContext, separation_error: str | None = None
+    ) -> None:
+        """Mark the job done with the outputs of `context`; `separation_error` is why the voice stems are missing."""
+        self._update(
+            job_id,
+            status=JobStatus.DONE,
+            step=None,
+            srt_path=context.srt_path,
+            source_srt_path=config.source_srt_path if config.source_srt_path.is_file() else None,
+            mkv_path=context.output_video,
+            skip_ranges=[found.to_dict() for found in context.skip_ranges],
+            voice_path=context.artifacts.get("voice"),
+            background_path=context.artifacts.get("background"),
+            separation=_separation_figures(context.separation_stats),
+            separation_error=separation_error,
+            finished_at=time.time(),
+        )

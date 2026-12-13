@@ -7,6 +7,7 @@ from pewpew_syncro import cli
 from pewpew_syncro.config import Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
+from pewpew_syncro.separation import SeparateVoiceFailed, SeparationError
 from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import ToolError
 from pewpew_syncro.vocalization import VOCALIZATION
@@ -195,3 +196,38 @@ def test_cli_reports_gpu_out_of_memory_without_traceback(monkeypatch, tmp_path, 
 def test_cli_missing_input_file(tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.mp4")]) == 1
     assert "not found" in capsys.readouterr().err
+
+
+def test_a_separation_error_of_the_separation_step_carries_the_context_before_it():
+    def fail(context):
+        raise SeparationError("worker died")
+
+    class Separate:
+        name = "separate_voice"
+
+        def run(self, context):
+            return fail(context)
+
+    pipeline = Pipeline([FakeStep("a", []), Separate()])
+
+    with pytest.raises(SeparateVoiceFailed, match="worker died") as raised:
+        pipeline.run(make_context())
+
+    assert list(raised.value.context.artifacts) == ["a"]
+    assert isinstance(raised.value, SeparationError)
+
+
+def test_a_separation_error_of_another_step_or_of_a_check_stays_plain():
+    class Raises:
+        name = "transcribe"
+
+        def run(self, context):
+            raise SeparationError("not from the separation step")
+
+    def check():
+        raise SeparationError("not installed")
+
+    for pipeline in (Pipeline([Raises()]), Pipeline([FakeStep("a", [])], checks=[check])):
+        with pytest.raises(SeparationError) as raised:
+            pipeline.run(make_context())
+        assert not isinstance(raised.value, SeparateVoiceFailed)
