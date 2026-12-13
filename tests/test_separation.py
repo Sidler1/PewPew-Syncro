@@ -535,6 +535,77 @@ def test_unreadable_stem_is_a_project_error(tmp_path):
         separation_worker.wav_seconds(tmp_path / "bad.wav")
 
 
+def wav_head(*chunks: tuple[bytes, bytes], rate: int = 8000, declared: int | None = None) -> bytes:
+    """A RIFF/WAVE header of a 16-bit stereo `rate` file: the `chunks` (name, body; odd bodies get a pad byte) between
+    `fmt ` and a `data` chunk header that declares `declared` bytes; the data itself is not included."""
+    fmt = struct.pack("<HHIIHH", 1, 2, rate, rate * 4, 4, 16)
+    body = b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    for name, content in chunks:
+        body += name + struct.pack("<I", len(content)) + content + b"\0" * (len(content) & 1)
+    return b"RIFF" + struct.pack("<I", 0) + b"WAVE" + body + b"data" + struct.pack("<I", declared or 0)
+
+
+class CountingFile:
+    """A binary file that counts the bytes read through it."""
+
+    def __init__(self, handle, counter: list[int]):
+        self._handle, self._counter = handle, counter
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self._handle.close()
+
+    def read(self, size=-1):
+        chunk = self._handle.read(size)
+        self._counter.append(len(chunk))
+        return chunk
+
+    def __getattr__(self, name):
+        return getattr(self._handle, name)
+
+
+def test_wav_seconds_reads_only_the_chunk_headers_and_cuts_a_declared_size_to_the_file(monkeypatch, tmp_path):
+    size = 64 * 1024 * 1024
+    path = tmp_path / "sparse.wav"
+    head = wav_head((b"LIST", b"odd"), declared=0xFFFFFFF0)  # a LIST chunk of 3 bytes plus its pad byte
+    path.write_bytes(head)
+    with path.open("r+b") as handle:
+        handle.truncate(size)
+    if path.stat().st_blocks * 512 > size // 2:
+        pytest.skip("the filesystem has no sparse files")
+    counted: list[int] = []
+    real_open = Path.open
+
+    def no_whole_file(self):
+        raise AssertionError("the whole file was read")
+
+    monkeypatch.setattr(Path, "read_bytes", no_whole_file)
+    monkeypatch.setattr(Path, "open", lambda self, *args, **kwargs: CountingFile(real_open(self, *args, **kwargs), counted))
+
+    seconds = separation_worker.wav_seconds(path)
+
+    assert seconds == pytest.approx((size - len(head)) / 32000)  # 8 kHz, 2 channels, 16 bit
+    assert sum(counted) < 512
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"RIFF\0\0\0\0WAVE" + b"data" + struct.pack("<I", 4) + bytes(4), "no fmt chunk before the data"),
+        (wav_head()[:-8], "no data chunk"),
+        (wav_head(rate=0), "no fmt chunk before the data"),
+        (wav_head(declared=4)[:-4], "no data chunk"),
+    ],
+)
+def test_wav_seconds_names_what_is_missing_in_the_header(tmp_path, content, message):
+    (tmp_path / "bad.wav").write_bytes(content)
+
+    with pytest.raises(SeparationError, match=message):
+        separation_worker.wav_seconds(tmp_path / "bad.wav")
+
+
 def test_frame_length_comes_from_the_video_stream_and_defaults_to_one_24th():
     listing = "  Stream #0:0: Video: h264, yuv420p, 1920x1080, 25 fps, 25 tbr, 1k tbn\n  Stream #0:1: Audio: aac, 44100 Hz"
 
