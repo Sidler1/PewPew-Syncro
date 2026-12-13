@@ -19,7 +19,7 @@ from pewpew_syncro.config import (
 )
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import default_pipeline
-from pewpew_syncro.separation import format_stats
+from pewpew_syncro.separation import SeparateVoiceFailed, format_stats
 from pewpew_syncro.steps.base import PipelineContext
 from pewpew_syncro.steps.ffmpeg import FfmpegError
 from pewpew_syncro.steps.translate import TranslationError
@@ -198,6 +198,11 @@ def print_progress(number: int, total: int, name: str) -> None:
     print(f"[{number}/{total}] {name}", flush=True)
 
 
+def print_outputs(context: PipelineContext) -> None:
+    print(f"Subtitles: {context.srt_path}")
+    print(f"Video: {context.output_video}")
+
+
 def import_characters(args: argparse.Namespace) -> None:
     added = Library(args.library).import_characters(series_id(args.library, args.series), args.import_characters)
     print(f"Added {added} character suggestion(s) to '{args.series}'. Confirm or reject them in the web interface.")
@@ -221,11 +226,16 @@ def main(argv: list[str] | None = None) -> int:
         if config.glossary_path:
             glossary.load(config.glossary_path)  # fail on a bad file before the slow steps
         context = default_pipeline(config).run(PipelineContext(config), print_progress)
+    except SeparateVoiceFailed as err:
+        written = err.context  # the subtitles and the video exist before the step
+        if all(path is not None and path.is_file() for path in (written.srt_path, written.output_video)):
+            print_outputs(written)
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
     except EXPECTED_ERRORS as err:
         print(f"Error: {err}", file=sys.stderr)
         return 1
-    print(f"Subtitles: {context.srt_path}")
-    print(f"Video: {context.output_video}")
+    print_outputs(context)
     for kind in ("voice", "background"):
         if kind in context.artifacts:
             print(f"{kind.capitalize()} stem: {context.artifacts[kind]}")
