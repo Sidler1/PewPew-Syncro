@@ -1522,11 +1522,15 @@ def find_clips(
             skipped[name] = f"{' and '.join(missing)} missing or empty"
         else:
             glossary = metadata.parent / GLOSSARY_NAME
-            comparable = json.loads(metadata.read_text(encoding="utf-8")).get("cer_comparable", True)
+            meta = json.loads(metadata.read_text(encoding="utf-8"))
+            stems = {
+                kind: metadata.parent / file for kind, file in (meta.get("references") or {}).items()
+                if kind in ("speech", "background")
+            }
             found.append(
                 ClipInput(
                     name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None,
-                    annotation, comparable,
+                    annotation, meta.get("cer_comparable", True), stems,
                 )
             )
     return found, skipped

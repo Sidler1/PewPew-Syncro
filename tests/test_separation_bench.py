@@ -626,7 +626,7 @@ def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_new_
     run(separation, capsys)
 
     row = report_of(tmp_path)["clips"]["long"]
-    assert [key for key in row if key not in ("leakage_floor", "voice_rms_in_cues_db")] == [
+    assert [key for key in row if key not in ("leakage_floor", "voice_rms_in_cues_db", *separation_bench.REFERENCE_METRICS)] == [
         "audio_seconds", "cues", "cue_seconds", "mix_speech_in_cues", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
         "stems", *separation_bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
     ]
@@ -822,3 +822,56 @@ def test_a_result_row_of_an_older_run_without_stems_still_renders_and_totals():
     total = separation_bench.separation_total({"old": row})
     assert total["stems"]["music"] == {"rms_in_cues_db": "absent", "leakage": "absent"}
     assert separation_bench.stem_rows("old", row.get("stems")) == []  # nothing to show for the row itself
+
+
+def add_references(tmp_path, name, rate=RATE):
+    """True stems for a faked clip: the speech is the voice stem plus noise 20 dB below it, the background is the stem scaled."""
+    folder = tmp_path / "clips" / name
+    voice = mix_of(name) * 0.5
+    noise = 0.05 * np.random.default_rng(99).uniform(-1, 1, voice.shape)  # a tenth of the voice's amplitude
+    soundfile.write(str(folder / "reference-speech.wav"), (voice + noise).astype(np.float32), rate, subtype="FLOAT")
+    soundfile.write(str(folder / "reference-background.wav"), 3 * background_of(name, CUES[name]), rate, subtype="FLOAT")
+    (folder / "metadata.json").write_text(json.dumps(
+        {"references": {"speech": "reference-speech.wav", "background": "reference-background.wav"}}
+    ))
+
+
+def test_a_clip_with_references_reports_the_three_values_in_the_json_and_the_table(separation, capsys, tmp_path):
+    add_references(tmp_path, "short")
+
+    code, out = run(separation, capsys)
+
+    clips = report_of(tmp_path)["clips"]
+    assert code == 0
+    assert clips["short"]["si_sdr_voice_db"] == pytest.approx(20.0, abs=0.5)  # the reference is the voice plus 20 dB SNR noise
+    assert clips["short"]["si_sdr_background_db"] == separation_metrics.DB_CEIL  # a scaled copy of the background
+    # the background is 0.1 x the mix inside the cues (2 of 12 s) and the mix outside them; the speech is 0.5 x the mix
+    assert clips["short"]["speech_in_background_db"] == pytest.approx(20 * math.log10((0.1 * 2 / 12 + 10 / 12) / 0.5), abs=0.3)
+    assert [clips["long"][key] for key in separation_bench.REFERENCE_METRICS] == [None] * 3
+    header = next(line for line in out.splitlines() if line.startswith("clip "))
+    assert header.split("  ")[-3:] == ["SI-SDR voice dB", "SI-SDR bg dB", "speech in bg dB"]
+    assert table_row(out, "long")[-3:] == ["n/a"] * 3
+    assert table_row(out, "short")[-3:-1] == ["20.0", "120.0"]
+    assert float(table_row(out, "short")[-1]) == pytest.approx(clips["short"]["speech_in_background_db"], abs=0.05)
+    total = report_of(tmp_path)["total"]
+    assert total["si_sdr_background_db"] == separation_metrics.DB_CEIL and total["si_sdr_voice_db"] == pytest.approx(20.0, abs=0.5)
+
+
+def test_clips_without_references_have_null_values_and_the_table_is_unchanged(separation, capsys, tmp_path):
+    _, out = run(separation, capsys)
+
+    clips = report_of(tmp_path)["clips"]
+    assert [clips["long"][key] for key in separation_bench.REFERENCE_METRICS] == [None] * 3
+    assert report_of(tmp_path)["total"]["speech_in_background_db"] is None
+    assert "SI-SDR" not in out
+    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
+
+
+def test_a_reference_at_another_sample_rate_fails_the_clip_with_a_message(separation, capsys, tmp_path):
+    add_references(tmp_path, "short", rate=2 * RATE)
+
+    run(separation, capsys)
+
+    report = report_of(tmp_path)
+    assert list(report["clips"]) == ["long"]
+    assert "reference-speech.wav has 2000 Hz" in report["failed"]["short"]

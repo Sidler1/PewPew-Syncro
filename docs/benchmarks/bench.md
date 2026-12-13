@@ -336,6 +336,22 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `peak_vram_reserved_gib`, `peak_vram_allocated_gib` | `peak VRAM GiB` | `null` (`n/a`) on the CPU |
 | `peak_rss_gib` | `peak RSS GiB` | Peak RAM of the worker process |
 | `audio_seconds`, `cues`, `cue_seconds` | `audio s`, `cues` | Length of the track, merged cues and their summed length |
+| `si_sdr_voice_db` | `SI-SDR voice dB` | Scale-invariant SDR of the voice stem against the true speech, see [Reference-based values](#reference-based-values); `null` (`n/a`) without references |
+| `si_sdr_background_db` | `SI-SDR bg dB` | The same for the background stem against the true background; `null` (`n/a`) without references |
+| `speech_in_background_db` | `speech in bg dB` | Speech left in the background stem, relative to the true speech; `null` (`n/a`) without references |
+
+#### Reference-based values
+
+A clip whose `metadata.json` has a `references` key also has the true stems, and the three values above compare the model's stems with them. The key names two WAV files relative to the clip folder; both are time-aligned with the mix (sample 0 is sample 0 of the mix audio), have the same length and sample rate as the extracted track, and add up to the mix:
+
+```json
+"references": {"speech": "reference-speech.wav", "background": "reference-background.wav"}
+```
+
+- `si_sdr_voice_db`, `si_sdr_background_db`: scale-invariant SDR in dB, 10 log10(|t|² / |estimate − t|²) with t = (⟨estimate, reference⟩ / ⟨reference, reference⟩) · reference, both signals zero-mean. Higher is better; a stem that is the reference up to a gain gives 120, an unrelated one a very low value.
+- `speech_in_background_db`: 10 log10(|p|² / |speech|²), p being the projection of the background stem onto the true speech (same projection, both zero-mean). About 0 means the background still holds all the speech, a very low value means none of it.
+
+The values are computed on the mono downmix over the common length of the two signals. Decibels are clamped to -120 and 120 (the floor and the ceiling stand in for -inf and +inf), so the JSON has no `inf` or `NaN`. A value is `null` without the reference it needs (the speech reference serves two values, the background one the third) or when that reference is silent. The bench does not resample: a reference whose rate differs from the extracted track's fails the clip with a message naming the file. The three columns and their notes appear in the table only when at least one clip has a value; a run without references has the same table as before, and the JSON has the three keys as `null`. The `TOTAL` row has the mean over the clips that have the value.
 
 **Where the raw stems come from.** The bench passes `--stems-dir` to the separation worker, which then also writes the raw `music.wav` and `effects.wav` (32-bit float, chunked and crossfaded like the other outputs, so memory stays bounded). They land in `stems/<clip>/` next to the result file for `--separation`, and in `stems/` of the preset's result folder for `--episode --separate-voice`; they stay in the git-ignored results folder. The app and the pipeline never set `--stems-dir`, so their outputs, runtime and VRAM are unchanged. The parts `separation-clips`, `separation-clips-bandit-v2` and `separation-episode` of `scripts/founder-measure.sh` run these bench modes, so the per-stem values come with their next run; no GPU run has measured them yet.
 
