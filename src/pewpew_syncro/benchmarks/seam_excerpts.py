@@ -28,6 +28,7 @@ from pathlib import Path
 from pewpew_syncro.separation import SeparationError
 from pewpew_syncro.separation_seams import seam_positions
 from pewpew_syncro.separation_worker import OVERLAP_SECONDS, PART_SECONDS, wav_seconds
+from pewpew_syncro.wav_header import read_wav_header
 
 EXCERPT_SECONDS = 20.0
 EXCERPT_COUNT = 2
@@ -39,36 +40,12 @@ def excerpt_start(seam: float, duration: float, length: float = EXCERPT_SECONDS)
     return max(0.0, min(seam - length / 2, duration - length))
 
 
-def _read_chunks(source: Path) -> tuple[bytes, int, int]:
-    """The body of the `fmt ` chunk and the offset and size of the `data` chunk of a WAV file."""
-    with source.open("rb") as handle:
-        head = handle.read(12)
-        if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
-            raise ValueError("not a RIFF/WAVE file")
-        fmt = None
-        position = 12
-        while True:
-            handle.seek(position)
-            header = handle.read(8)
-            if len(header) < 8:
-                raise ValueError("no data chunk")
-            name, size = header[:4], struct.unpack("<I", header[4:])[0]
-            if name == b"fmt ":
-                fmt = handle.read(size)
-            elif name == b"data":
-                if fmt is None:
-                    raise ValueError("no fmt chunk before the data")
-                available = source.stat().st_size - (position + 8)
-                return fmt, position + 8, min(size, available)  # a size beyond the file means it was cut short
-            position += 8 + size + (size & 1)
-
-
 def write_excerpt(source: Path, target: Path, start: float, length: float = EXCERPT_SECONDS) -> None:
     """Write `length` seconds of the WAV `source` from `start` seconds as a WAV file with the same sample format.
 
     The excerpt is cut short where the source ends; a start beyond the end gives an empty one. Only the excerpt is read.
     """
-    fmt, data_offset, data_size = _read_chunks(source)
+    fmt, data_offset, data_size = read_wav_header(source)
     if len(fmt) < 16:
         raise ValueError("fmt chunk too short")
     format_tag, _channels, rate, _byte_rate, block = struct.unpack("<HHIIH", fmt[:14])

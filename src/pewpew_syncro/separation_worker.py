@@ -47,6 +47,7 @@ from pewpew_syncro.steps.ffmpeg import (
     select_audio_stream,
 )
 from pewpew_syncro.tools import fail_message
+from pewpew_syncro.wav_header import read_wav_header
 
 # The track is separated in parts of this length that overlap by this much; the overlap is crossfaded linearly.
 PART_SECONDS = 300.0
@@ -87,24 +88,13 @@ def extract_track(ffmpeg: str, source: Path, wav: Path, language: str) -> float:
 
 
 def wav_seconds(path: Path) -> float:
-    """Length of a WAV file in seconds, read from its header; PCM and float files alike."""
+    """Length of a WAV file in seconds, read from its chunk headers (never the data); PCM and float files alike."""
     try:
-        data = path.read_bytes()
-        if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
-            raise ValueError("not a RIFF/WAVE file")
-        byte_rate = None
-        position = 12
-        while position + 8 <= len(data):
-            name, size = data[position:position + 4], struct.unpack("<I", data[position + 4:position + 8])[0]
-            body = position + 8
-            if name == b"fmt ":
-                byte_rate = struct.unpack("<I", data[body + 8:body + 12])[0]
-            elif name == b"data":
-                if not byte_rate:
-                    raise ValueError("no fmt chunk before the data")
-                return min(size, len(data) - body) / byte_rate  # a size beyond the file means it was cut short
-            position = body + size + (size & 1)
-        raise ValueError("no data chunk")
+        fmt, _, size = read_wav_header(path)
+        byte_rate = struct.unpack("<I", fmt[8:12])[0]
+        if not byte_rate:
+            raise ValueError("no fmt chunk before the data")
+        return size / byte_rate
     except (OSError, ValueError, struct.error) as err:
         raise SeparationError(f"Could not read the length of {path.name}: {err}.") from err
 
