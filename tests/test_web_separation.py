@@ -50,6 +50,30 @@ class WriteStems:
         return replace(context, artifacts=artifacts, separation_stats=self.stats)
 
 
+class WriteOutputs:
+    """Stands in for the subtitle and mux steps: writes the .srt, the transcript and the .mkv."""
+
+    name = "mux_subtitles"
+
+    def run(self, context):
+        config = context.config
+        srt, mkv = config.srt_path, config.output_video.with_suffix(".mkv")
+        srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHallo\n", encoding="utf-8")
+        mkv.write_bytes(b"mkv-bytes")
+        config.source_srt_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n", encoding="utf-8")
+        return replace(context, srt_path=srt, output_video=mkv)
+
+
+class Failing:
+    """A step that raises SeparationError, under the name of the separation step or another one."""
+
+    def __init__(self, name, message="Voice separation failed with exit code 1:\nout of memory"):
+        self.name, self.message = name, message
+
+    def run(self, context):
+        raise SeparationError(self.message)
+
+
 @pytest.fixture
 def make_queue(tmp_path):
     queues = []
@@ -241,3 +265,69 @@ def test_the_stems_of_a_finished_job_follow_a_moved_job_directory(make_queue, se
     assert restored.voice_path == jobs.base_dir / done.id / "clip.ja.voice.wav"
     assert restored.background_path == jobs.base_dir / done.id / "clip.ja.background.wav"
     assert restored.separation == done.separation
+
+
+def test_a_failed_separation_step_leaves_the_job_done_with_its_downloads_and_the_error(make_queue, separation_ready):
+    jobs = make_queue(lambda config: Pipeline([WriteOutputs(), Failing("separate_voice")]))
+    server, url = serve(jobs)
+    try:
+        submitted = jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"), separate_voice=True)
+        done = jobs.wait(submitted.id, TIMEOUT)
+        with urllib.request.urlopen(f"{url}/api/jobs/{submitted.id}", timeout=TIMEOUT) as response:
+            data = json.loads(response.read())
+        downloads = {}
+        for kind in ("srt", "source-srt", "mkv"):
+            with urllib.request.urlopen(f"{url}/api/jobs/{submitted.id}/{kind}", timeout=TIMEOUT) as response:
+                downloads[kind] = (response.status, response.read())
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    job_dir = jobs.base_dir / submitted.id
+    assert done.status == JobStatus.DONE and done.error is None
+    assert (done.srt_path, done.source_srt_path, done.mkv_path) == (
+        job_dir / "clip.de.srt", job_dir / "clip.ja.srt", job_dir / "clip.de.mkv",
+    )
+    assert (done.voice_path, done.background_path, done.separation) == (None, None, None)
+    assert data["status"] == "done"
+    assert data["separation_error"] == "Voice separation failed with exit code 1:\nout of memory"
+    assert [status for status, _ in downloads.values()] == [200, 200, 200]
+    assert downloads["mkv"][1] == b"mkv-bytes"
+
+
+def test_a_job_without_a_separation_failure_has_no_separation_error(make_queue):
+    jobs = make_queue(lambda config: Pipeline([WriteOutputs()]))
+
+    done = jobs.wait(jobs.submit("clip.mp4", "ja", "de").id, TIMEOUT)
+
+    assert done.status == JobStatus.DONE and done.to_dict()["separation_error"] is None
+
+
+def test_a_failed_separation_step_fails_the_job_when_the_video_was_not_written(make_queue, separation_ready):
+    jobs = make_queue(lambda config: Pipeline([Failing("separate_voice")]))
+
+    failed = jobs.wait(jobs.submit("clip.mp4", "ja", "de", separate_voice=True).id, TIMEOUT)
+
+    assert failed.status == JobStatus.FAILED and "out of memory" in failed.error
+    assert (failed.srt_path, failed.mkv_path, failed.source_srt_path, failed.separation_error) == (None,) * 4
+
+
+def test_a_separation_error_before_the_mux_still_fails_the_job(make_queue, separation_ready):
+    jobs = make_queue(lambda config: Pipeline([Failing("transcribe", "no model"), WriteOutputs()]))
+
+    failed = jobs.wait(jobs.submit("clip.mp4", "ja", "de", separate_voice=True).id, TIMEOUT)
+
+    assert (failed.status, failed.error) == (JobStatus.FAILED, "no model")
+    assert (failed.srt_path, failed.mkv_path, failed.separation_error) == (None, None, None)
+
+
+def test_the_check_before_any_step_still_fails_the_job(make_queue, separation_ready):
+    def missing():
+        raise SeparationError("Voice separation is not installed.")
+
+    jobs = make_queue(lambda config: Pipeline([WriteOutputs()], checks=[missing]))
+
+    failed = jobs.wait(jobs.submit("clip.mp4", "ja", "de", separate_voice=True).id, TIMEOUT)
+
+    assert (failed.status, failed.error) == (JobStatus.FAILED, "Voice separation is not installed.")
+    assert (failed.srt_path, failed.mkv_path, failed.separation_error) == (None, None, None)

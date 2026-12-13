@@ -41,3 +41,11 @@ def test_the_page_shows_the_stems_and_the_figures_of_the_separation_of_a_done_jo
     script = re.search(r"<script>(.*)</script>", _page(), re.S).group(1)
     for field in ("job.voice_path", "job.background_path", "job.separation.summary", "job.separate_voice"):
         assert field in script
+
+
+def test_the_page_shows_the_separation_error_of_a_done_job_as_text_instead_of_the_stems():
+    script = re.search(r"<script>(.*)</script>", _page(), re.S).group(1)
+    card = re.search(r"if \(job\.separation_error\)(.*?)\n  \}", script, re.S).group(1)
+    assert 'element("div", "errbox", `Voice separation failed: ${job.separation_error}`)' in card
+    assert "else if (job.separate_voice) card.append(separationInfo(job))" in card
+    assert "innerHTML" not in script
