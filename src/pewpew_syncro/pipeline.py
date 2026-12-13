@@ -8,7 +8,12 @@ from functools import partial
 
 from pewpew_syncro import skip
 from pewpew_syncro.config import Config
-from pewpew_syncro.separation import SeparateVoice, SeparateVoiceFailed, SeparationError, check_separation
+from pewpew_syncro.separation import (
+    SeparateVoice,
+    SeparateVoiceFailed,
+    SeparationError,
+    check_separation,
+)
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import PipelineContext, Step
 from pewpew_syncro.steps.ffmpeg import AddBackgroundTrack, ExtractAudio, MuxSubtitles
