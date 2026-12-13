@@ -19,3 +19,5 @@ web-jobs/
 benchmarks/clips/*/*.mp4
 benchmarks/clips/*/*.mkv
 benchmarks/clips/*/*.webm
+# True stems of a built clip, written by the fetch command (see docs/benchmarks/clips.md)
+benchmarks/clips/*/reference-*.wav

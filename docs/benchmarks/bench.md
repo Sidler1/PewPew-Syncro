@@ -336,6 +336,33 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `peak_vram_reserved_gib`, `peak_vram_allocated_gib` | `peak VRAM GiB` | `null` (`n/a`) on the CPU |
 | `peak_rss_gib` | `peak RSS GiB` | Peak RAM of the worker process |
 | `audio_seconds`, `cues`, `cue_seconds` | `audio s`, `cues` | Length of the track, merged cues and their summed length |
+| `si_sdr_voice_db` | `SI-SDR voice dB` | Scale-invariant SDR of the voice stem against the true speech, see [Reference-based values](#reference-based-values); `null` (`n/a`) without references |
+| `si_sdr_background_db` | `SI-SDR bg dB` | The same for the background stem against the true background; `null` (`n/a`) without references |
+| `speech_in_background_db` | `speech in bg dB` | Speech left in the background stem, relative to the true speech; `null` (`n/a`) without references |
+
+#### Reference-based values
+
+A clip whose `metadata.json` has a `references` key also has the true stems, and the three values above compare the model's stems with them. The key names two WAV files relative to the clip folder; both are time-aligned with the mix (sample 0 is sample 0 of the mix audio), have the same length and sample rate as the extracted track, and add up to the mix:
+
+```json
+"references": {"speech": "reference-speech.wav", "background": "reference-background.wav"}
+```
+
+- `si_sdr_voice_db`, `si_sdr_background_db`: scale-invariant SDR in dB, 10 log10(|t|² / |estimate − t|²) with t = (⟨estimate, reference⟩ / ⟨reference, reference⟩) · reference, both signals zero-mean. Higher is better; a stem that is the reference up to a gain gives 120, an unrelated one a very low value.
+- `speech_in_background_db`: 10 log10(|p|² / |speech|²), p being the projection of the background stem onto the true speech (same projection, both zero-mean). About 0 means the background still holds all the speech, a very low value means none of it.
+
+The values are computed on the mono downmix over the common length of the two signals. Decibels are clamped to -120 and 120 (the floor and the ceiling stand in for -inf and +inf), so the JSON has no `inf` or `NaN`. A value is `null` without the reference it needs (the speech reference serves two values, the background one the third) or when that reference is silent. The bench does not resample: a reference whose rate differs from the extracted track's fails the clip with a message naming the file. The three columns and their notes appear in the table only when at least one clip has a value; a run without references has the same table as before, and the JSON has the three keys as `null`. The `TOTAL` row has the mean over the clips that have the value.
+
+**Values of the built clip (CPU, 2026-12-13).** `built-inakura-terraces` ([clips.md](clips.md#built-clip-with-true-stems), 60.0 s, 8 cues of 39.4 s) with the three reference-based values next to its other metrics, one CPU run (`pewpew-syncro-bench --separation --separation-extra cpu --clips built-inakura-terraces`, no seam comparison). The full block is kept as [bench_separation-built-cpu_20261213.md](bench_separation-built-cpu_20261213.md), the result JSON as [bench_separation-built-cpu_20261213.json](bench_separation-built-cpu_20261213.json).
+
+| Model | SI-SDR voice dB | SI-SDR bg dB | speech in bg dB | leakage | mix_speech | RMS in cues dB | loss out of cues dB | leak_floor | voice_dB | wall s | peak RSS GiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `bandit-plus` (CPU) | 24.0 | 18.3 | -47.1 | 0.000 | 0.904 | -7.5 | -39.5 | 0.000 | -0.9 | 480.6 | 1.93 |
+| `bandit-v2-multi` | open | open | open | open | 0.904 (model-independent) | open | open | open | open | open | open |
+
+Per stem (RMS in cues dB, leakage): `background` -7.5, 0.000; `music` -10.0, 0.033; `effects` -11.3, 0.000.
+
+*How to read them.* The three reference-based values compare the stems with the exact true stems of the built clip and need no judge; `leakage`, `leak_floor` and `mix_speech` still use Silero. They are one CPU run on one built 60 s clip, so they show what this model gave on this clip and are not comparable with the Silero-only values of the six film clips. `bandit-v2-multi` is open: its weights (447 MB from `zenodo.org`) are not in the local model cache and are not fetched by this task; its values come with the open GPU part [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2), which now includes this clip. The block was kept as it was written: it holds no local path or account name, so nothing was redacted; its `modified:` line names the two files that were uncommitted when it ran (`docs/benchmarks/open-measurements.md`, `scripts/founder-measure.sh`), not files the bench reads.
 
 **Where the raw stems come from.** The bench passes `--stems-dir` to the separation worker, which then also writes the raw `music.wav` and `effects.wav` (32-bit float, chunked and crossfaded like the other outputs, so memory stays bounded). They land in `stems/<clip>/` next to the result file for `--separation`, and in `stems/` of the preset's result folder for `--episode --separate-voice`; they stay in the git-ignored results folder. The app and the pipeline never set `--stems-dir`, so their outputs, runtime and VRAM are unchanged. The parts `separation-clips`, `separation-clips-bandit-v2` and `separation-episode` of `scripts/founder-measure.sh` run these bench modes, so the per-stem values come with their next run; no GPU run has measured them yet.
 
@@ -354,7 +381,7 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 - **`leakage / mix_speech`** is the share of the speech Silero hears in the mix that is **not removed** from the background: 1 means none was removed, 0 means all. `leakage` can only be above `mix_speech` through the judge's noise, so a ratio near 1 says the model did not take the speech out as far as the judge can tell, and a high `leakage` next to an equally high `mix_speech` is not speech the model added. Both values need the same cues, which holds for one clip in any run. A low `mix_speech` (few cue seconds with speech in the mix) makes the ratio unreliable; read the two values then, not the ratio.
 - **`per stem` table.** `background` repeats the clip's `rms_ratio_db` and `voice_leakage`. `music` and `effects` are the raw stems before they are added, so they show where speech remains: if `leakage` is high in `music` but low in `effects` the voice stayed in the music stem, and the reverse for effects. Their `rms_in_cues_db` shows how much of the mix energy each stem holds inside the cues. A value `absent` is a stem that was not written or could not be read, not a zero.
 - **Models and runs.** `mix_speech` is the same for every model on a clip, so it is the common baseline of a model comparison; the per-stem rows are per model.
-- **Values so far.** The five public clips have `mix_speech` 0.767, 0.776, 0.159, 0.920 and 0.789 from a CPU run, and the GPU leakage of BandIt Plus is 0.96 to 1.00 of it ([separation-parts-eval.md](separation-parts-eval.md#2-quality-per-clip)). The `mix_speech` of `dbz-goku-vs-vegeta` and all per-stem values are **open**: they come with the next collected `scripts/founder-measure.sh` run (parts `separation-clips`, `separation-clips-bandit-v2` and `separation-episode`, [open-measurements.md](open-measurements.md#separation-clips-bandit-v2)).
+- **Values so far.** The five public clips have `mix_speech` 0.767, 0.776, 0.159, 0.920 and 0.789 from a CPU run, and the GPU leakage of BandIt Plus is 0.96 to 1.00 of it ([separation-parts-eval.md](separation-parts-eval.md#2-quality-per-clip)). The `mix_speech` of `dbz-goku-vs-vegeta` and all per-stem values of the film clips are **open** (the per-stem values of the built clip from a CPU run are [above](#reference-based-values)): they come with the next collected `scripts/founder-measure.sh` run (parts `separation-clips`, `separation-clips-bandit-v2` and `separation-episode`, [open-measurements.md](open-measurements.md#separation-clips-bandit-v2)).
 
 **Reading `leakage` with `leak_floor` and `voice_dB`.** `leakage` alone cannot say whether the speech Silero finds in the background is audible speech. The other two values give the context (all three are in the clip table and the JSON of every run; the `seam` block has them for the normal and the parted run, with deltas):
 

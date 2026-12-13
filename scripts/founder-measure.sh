@@ -13,7 +13,8 @@
 #                    runs scripts/bench-separation.sh --episode-only --episode FILE: no clip bench, unless separation-clips
 #                    is selected too, which runs once on its own without --episode.
 #   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet (the part
-#                    separation-clips-bandit-v2 needs it: it measures the same six clips as separation-clips)
+#                    separation-clips-bandit-v2 needs it: it measures the same six clips as separation-clips, and the built
+#                    clip built-inakura-terraces, which its setup builds with pewpew-syncro-fetch-clips --only)
 #   --only IDS       run only these parts (also a done part, a backlog part or a part that is on hold)
 #   --skip IDS       leave these parts out
 #   --include-backlog  also run the frozen tuning backlog (group backlog), with the Ollama models it needs
@@ -487,6 +488,11 @@ else
   if selected separation-clips-bandit-v2; then
     log "== Setup (for the part separation-clips-bandit-v2) Bandit v2 multi weights"
     setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
+    # The built clip with true stems (scored against them: SI-SDR and speech leak) is one more clip of this part: it is built
+    # from public sources by the same fetch command, and the bench takes every clip with a ja.srt. The general fetch above
+    # already built it; this step names it, so the part does not depend on that, and is a no-op when the build exists.
+    log "== Setup (for the part separation-clips-bandit-v2) built clip built-inakura-terraces"
+    setup_step fetch-built-clip pewpew-syncro-fetch-clips --only built-inakura-terraces
   fi
 fi
 

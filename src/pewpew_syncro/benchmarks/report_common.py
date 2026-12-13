@@ -27,6 +27,7 @@ class ClipInput:
     glossary: Path | None = None
     annotation: list[Annotated] = field(default_factory=list)
     cer_comparable: bool = True
+    references: dict[str, Path] = field(default_factory=dict)  # true stems (`speech`, `background`) of the separation bench
 
 
 @dataclass

@@ -1,0 +1,231 @@
+{
+  "name": "built-inakura-terraces",
+  "title": "Wikipedia reading about Inakura terraces over a music bed, built with true stems",
+  "source_page_url": "https://commons.wikimedia.org/wiki/File:日本語版ウィキペディア_録音記事「稲倉の棚田」2026年11月11日10時18分.ogg",
+  "original_source": "Built by pewpew_syncro.benchmarks.built_clip from the four sources in build.sources; no single source file.",
+  "licence": {
+    "name": "CC BY-SA 4.0 (the strongest condition among the sources: ShareAlike and attribution; the music and effects are CC0)",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "proof": {
+      "page": "https://commons.wikimedia.org/wiki/File:日本語版ウィキペディア_録音記事「稲倉の棚田」2026年11月11日10時18分.ogg",
+      "quote": "{{self|cc-by-sa-4.0}}",
+      "accessed": "2026-12-13",
+      "note": "The Commons wikitext of the speech file carries the template quoted; the music and effect pages carry {{cc0}} and {{self|cc-zero}} (their sources: Free Music Archive for the music, own work of the authors for the effects)."
+    },
+    "reasoning": "CC BY-SA 4.0 allows adapting and redistributing the recording, also mixed with other works, when the result carries the same licence and the attribution; the CC0 sources have no condition. This is the project's reading, not legal advice. The mix is a derivative of the speech, so it and its two stems are CC BY-SA 4.0.",
+    "attribution": "Speech: 日本語版ウィキペディア 録音記事「稲倉の棚田」(2026-11-11 10:18 revision), spoken by 麦茶亭しげちー, text by the authors of the Japanese Wikipedia article 稲倉の棚田, CC BY-SA 4.0, via Wikimedia Commons. Music: 'Superconnected sleep' by Soft and Furious, CC0 1.0. Effects: 'Sound Effect - Door Bell' by Amada44, CC0 1.0; 'Windglockenspiel.Koshi' by Membeth, CC0 1.0. The clip is a mix of these sources (utterances cut and placed, music and effects mixed under them at fixed levels, see `build`); it is released under CC BY-SA 4.0."
+  },
+  "build": {
+    "recipe": "pewpew_syncro.benchmarks.built_clip",
+    "sample_rate": 44100,
+    "channels": 2,
+    "duration_s": 60.0,
+    "edge_fade_s": 0.01,
+    "sources": {
+      "speech": {
+        "title": "日本語版ウィキペディア 録音記事「稲倉の棚田」2026年11月11日10時18分.ogg",
+        "page_url": "https://commons.wikimedia.org/wiki/File:日本語版ウィキペディア_録音記事「稲倉の棚田」2026年11月11日10時18分.ogg",
+        "download_url": "https://upload.wikimedia.org/wikipedia/commons/b/ba/%E6%97%A5%E6%9C%AC%E8%AA%9E%E7%89%88%E3%82%A6%E3%82%A3%E3%82%AD%E3%83%9A%E3%83%87%E3%82%A3%E3%82%A2_%E9%8C%B2%E9%9F%B3%E8%A8%98%E4%BA%8B%E3%80%8C%E7%A8%B2%E5%80%89%E3%81%AE%E6%A3%9A%E7%94%B0%E3%80%8D2026%E5%B9%B411%E6%9C%8811%E6%97%A510%E6%99%8218%E5%88%86.ogg",
+        "author": "麦茶亭しげちー (speaker); authors of the Japanese Wikipedia article 稲倉の棚田 (text)",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+        "file": "日本語版ウィキペディア 録音記事「稲倉の棚田」2026年11月11日10時18分.ogg",
+        "time_range_used": "12.12 s to 58.81 s, eight sentences (see utterances)",
+        "size_bytes": 1069909,
+        "sha1": "1fe7f9bb97541acccc47fcb226877ba3dd36ec2e",
+        "sha256": "5b14034e7873416c0a9ec71e74b1f8232cce6812e1ebead1f2993d95592b0241",
+        "cache_name": "built-speech-inakura"
+      },
+      "music": {
+        "title": "Soft and Furious - 06 - Superconnected sleep.ogg",
+        "page_url": "https://commons.wikimedia.org/wiki/File:Soft_and_Furious_-_06_-_Superconnected_sleep.ogg",
+        "download_url": "https://upload.wikimedia.org/wikipedia/commons/2/25/Soft_and_Furious_-_06_-_Superconnected_sleep.ogg",
+        "author": "Soft and Furious",
+        "licence": "CC0 1.0",
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "file": "Soft and Furious - 06 - Superconnected sleep.ogg",
+        "time_range_used": "0 s to 60 s",
+        "size_bytes": 2866447,
+        "sha1": "e18e040e43626c6ffabd9808bf1ef4771ade885f",
+        "sha256": "89913868129f46575fdc1029b798e0bf5be7d225c968d46ccef3ba549516563a",
+        "cache_name": "built-music-superconnected-sleep"
+      },
+      "bell": {
+        "title": "Sound Effect - Door Bell.ogg",
+        "page_url": "https://commons.wikimedia.org/wiki/File:Sound_Effect_-_Door_Bell.ogg",
+        "download_url": "https://upload.wikimedia.org/wikipedia/commons/3/34/Sound_Effect_-_Door_Bell.ogg",
+        "author": "Amada44",
+        "licence": "CC0 1.0",
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "file": "Sound Effect - Door Bell.ogg",
+        "time_range_used": "whole file (3.70 s)",
+        "size_bytes": 98867,
+        "sha1": "aed3d54e71e1309b820c78b6e7d6aa3d8614eac3",
+        "sha256": "3a00855408e16a823176c25052bc801b2f70023c382e75fa11d7d913609daa80",
+        "cache_name": "built-effect-door-bell"
+      },
+      "chime": {
+        "title": "Windglockenspiel.Koshi.ogg",
+        "page_url": "https://commons.wikimedia.org/wiki/File:Windglockenspiel.Koshi.ogg",
+        "download_url": "https://upload.wikimedia.org/wikipedia/commons/a/a6/Windglockenspiel.Koshi.ogg",
+        "author": "Membeth",
+        "licence": "CC0 1.0",
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "file": "Windglockenspiel.Koshi.ogg",
+        "time_range_used": "0 s to 6 s",
+        "size_bytes": 1420891,
+        "sha1": "1c41e7f03f9cbc886c15c60b80233964f91aaf99",
+        "sha256": "1f8b33ad604ef9ff5ba1ad901401b6d182f9db94e28f62a5ed930ff2f281b741",
+        "cache_name": "built-effect-wind-chime"
+      }
+    },
+    "utterances": [
+      {
+        "id": "u1",
+        "source": "speech",
+        "start": 12.12,
+        "end": 18.15,
+        "at": 1.8,
+        "gain_db": 0.0,
+        "text": "稲倉の棚田は、長野県上田市の北東部に位置する棚田。"
+      },
+      {
+        "id": "u2",
+        "source": "speech",
+        "start": 19.02,
+        "end": 26.6,
+        "at": 10.23,
+        "gain_db": 0.0,
+        "text": "1999年、平成11年には、日本の棚田百選にも選ばれた。"
+      },
+      {
+        "id": "u3",
+        "source": "speech",
+        "start": 27.67,
+        "end": 29.94,
+        "at": 19.41,
+        "gain_db": 0.0,
+        "text": "上田市、戸の城地区に位置する。"
+      },
+      {
+        "id": "u4",
+        "source": "speech",
+        "start": 30.85,
+        "end": 34.11,
+        "at": 23.48,
+        "gain_db": 0.0,
+        "text": "棚田の数は780枚ほどあり、"
+      },
+      {
+        "id": "u5",
+        "source": "speech",
+        "start": 34.52,
+        "end": 41.0,
+        "at": 28.94,
+        "gain_db": 0.0,
+        "text": "棚田面積は30ヘクタールで、標高は約640から900メートル。"
+      },
+      {
+        "id": "u6",
+        "source": "speech",
+        "start": 41.45,
+        "end": 44.04,
+        "at": 36.82,
+        "gain_db": 0.0,
+        "text": "高低差約260メートル。"
+      },
+      {
+        "id": "u7",
+        "source": "speech",
+        "start": 47.07,
+        "end": 51.49,
+        "at": 41.41,
+        "gain_db": 0.0,
+        "text": "軽犯に多数の横穴式古墳が存在することから、"
+      },
+      {
+        "id": "u8",
+        "source": "speech",
+        "start": 52.04,
+        "end": 58.81,
+        "at": 48.43,
+        "gain_db": 0.0,
+        "text": "古墳時代またはそれ以前から田中周辺に人々の営みがあったと考えられている。"
+      }
+    ],
+    "music": {
+      "source": "music",
+      "start": 0.0,
+      "fade_in_s": 2.0,
+      "fade_out_s": 4.0,
+      "gain_db": -19.0
+    },
+    "effects": [
+      {
+        "id": "e1",
+        "source": "bell",
+        "at": 0.3,
+        "gain_db": -6.0,
+        "fade_out_s": 0.3
+      },
+      {
+        "id": "e2",
+        "source": "chime",
+        "start": 0.0,
+        "end": 6.0,
+        "at": 23.0,
+        "gain_db": 3.0,
+        "fade_out_s": 1.0
+      },
+      {
+        "id": "e3",
+        "source": "bell",
+        "at": 50.5,
+        "gain_db": -6.0,
+        "fade_out_s": 0.3
+      }
+    ],
+    "levels": {
+      "speech_gain_db": 0.0,
+      "music_gain_db": -19.0,
+      "effect_gain_db": {
+        "e1": -6.0,
+        "e2": 3.0,
+        "e3": -6.0
+      },
+      "speech_to_background_db": 5.21
+    },
+    "output_sha256": {
+      "mix": "2344ad7ae6305dc6b9195a70fe37af1e8dfb168b4940528bcb871c9cab11e297",
+      "speech": "2612aee82730450004a06fb42f05ac6ed924e6a2d8bc5671750f88bf826296bd",
+      "background": "782c5c8b0033766f0ab79e5ddf06c45343bef44b08592169b27356d564795df0"
+    }
+  },
+  "covers": {
+    "anime_style_with_music_effects": false,
+    "several_speakers": false,
+    "fast_dialogue": false,
+    "quiet": false,
+    "other": "Built test clip: one clean speaker (spoken Wikipedia article, 8 utterances with pauses) over a modern synth-pop music bed and 3 effects. The true speech and true background stems are the references, so the separation can be scored against them."
+  },
+  "references": {
+    "speech": "reference-speech.wav",
+    "background": "reference-background.wav",
+    "ja": {
+      "file": "ja.srt",
+      "source_or_method": "Cue times are the placement times of the utterances in build.utterances (derived by built_clip.render_cues, not detected). Text: Whisper large-v3 (transformers, CPU, bfloat16, greedy, language ja) decoded each utterance cut from the source.",
+      "checking": "NOT checked against the Wikipedia article (ja.wikipedia.org was not reachable when the clip was made) and NO human listened to it. The text is a machine transcript; cues 3, 7 and 8 contain words that look misrecognised. The separation bench uses only the cue times.",
+      "date": "2026-12-13",
+      "status": "machine transcript, awaiting a check by a Japanese speaker",
+      "cue_count": 8,
+      "uncertain_cues": [
+        3,
+        7,
+        8
+      ],
+      "licence": "CC BY-SA 4.0 (text of the Wikipedia article)"
+    },
+    "licence_of_references": "CC BY-SA 4.0, derived from the speech source; the stems are rendered by the build",
+    "status": "speech and background are exact (speech + background = mix, 16-bit); ja.srt: machine transcript with recipe times, see ja"
+  }
+}

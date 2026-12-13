@@ -8,7 +8,10 @@ import pytest
 from pewpew_syncro.benchmarks import fetch
 
 ROOT = Path(__file__).resolve().parent.parent
-METADATA = [path for path in sorted((ROOT / "benchmarks" / "clips").glob("*/metadata.json")) if not fetch.is_local_only(path)]
+METADATA = [
+    path for path in sorted((ROOT / "benchmarks" / "clips").glob("*/metadata.json"))
+    if not fetch.is_local_only(path) and not fetch.is_built(path)  # a built clip has its own checks in test_built_clip.py
+]
 PAYLOAD = b"clip data"
 
 

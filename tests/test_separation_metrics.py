@@ -206,3 +206,49 @@ def test_silero_helper_hands_the_asr_vad_a_16k_mono_float32_signal(monkeypatch):
     assert seen["audio"].dtype == np.float32 and seen["audio"].shape == (16_000 * 2,)
     sm.silero_speech_spans(np.zeros(48_000), 48_000)
     assert seen["audio"].shape == (16_000,)
+
+
+def test_a_perfect_or_scaled_estimate_gives_the_ceiling_and_a_scaled_copy_scores_like_the_copy():
+    reference = noise(1)
+    assert sm.si_sdr(reference, reference) == sm.DB_CEIL
+    assert sm.si_sdr(0.25 * reference, reference) == sm.DB_CEIL
+    noisy = reference + 0.1 * noise(2)
+    assert sm.si_sdr(7.0 * noisy, reference) == pytest.approx(sm.si_sdr(noisy, reference))
+
+
+def test_si_sdr_of_the_reference_plus_independent_noise_is_the_signal_to_noise_ratio():
+    reference = noise(1, seconds=60)
+    for noise_gain, snr_db in ((0.1, 20.0), (1.0, 0.0)):
+        # equal-variance uniform noise scaled by noise_gain is 20 log10(1 / noise_gain) dB below the reference
+        assert sm.si_sdr(reference + noise_gain * noise(2, seconds=60), reference) == pytest.approx(snr_db, abs=0.5)
+
+
+def test_si_sdr_ignores_a_dc_offset_and_compares_over_the_common_length_of_the_mono_downmix():
+    reference = noise(1)
+    stereo = np.stack([reference + 3.0, reference + 3.0], axis=1)[: 8 * RATE]
+    assert sm.si_sdr(stereo, reference) == sm.DB_CEIL
+
+
+def test_si_sdr_of_an_unrelated_or_silent_estimate_is_very_low_and_of_a_silent_reference_undefined():
+    reference = np.sin(np.arange(SECONDS * RATE) * 2 * np.pi * 50 / RATE)
+    orthogonal = np.cos(np.arange(SECONDS * RATE) * 2 * np.pi * 50 / RATE)
+    assert sm.si_sdr(orthogonal, reference) < -60.0
+    assert sm.si_sdr(np.zeros_like(reference), reference) == DB_FLOOR
+    assert sm.si_sdr(reference, np.zeros_like(reference)) is None
+
+
+def test_a_background_that_still_holds_the_speech_leaks_about_zero_db_and_a_clean_one_very_little():
+    speech = noise(1)
+    assert sm.speech_leak_db(speech, speech) == pytest.approx(0.0, abs=1e-6)
+    assert sm.speech_leak_db(speech + noise(2), speech) == pytest.approx(0.0, abs=0.5)  # the noise is independent of it
+    assert sm.speech_leak_db(0.5 * speech, speech) == pytest.approx(20 * math.log10(0.5))
+    sine, cosine = (f(np.arange(SECONDS * RATE) * 2 * np.pi * 50 / RATE) for f in (np.sin, np.cos))
+    assert sm.speech_leak_db(cosine, sine) < -60.0
+    assert sm.speech_leak_db(np.zeros_like(speech), speech) == DB_FLOOR
+    assert sm.speech_leak_db(speech, np.zeros_like(speech)) is None
+
+
+def test_the_reference_metrics_are_json_safe():
+    reference = noise(1)
+    results = [sm.si_sdr(reference, reference), sm.si_sdr(reference, 0 * reference), sm.speech_leak_db(0 * reference, reference)]
+    assert json.loads(json.dumps(results, allow_nan=False)) == results
