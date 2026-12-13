@@ -1,4 +1,6 @@
-"""Download, verify and cut the benchmark clips described in benchmarks/clips/*/metadata.json."""
+"""Download, verify and cut the benchmark clips described in benchmarks/clips/*/metadata.json.
+
+A clip with a `build` section is rendered from several sources by `built_clip` instead of cut from one."""
 
 from __future__ import annotations
 
@@ -71,6 +73,11 @@ def load_clip(path: Path) -> Clip:
 def is_local_only(path: Path) -> bool:
     """True for a clip whose video sits in its own folder: there is nothing to fetch."""
     return bool(json.loads(path.read_text(encoding="utf-8")).get("local_only"))
+
+
+def is_built(path: Path) -> bool:
+    """True for a clip that is rendered from several sources by `built_clip` instead of cut from one."""
+    return "build" in json.loads(path.read_text(encoding="utf-8"))
 
 
 def _validate(clip: Clip) -> str | None:
@@ -222,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--probe", action="store_true", help="report the silent share of each cut")
     args = parser.parse_args(argv)
 
+    from pewpew_syncro.benchmarks import built_clip
+
     paths = [path for path in sorted(CLIPS_DIR.glob("*/metadata.json")) if not is_local_only(path)]
     names = [path.parent.name for path in paths]
     unknown = set(args.only or ()) - set(names)
@@ -235,9 +244,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         print(path.parent.name)
         try:
-            status = fetch_clip(load_clip(path), args.dest, cache, args.pin, args.probe)
+            if is_built(path):
+                status = built_clip.build_clip(path, args.dest, cache)
+            else:
+                status = fetch_clip(load_clip(path), args.dest, cache, args.pin, args.probe)
             print(f"  ok: {status}")
-        except (FetchError, tools.ToolError) as err:
+        except (FetchError, built_clip.BuildError, tools.ToolError) as err:
             failed += 1
             print(f"  FAILED: {err}", file=sys.stderr)
     if failed:
