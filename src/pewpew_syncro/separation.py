@@ -70,6 +70,17 @@ class SeparationError(ToolError):
     """The voice separation is not installed or failed."""
 
 
+class SeparateVoiceFailed(SeparationError):
+    """The `separate_voice` step failed; the pipeline raises it, so the subtitles and the video are already written.
+
+    `context` is the pipeline context before the step. The check that runs before any work raises plain SeparationError.
+    """
+
+    def __init__(self, message: str, context: PipelineContext) -> None:
+        super().__init__(message)
+        self.context = context
+
+
 def model_dir(model: str = DEFAULT_SEPARATION_MODEL) -> Path:
     """The folder of the model files, in the user's cache; each model has its own folder next to the other's."""
     cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"

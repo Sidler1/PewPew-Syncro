@@ -7,6 +7,7 @@ from pewpew_syncro import cli
 from pewpew_syncro.config import Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
+from pewpew_syncro.separation import SeparateVoiceFailed, SeparationError
 from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import ToolError
 from pewpew_syncro.vocalization import VOCALIZATION
@@ -192,6 +193,99 @@ def test_cli_reports_gpu_out_of_memory_without_traceback(monkeypatch, tmp_path, 
     assert "--asr-batch-size" not in err and "Traceback" not in err
 
 
+class Write:
+    """A step that writes the subtitles and the video, as the mux does."""
+
+    name = "mux_subtitles"
+
+    def run(self, context):
+        srt, mkv = context.config.output_dir / "a.srt", context.config.output_dir / "a.mkv"
+        srt.parent.mkdir(parents=True, exist_ok=True)
+        srt.touch()
+        mkv.touch()
+        return replace(context, srt_path=srt, output_video=mkv)
+
+
+class Raises:
+    def __init__(self, name):
+        self.name = name
+
+    def run(self, context):
+        raise SeparationError("worker died")
+
+
+def test_cli_prints_the_outputs_before_the_error_when_only_the_separation_fails(monkeypatch, tmp_path, capsys):
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    out_dir = tmp_path / "out"
+    monkeypatch.setattr(cli, "default_pipeline", lambda config: Pipeline([Write(), Raises("separate_voice")]))
+
+    assert cli.main([str(video), "--output-dir", str(out_dir)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out.endswith(f"Subtitles: {out_dir / 'a.srt'}\nVideo: {out_dir / 'a.mkv'}\n")
+    assert captured.err == "Error: worker died\n"
+
+
+def test_cli_prints_no_outputs_when_the_failure_comes_before_the_mux(monkeypatch, tmp_path, capsys):
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    monkeypatch.setattr(cli, "default_pipeline", lambda config: Pipeline([Raises("transcribe"), Write()]))
+
+    assert cli.main([str(video), "--output-dir", str(tmp_path / "out")]) == 1
+
+    captured = capsys.readouterr()
+    assert "Subtitles:" not in captured.out and "Video:" not in captured.out
+    assert captured.err == "Error: worker died\n"
+
+
+def test_cli_prints_no_outputs_when_the_separation_fails_without_the_files(monkeypatch, tmp_path, capsys):
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    monkeypatch.setattr(cli, "default_pipeline", lambda config: Pipeline([Raises("separate_voice")]))
+
+    assert cli.main([str(video)]) == 1
+
+    captured = capsys.readouterr()
+    assert "Subtitles:" not in captured.out
+    assert captured.err == "Error: worker died\n"
+
+
 def test_cli_missing_input_file(tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.mp4")]) == 1
     assert "not found" in capsys.readouterr().err
+
+
+def test_a_separation_error_of_the_separation_step_carries_the_context_before_it():
+    def fail(context):
+        raise SeparationError("worker died")
+
+    class Separate:
+        name = "separate_voice"
+
+        def run(self, context):
+            return fail(context)
+
+    pipeline = Pipeline([FakeStep("a", []), Separate()])
+
+    with pytest.raises(SeparateVoiceFailed, match="worker died") as raised:
+        pipeline.run(make_context())
+
+    assert list(raised.value.context.artifacts) == ["a"]
+    assert isinstance(raised.value, SeparationError)
+
+
+def test_a_separation_error_of_another_step_or_of_a_check_stays_plain():
+    class Raises:
+        name = "transcribe"
+
+        def run(self, context):
+            raise SeparationError("not from the separation step")
+
+    def check():
+        raise SeparationError("not installed")
+
+    for pipeline in (Pipeline([Raises()]), Pipeline([FakeStep("a", [])], checks=[check])):
+        with pytest.raises(SeparationError) as raised:
+            pipeline.run(make_context())
+        assert not isinstance(raised.value, SeparateVoiceFailed)
