@@ -39,6 +39,19 @@ STEM_METRICS = (("rms_in_cues_db", 1), ("leakage", 3))
 ABSENT = "absent"  # the value of a stem metric when the stem was not written (older run, or no separate stems)
 SEAM_WINDOW_S = 2.5  # the background of the two runs is compared this far either side of each seam
 SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db", "leakage_floor", "voice_rms_in_cues_db")
+# Against the true stems of a clip with `references` in its metadata.json; the table headers are in the same order.
+REFERENCE_METRICS = ("si_sdr_voice_db", "si_sdr_background_db", "speech_in_background_db")
+REFERENCE_HEADER = ["SI-SDR voice dB", "SI-SDR bg dB", "speech in bg dB"]
+REFERENCE_NOTES = (
+    (
+        "SI-SDR voice / bg: scale-invariant SDR of the voice stem against the true speech and of the background stem against "
+        "the true background in dB (higher is better; clips without true stems: n/a)"
+    ),
+    (
+        "speech in bg: energy of the projection of the background stem onto the true speech relative to the true speech in dB "
+        "(about 0 = all the speech is still in the background, very low = none)"
+    ),
+)
 SEPARATION_STAT_KEYS = (
     "wall_seconds", "extract_seconds", "model_seconds", "mix_seconds",
     "peak_vram_reserved_gib", "peak_vram_allocated_gib", "peak_rss_gib",
@@ -88,6 +101,35 @@ def _stem_metrics(
         "leakage_floor": separation_metrics.leakage_floor(background, rate, cues, vad=judge),
         "voice_rms_in_cues_db": separation_metrics.voice_rms_in_cues_db(voice, mix, rate, cues),
     }
+
+
+def _read_reference(path: Path | None, rate: int) -> Any:
+    """The reference stem at the track's `rate`; None without a path. Another rate is an error: no resampling is done."""
+    if path is None:
+        return None
+    import soundfile
+
+    stem, stem_rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+    if stem_rate != rate:
+        raise SeparationError(f"The reference {path.name} has {stem_rate} Hz, the extracted track {rate} Hz.")
+    return stem
+
+
+def reference_metrics(references: dict[str, Path], voice: Any, background: Any, rate: int) -> dict[str, float | None]:
+    """The values against the clip's true stems; each is None when the stem it needs is not in `references`.
+
+    The voice stem is judged against the true speech, the background stem against the true background, and the
+    speech left in the background stem against the true speech.
+    """
+    values: dict[str, float | None] = dict.fromkeys(REFERENCE_METRICS)
+    speech = _read_reference(references.get("speech"), rate)
+    if speech is not None:
+        values["si_sdr_voice_db"] = separation_metrics.si_sdr(voice, speech)
+        values["speech_in_background_db"] = separation_metrics.speech_leak_db(background, speech)
+    true_background = _read_reference(references.get("background"), rate)
+    if true_background is not None:
+        values["si_sdr_background_db"] = separation_metrics.si_sdr(background, true_background)
+    return values
 
 
 def stems_worker_args(folder: Path) -> list[str]:
@@ -317,6 +359,7 @@ def separate_clip(
         "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
         "mix_speech_in_cues": mix_speech_metric(mix, rate, cues),  # once per clip: it does not depend on the model
         **metrics,
+        **reference_metrics(clip.references, voice, background, rate),
         "stems": per_stem_metrics(metrics, raw, mix, rate, cues),
         **{key: stats.get(key) for key in SEPARATION_STAT_KEYS},
         "excerpt_start_s": round(offset, 3),
@@ -407,6 +450,7 @@ def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         "mix_speech_in_cues": _mean([row.get("mix_speech_in_cues") for row in rows]),
         "stems": mean_stems([row.get("stems") for row in rows]),
         **{key: _mean([row[key] for row in rows]) for key in SEPARATION_METRICS},
+        **{key: _mean([row.get(key) for row in rows]) for key in REFERENCE_METRICS},
         "wall_seconds": None if None in wall else sum(wall),
         "peak_vram_reserved_gib": _max([row["peak_vram_reserved_gib"] for row in rows]),
         "peak_vram_allocated_gib": _max([row["peak_vram_allocated_gib"] for row in rows]),
@@ -544,7 +588,13 @@ def render_separation_report(
         ]
         for name, values in sections.items()
     ]
-    status = "CRASHED" if crash else "completed with failed clips" if report["failed"] else "ok"
+    with_references = any(values.get(key) is not None for values in sections.values() for key in REFERENCE_METRICS)
+    if with_references:  # the columns only appear when a clip has true stems; a run without them is unchanged
+        rows = [
+            [*row, *(cell(values.get(key), 1) for key in REFERENCE_METRICS)]
+            for row, values in zip(rows, sections.values())
+        ]
+    status ="CRASHED" if crash else "completed with failed clips" if report["failed"] else "ok"
     lines = [
         BLOCK_START,
         f"status: {status}",
@@ -560,7 +610,7 @@ def render_separation_report(
     if rows:
         header = [
             "clip", "audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
-            "wall s", "peak VRAM GiB", "peak RSS GiB",
+            "wall s", "peak VRAM GiB", "peak RSS GiB", *(REFERENCE_HEADER if with_references else []),
         ]
         lines += [
             "", format_table(header, rows), "",
@@ -575,6 +625,7 @@ def render_separation_report(
             "leak_floor: share of the time outside the cues with VAD speech in the background stem (the judge's false alarms)",
             "voice_dB: voice stem relative to the mix inside the cues in dB (very negative = the voice stem is near silent)",
             "TOTAL: the metrics are means over the clips, audio s and wall s sums, the peaks maxima; n/a = not measured",
+            *(REFERENCE_NOTES if with_references else []),
             f"excerpts: {settings['excerpt_seconds']:g} s of mix and background per clip from the start of its first cue "
             f"(kept inside the clip) as {EXCERPT_DIR}/<clip>.mix.wav and <clip>.background.wav next to the result file",
         ]

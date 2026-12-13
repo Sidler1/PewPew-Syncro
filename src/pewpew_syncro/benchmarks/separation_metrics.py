@@ -5,6 +5,10 @@ Signals are numpy arrays of shape (frames,) or (frames, channels) at one sample 
 must have the same channel count and are compared over their common length. Every result is a plain float or None
 (None: the metric is undefined, e.g. no cues), so it can go straight into JSON. Decibel values never reach -inf: they
 are clamped to `DB_FLOOR`, which is what equal signals (no loss) and a silent numerator give.
+
+The reference-based metrics (`si_sdr`, `speech_leak_db`) compare a stem with the true stem of the same clip. They work
+on the mono downmix, over the common length, at one sample rate (the caller makes sure both have it) and are clamped
+to [`DB_FLOOR`, `DB_CEIL`]; None when the reference is silent.
 """
 
 from __future__ import annotations
@@ -23,6 +27,8 @@ VadFunction = Callable[[Any, int], list[Interval]]
 
 # Stand-in for -inf dB, so that results stay JSON-safe.
 DB_FLOOR = -120.0
+# Stand-in for +inf dB (a perfect estimate), for the same reason.
+DB_CEIL = 120.0
 _VAD_RATE = 16_000
 
 
@@ -206,6 +212,51 @@ def music_effects_loss_db(mix: Any, background: Any, sample_rate: int, intervals
     if not wanted.size:
         return None
     return _db(float(np.sum((wanted - reference) ** 2)), float(np.sum(wanted**2)))
+
+
+def _centred_mono(first: Any, second: Any) -> tuple[Any, Any]:
+    """Both signals as zero-mean mono vectors over their common length."""
+    first, second = _signal(first).mean(axis=1), _signal(second).mean(axis=1)
+    frames = min(len(first), len(second))
+    first, second = first[:frames], second[:frames]
+    return first - first.mean() if frames else first, second - second.mean() if frames else second
+
+
+def si_sdr(estimate: Any, reference: Any) -> float | None:
+    """Scale-invariant SDR in dB: 10 log10(|t|^2 / |estimate - t|^2) with t = (<estimate, reference> / <reference, reference>) * reference.
+
+    Both signals are zero-mean first. 0 dB and below: the estimate is mostly not the reference; a scaled copy of the
+    reference gives `DB_CEIL`, an estimate orthogonal to it `DB_FLOOR`. None when the reference is silent.
+    """
+    estimate, reference = _centred_mono(estimate, reference)
+    energy = float(np.dot(reference, reference))
+    if energy <= 0.0:
+        return None
+    target = (float(np.dot(estimate, reference)) / energy) * reference
+    return _clamped_db(float(np.dot(target, target)), float(np.sum((estimate - target) ** 2)))
+
+
+def speech_leak_db(background: Any, speech: Any) -> float | None:
+    """Speech left in a background estimate in dB: 10 log10(|p|^2 / |speech|^2), p = the projection of the background onto the true speech.
+
+    Both signals are zero-mean first. About 0 dB: the background still holds the whole speech; very low (down to
+    `DB_FLOOR`): none of it. None when the speech is silent.
+    """
+    background, speech = _centred_mono(background, speech)
+    energy = float(np.dot(speech, speech))
+    if energy <= 0.0:
+        return None
+    projection = (float(np.dot(background, speech)) / energy) * speech
+    return _clamped_db(float(np.dot(projection, projection)), energy)
+
+
+def _clamped_db(numerator: float, denominator: float) -> float:
+    """10 log10 of an energy ratio within [`DB_FLOOR`, `DB_CEIL`]: a silent numerator gives the floor, a silent denominator the ceiling."""
+    if numerator <= 0.0:
+        return DB_FLOOR
+    if denominator <= 0.0:
+        return DB_CEIL
+    return float(min(DB_CEIL, max(DB_FLOOR, 10.0 * np.log10(numerator / denominator))))
 
 
 def max_seam_difference(
