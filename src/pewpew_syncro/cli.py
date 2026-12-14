@@ -241,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{kind.capitalize()} stem: {context.artifacts[kind]}")
     if context.separation_stats is not None:
         print(f"Voice separation: {format_stats(context.separation_stats)}")
+        if context.separation_stats.voice_warning:
+            print(f"Warning: {context.separation_stats.voice_warning}")
     for found in context.skip_ranges:
         print(f"Skipped {found.kind}: {found.start:g}-{found.end:g} s ({found.source})")
     return 0

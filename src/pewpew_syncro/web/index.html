@@ -8,7 +8,7 @@
   :root {
     color-scheme: dark;
     --bg: #0b0e12; --text: #e6edf3; --card: #141a21; --line: #232c37; --rail: #10151b;
-    --mute: #93a1b2; --red: #ff7a85; --green: #3fcf8e; --blue: #5aa9ff; --teal: #2fd4c4;
+    --mute: #93a1b2; --red: #ff7a85; --green: #3fcf8e; --blue: #5aa9ff; --teal: #2fd4c4; --amber: #f0b429;
   }
   * { box-sizing: border-box; }
   body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; margin: 0; }
@@ -76,6 +76,8 @@
   .log { font-size: .78rem; line-height: 1.6; color: var(--mute); margin-top: .5rem; overflow-wrap: anywhere; }
   .dl { margin-top: .5rem; display: flex; gap: .75rem; flex-wrap: wrap; }
   .errbox { margin-top: .5rem; border: 1px solid var(--red); background: color-mix(in srgb, var(--red) 12%, var(--card)); color: var(--red); border-radius: .3rem; padding: .5rem .75rem; font-size: .85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  .warnbox { margin-top: .5rem; border: 1px solid var(--amber); background: color-mix(in srgb, var(--amber) 12%, var(--card)); color: var(--amber); border-radius: .3rem; padding: .5rem .75rem; font-size: .85rem; overflow-wrap: anywhere; }
 
   @media (max-width: 50rem) {
     .app { grid-template-columns: 1fr; }
@@ -300,6 +302,7 @@ function jobCard(job) {
     card.append(downloads);
     if (job.separation_error) card.append(element("div", "errbox", `Voice separation failed: ${job.separation_error}`));
     else if (job.separate_voice) card.append(separationInfo(job));
+    if (job.separation && job.separation.voice_warning) card.append(element("div", "warnbox", job.separation.voice_warning));
   }
   if (job.status === "failed") card.append(element("div", "errbox", job.error || "Failed"));
   return card;

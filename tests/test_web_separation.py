@@ -15,6 +15,7 @@ from pewpew_syncro.config import Config
 from pewpew_syncro.pipeline import Pipeline
 from pewpew_syncro.separation import SeparationError
 from pewpew_syncro.steps.base import SeparationStats
+from pewpew_syncro.voice_check import VOICE_WARNING
 from pewpew_syncro.web import jobs as jobs_module
 from pewpew_syncro.web.jobs import STATE_NAME, JobQueue, JobStatus
 from pewpew_syncro.web.server import JobServer
@@ -233,6 +234,53 @@ def test_a_separation_job_reports_its_stems_and_figures(make_queue, separation_r
         "42.5 s (extract 1.5 s, model 38.0 s, mix 3.0 s), peak VRAM 5.25 GiB reserved / 4.50 GiB allocated, "
         "peak RAM 2.75 GiB"
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "warning"),
+    [(-60.0, VOICE_WARNING), (-1.7, None), (None, None)],
+    ids=["below the threshold", "above it", "not measured"],
+)
+def test_the_job_json_carries_the_voice_value_and_the_warning_and_the_job_stays_done(
+    make_queue, separation_ready, value, warning
+):
+    stats = replace(STATS, voice_rms_in_cues_db=value, voice_warning=warning)
+    jobs = make_queue(lambda config: Pipeline([WriteOutputs(), WriteStems(stats)]))
+    server, url = serve(jobs)
+    try:
+        submitted = jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"), separate_voice=True)
+        jobs.wait(submitted.id, TIMEOUT)
+        with urllib.request.urlopen(f"{url}/api/jobs", timeout=TIMEOUT) as response:
+            (data,) = json.loads(response.read())
+        downloads = []
+        for kind in ("srt", "source-srt", "mkv"):
+            with urllib.request.urlopen(f"{url}/api/jobs/{submitted.id}/{kind}", timeout=TIMEOUT) as response:
+                downloads.append(response.status)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert data["status"] == "done" and data["error"] is None and data["separation_error"] is None
+    assert data["separation"]["voice_rms_in_cues_db"] == value
+    assert data["separation"]["voice_warning"] == warning
+    assert data["voice_path"] and data["background_path"]
+    assert downloads == [200, 200, 200]
+
+
+def test_a_stored_job_without_the_voice_figures_loads_and_shows_no_warning(make_queue, separation_ready):
+    jobs = make_queue(lambda config: Pipeline([WriteStems(STATS)]))
+    done = jobs.wait(jobs.submit("clip.mp4", "ja", "de", separate_voice=True).id, TIMEOUT)
+    jobs.close()
+    state = jobs.base_dir / done.id / STATE_NAME
+    old = json.loads(state.read_text(encoding="utf-8"))
+    for key in ("voice_rms_in_cues_db", "voice_warning"):
+        del old["separation"][key]  # saved before the voice-stem check existed
+    state.write_text(json.dumps(old), encoding="utf-8")
+
+    restored = make_queue(lambda config: Pipeline([Plain()])).get(done.id)
+
+    assert restored.status == JobStatus.DONE
+    assert restored.to_dict()["separation"].get("voice_warning") is None
 
 
 def test_the_stems_stay_known_when_the_step_reported_no_figures(make_queue, separation_ready):
