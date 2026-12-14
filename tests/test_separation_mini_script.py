@@ -103,12 +103,20 @@ def test_the_built_clip_runs_first_then_the_film_window_one_after_the_other_with
          "[SEPARATION_EXTRA=cpu SEAM_PART_SECONDS=0 SKIP_FETCH=1 APP_EXTRA=unset]"),
         "end bench-separation",
         ("start uv run python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 "
-         f"--separation-model bandit-plus --out {folder}/stem-window"),
+         f"--separation-model bandit-plus --out {folder}/stem-window --no-stem-cache"),
         "end uv",
     ]
     assert "CLIP BLOCK" in done.stdout and "STEM WINDOW TABLE" in done.stdout  # each run's output is printed
     assert "CLIP BLOCK" in (tmp_path / "repo" / folder / "built-clip.txt").read_text(encoding="utf-8")
     assert "STEM WINDOW TABLE" in (tmp_path / "repo" / folder / "stem-window.md").read_text(encoding="utf-8")
+
+
+def test_the_timed_film_window_run_never_uses_the_stem_cache(tmp_path):
+    done = run_script(tmp_path)
+
+    assert done.returncode == 0, done.stderr
+    [film] = [line for line in calls(tmp_path) if "stem_window" in line]
+    assert film.endswith(" --no-stem-cache") and "--stem-cache " not in film
 
 
 def test_the_model_and_the_batch_size_reach_both_runs(tmp_path):

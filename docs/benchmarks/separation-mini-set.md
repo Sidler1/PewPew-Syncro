@@ -36,7 +36,7 @@ Options: `--separation-model bandit-plus|bandit-v2-multi` (default `bandit-plus`
 What each run calls:
 
 1. `SEPARATION_EXTRA=cpu SEAM_PART_SECONDS=0 SKIP_FETCH=1 scripts/bench-separation.sh --clips built-inakura-terraces --separation-model MODEL` (parts of 300 s, so one part, and no seam run, as in [bench_separation-built-cpu_20261213.md](bench_separation-built-cpu_20261213.md); see [Separation script](bench.md#separation-script)).
-2. `uv run python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model MODEL --out benchmarks/results/separation-mini/<UTC time>/stem-window` (the per-stem check of [section 6](separation-parts-eval.md#6-per-stem-check-on-30-s-windows-cpu)).
+2. `uv run python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model MODEL --out benchmarks/results/separation-mini/<UTC time>/stem-window --no-stem-cache` (the per-stem check of [section 6](separation-parts-eval.md#6-per-stem-check-on-30-s-windows-cpu)); the timed run never uses the [stem cache](stem-cache.md).
 
 ## What it prints and where the outputs land
 
@@ -54,6 +54,8 @@ Outputs (all under the git-ignored `benchmarks/results/`, relative paths):
 | `benchmarks/results/separation-mini/<UTC time>/stem-window.md` | The printed output of run 2 |
 | `benchmarks/results/separation-mini/<UTC time>/stem-window/sisters-gion-1936/` | `window.wav`, `speech.wav`, `background.wav`, `stems/music.wav`, `stems/effects.wav`, `worker.log` |
 | `benchmarks/results/separation/<UTC time>/` | The bench's own folder of run 1: `report-block.txt`, `result.json`, the listening excerpts and the stems |
+
+**Stem cache.** The mini set itself never uses the [stem cache](stem-cache.md) (its seconds are measured). A task that only changes the scoring of the same two windows can run `stem_window` with the cache on: 727 s cold, 9 s cached ([measured](stem-cache.md#measured-cold-and-cached-run-on-the-mini-set-cpu-bandit-plus)); `--no-stem-cache` switches it off.
 
 ## Measured on the CPU (BandIt Plus)
 

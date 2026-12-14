@@ -10,7 +10,9 @@
 #   2. one film window of 30 s, sisters-gion-1936 (44.2-74.2 s): BandIt Plus puts its speech into `effects`, Bandit v2 into
 #      `speech`, so the Silero shares per stem show the direction:
 #        uv run python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model MODEL
-#          [--inference-batch-size N] --out benchmarks/results/separation-mini/<UTC time>/stem-window
+#          [--inference-batch-size N] --out benchmarks/results/separation-mini/<UTC time>/stem-window --no-stem-cache
+#
+# The wall times are measured, so the film window runs with --no-stem-cache: the stem cache never serves a timed run.
 #
 # Default model: bandit-plus. bandit-v2-multi needs its weights first (`uv run pewpew-syncro-fetch-models
 # --separation-model bandit-v2-multi --only-separation`); --inference-batch-size 1 lowers its RAM peak. Outputs and logs
@@ -106,7 +108,7 @@ run_one "1/2 built clip $BUILT_CLIP" "$run_dir/built-clip.txt" \
   scripts/bench-separation.sh --clips "$BUILT_CLIP" --separation-model "$model" ${batch[@]+"${batch[@]}"}
 run_one "2/2 film window $FILM_CLIP" "$run_dir/stem-window.md" \
   uv run python -m pewpew_syncro.benchmarks.stem_window --clips "$FILM_CLIP" --separation-model "$model" \
-  ${batch[@]+"${batch[@]}"} --out "$run_dir/stem-window"
+  ${batch[@]+"${batch[@]}"} --out "$run_dir/stem-window" --no-stem-cache
 
 echo "== Wall time per run" >&2
 printf '  %s\n' "${times[@]}" >&2
