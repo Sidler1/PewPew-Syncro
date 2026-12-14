@@ -8,6 +8,7 @@
 # clip fetch is then limited to those clips. `--separation-model bandit-v2-multi` is passed on like that (the weights have
 # to be fetched first: `pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation`) and, with
 # --episode, also to the episode run, so both runs use the same model. Without it nothing changes (BandIt Plus).
+# `--inference-batch-size N` is passed on to the clip bench the same way (lower memory, longer runtime; not to the episode run).
 # With --episode FILE the script also runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best` after the clip
 # bench (same separation extra; one run, preset best only: the separation does not depend on the preset), appends its report block to the one block to paste and cuts two 20 s excerpts of the
 # episode's background stem, centred on the first two part seams (from the worker's part and overlap defaults).

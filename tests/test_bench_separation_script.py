@@ -169,6 +169,21 @@ def test_the_equals_form_of_the_separation_model_also_reaches_the_episode_run(tm
     assert "--separation-model bandit-v2-multi" in episode_call
 
 
+def test_an_inference_batch_size_reaches_the_clip_bench_only_when_given(tmp_path):
+    lowered = run_script(tmp_path, "--inference-batch-size", "2", "--clips", "humanity-balloons-1937")
+
+    assert lowered.returncode == 0, lowered.stderr
+    [clip_call] = calls_of(tmp_path, "bench")
+    assert "--inference-batch-size 2" in clip_call and "--clips humanity-balloons-1937" in clip_call
+
+
+def test_without_an_inference_batch_size_no_such_option_is_added_anywhere(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    assert not [call for call in calls_of(tmp_path, "bench") if "--inference-batch-size" in call]
+
+
 def test_without_a_separation_model_no_model_option_is_added_anywhere(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv", "--clips", "humanity-balloons-1937")
 

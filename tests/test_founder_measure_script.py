@@ -328,7 +328,7 @@ def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
     assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
     assert calls_of(tmp_path, "separation") == [
         "separation",
-        "separation --separation-model bandit-v2-multi",
+        BANDIT_V2_CALL,
         "separation --episode-only --episode episode.mkv",
     ]
     assert f"bench_separation-episode_{DATE}.md" in names and f"bench_separation-episode_{DATE}.json" in names
@@ -497,7 +497,7 @@ def test_a_failed_pull_fails_the_part_and_skips_only_its_own_runs(tmp_path):
     assert not any("translategemma-12b-it-i1-GGUF" in call for call in calls_of(tmp_path, "bench"))  # no run without its model
 
 
-BANDIT_V2_CALL = "separation --separation-model bandit-v2-multi"
+BANDIT_V2_CALL = "separation --separation-model bandit-v2-multi --inference-batch-size 1"
 
 
 def test_the_bandit_v2_part_alone_runs_the_clip_bench_with_the_model_and_saves_its_own_file(tmp_path):
@@ -511,7 +511,7 @@ def test_the_bandit_v2_part_alone_runs_the_clip_bench_with_the_model_and_saves_i
     assert f"bench_separation-bandit-v2_{DATE}.md" in names
     assert f"bench_separation_{DATE}.md" not in names  # the BandIt Plus file is not written by this part
     block = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_separation-bandit-v2_{DATE}.md").read_text(encoding="utf-8")
-    assert "separation args: --separation-model bandit-v2-multi" in block
+    assert "separation args: --separation-model bandit-v2-multi --inference-batch-size 1" in block
 
 
 def test_the_bandit_v2_weights_are_fetched_in_the_setup_only_when_its_part_is_selected(tmp_path):

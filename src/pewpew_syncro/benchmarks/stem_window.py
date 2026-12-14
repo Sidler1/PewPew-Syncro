@@ -27,12 +27,17 @@ from pewpew_syncro.benchmarks.fetch import CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.report_common import display_path, format_table
 from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_MODELS
 from pewpew_syncro.separation import WORKER_MODULE, env_python, model_dir
-from pewpew_syncro.separation_worker import extract_track
+from pewpew_syncro.separation_worker import batch_size_value, extract_track
 from pewpew_syncro.tools import check_ffmpeg
 
 Interval = tuple[float, float]
 WINDOW_SECONDS = 30.0
 STEMS = ("speech", "music", "effects")
+WORKER_KEYS = ("wall_seconds", "extract_seconds", "model_seconds", "mix_seconds", "peak_rss_gib")
+# Process memory after the model load and after the first part, kept in the result when the worker reports it.
+MEMORY_KEYS = (
+    "rss_after_load_peak_gib", "rss_after_load_gib", "rss_after_first_part_peak_gib", "rss_after_first_part_gib",
+)
 
 
 def densest_window(cues: Sequence[Interval], duration: float, length: float = WINDOW_SECONDS) -> Interval:
@@ -84,14 +89,18 @@ def window_row(stems: dict[str, Any], mix: Any, rate: int, cues: Sequence[Interv
 
 
 def worker_command(
-    python: Path, source: Path, ffmpeg: str, folder: Path, outputs: Path, model: str = DEFAULT_SEPARATION_MODEL
+    python: Path, source: Path, ffmpeg: str, folder: Path, outputs: Path, model: str = DEFAULT_SEPARATION_MODEL,
+    batch_size: int | None = None,
 ) -> list[str]:
-    """The worker's command line: CPU only, the speech stem to `outputs`, the raw music and effects stems to `outputs/stems`."""
+    """The worker's command line: CPU only, the speech stem to `outputs`, the raw music and effects stems to `outputs/stems`.
+
+    `batch_size` adds `--inference-batch-size`; None adds nothing."""
     return [
         str(python), "-m", WORKER_MODULE, str(source), "--language", "ja", "--ffmpeg", ffmpeg, "--model-dir", str(folder),
         "--voice-out", str(outputs / "speech.wav"), "--background-out", str(outputs / "background.wav"), "--cpu",
         *([] if model == DEFAULT_SEPARATION_MODEL else ["--separation-model", model]),
         "--stems-dir", str(outputs / "stems"),
+        *([] if batch_size is None else ["--inference-batch-size", str(batch_size)]),
     ]
 
 
@@ -105,6 +114,11 @@ def worker_stats(stdout: str) -> dict[str, Any]:
     if not isinstance(stats, dict):
         raise TypeError("the worker's last line is not a JSON object")
     return stats
+
+
+def worker_figures(stats: dict[str, Any]) -> dict[str, Any]:
+    """The runtime and memory figures of the worker's stats line kept in the result; the memory marks only when reported."""
+    return {**{key: stats.get(key) for key in WORKER_KEYS}, **{key: stats[key] for key in MEMORY_KEYS if key in stats}}
 
 
 def render(rows: dict[str, dict[str, Any]]) -> str:
@@ -126,7 +140,8 @@ def render(rows: dict[str, dict[str, Any]]) -> str:
     return "\n".join([text, "", note, json.dumps(rows, ensure_ascii=False, separators=(",", ":"))]) + "\n"
 
 
-def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ffmpeg: str, model: str) -> dict[str, Any]:
+def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ffmpeg: str, model: str, batch_size: int | None = None
+) -> dict[str, Any]:
     """Cut the densest window of `clip`, separate it on the CPU and score the three stems; the files go to `out/<clip>`."""
     import soundfile
 
@@ -144,7 +159,7 @@ def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ff
     soundfile.write(str(window), mix, rate, subtype="PCM_16")
     mix, _ = soundfile.read(str(window), dtype="float32", always_2d=True)  # what the worker reads, so mix and stems line up
     result = subprocess.run(
-        worker_command(python, window, ffmpeg, folder, outputs, model), check=False, capture_output=True, text=True, errors="replace"
+        worker_command(python, window, ffmpeg, folder, outputs, model, batch_size), check=False, capture_output=True, text=True, errors="replace"
     )
     (outputs / "worker.log").write_text(result.stdout + result.stderr, encoding="utf-8")
     if result.returncode != 0:
@@ -159,7 +174,8 @@ def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ff
     return {
         "window_start_s": start, "window_end_s": end,
         **window_row(stems, mix, rate, window_cues),
-        "worker": {key: stats.get(key) for key in ("wall_seconds", "extract_seconds", "model_seconds", "mix_seconds", "peak_rss_gib")},
+        "worker": worker_figures(stats),
+        **({} if batch_size is None else {"inference_batch_size": batch_size}),
         "outputs": display_path(outputs),
     }
 
@@ -171,6 +187,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--window-seconds", type=float, default=WINDOW_SECONDS, help="length of the window (default: %(default)s)")
     parser.add_argument("--out", type=Path, required=True, help="folder for the windows, stems and worker logs (git-ignored benchmarks/results/...)")
     parser.add_argument("--separation-model", choices=SEPARATION_MODELS, default=DEFAULT_SEPARATION_MODEL)
+    parser.add_argument(
+        "--inference-batch-size", type=batch_size_value, metavar="N",
+        help="chunks the model runs at once (less memory, more time; default: the model's config)",
+    )
     args = parser.parse_args(argv)
     if args.window_seconds <= 0:
         parser.error("--window-seconds must be positive")
@@ -181,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     rows: dict[str, dict[str, Any]] = {}
     for clip in clips:
         print(f"stem window: {clip.name}", file=sys.stderr, flush=True)
-        rows[clip.name] = run_clip(clip, args.window_seconds, args.out, env_python(), model_dir(args.separation_model), ffmpeg, args.separation_model)
+        rows[clip.name] = run_clip(clip, args.window_seconds, args.out, env_python(), model_dir(args.separation_model), ffmpeg, args.separation_model, args.inference_batch_size)
     if not rows:
         print("No clip was measured.", file=sys.stderr)
         return 1
