@@ -11,7 +11,7 @@
    ```bash
    uv run --extra rocm pewpew-syncro-fetch-clips   # or --extra rocm-gfx110x, --extra cuda
    ```
-   Use `--only NAME ...` to fetch a subset (the sources are about 3.4 GB in total).
+   Use `--only NAME ...` to fetch a subset. The fetch copies the ready-cut clips from the checkout (43 MB, 0.2 s measured); only `--from-films` downloads the films (about 3.6 GB), see [clips.md](clips.md#fetch).
 3. Ollama is running and has the translation model, by default `ollama pull qwen3.5:9b` (`ollama pull translategemma:4b` for `--preset fast`). Without it the check fails before any work is done. [`--asr-only`](#asr-only-runs) and [`--vad-only`](#vad-only-sweep) need no Ollama.
 
 ## Run
