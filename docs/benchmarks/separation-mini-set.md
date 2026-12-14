@@ -36,7 +36,7 @@ Options: `--separation-model bandit-plus|bandit-v2-multi` (default `bandit-plus`
 What each run calls:
 
 1. `SEPARATION_EXTRA=cpu SEAM_PART_SECONDS=0 SKIP_FETCH=1 scripts/bench-separation.sh --clips built-inakura-terraces --separation-model MODEL` (parts of 300 s, so one part, and no seam run, as in [bench_separation-built-cpu_20261213.md](bench_separation-built-cpu_20261213.md); see [Separation script](bench.md#separation-script)).
-2. `uv run python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model MODEL --out benchmarks/results/separation-mini/<UTC time>/stem-window` (the per-stem check of [section 6](separation-parts-eval.md#6-per-stem-check-on-30-s-windows-cpu)).
+2. `uv run python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model MODEL --out benchmarks/results/separation-mini/<UTC time>/stem-window --no-stem-cache` (the per-stem check of [section 6](separation-parts-eval.md#6-per-stem-check-on-30-s-windows-cpu)); the timed run never uses the [stem cache](stem-cache.md).
 
 ## What it prints and where the outputs land
 
