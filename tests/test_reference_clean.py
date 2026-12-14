@@ -103,7 +103,7 @@ def test_cleaning_moves_the_scores_of_a_reference_with_markup_to_the_spoken_text
 
 def test_every_committed_reference_of_an_unflagged_clip_is_scored_unchanged():
     checked = []
-    for folder in sorted(CLIPS.iterdir()):
+    for folder in sorted(path for path in CLIPS.iterdir() if path.is_dir()):  # overlord-ranges.json is a file
         meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
         if meta.get("hearing_impaired_reference"):
             continue  # a flagged clip is cleaned on purpose

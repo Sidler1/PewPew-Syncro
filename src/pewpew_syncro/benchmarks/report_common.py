@@ -28,6 +28,8 @@ class ClipInput:
     annotation: list[Annotated] = field(default_factory=list)
     cer_comparable: bool = True
     references: dict[str, Path] = field(default_factory=dict)  # true stems (`speech`, `background`) of the separation bench
+    human_reference: bool = False  # references made by people: reported apart from the machine-reference clips
+    scene: str | None = None  # scene type of a human-reference clip
 
 
 @dataclass
