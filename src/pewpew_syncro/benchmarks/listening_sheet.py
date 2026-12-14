@@ -151,6 +151,9 @@ def rows_of(result_file: Path) -> list[Row]:
     if not isinstance(report, dict) or report.get("mode") not in ("separation", "episode"):
         raise ValueError("not a separation or episode result")
     clips = report.get("clips") if isinstance(report.get("clips"), dict) else {}
+    human = report.get("human_reference") if isinstance(report.get("human_reference"), dict) else {}
+    if report["mode"] == "separation" and isinstance(human.get("clips"), dict):  # human-reference clips of a separation run: mix and background excerpts too
+        clips = {**clips, **human["clips"]}
     model, folder = _model(report), result_file.parent
     build = _clip_rows if report["mode"] == "separation" else _episode_rows
     return [row for name, clip in clips.items() if isinstance(clip, dict) for row in build(folder, model, str(name), clip)]

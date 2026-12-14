@@ -73,6 +73,10 @@ echo "Results: $output"
 exit "${FAKE_CLIP_EXIT:-0}"
 """
 
+FAKE_FETCH = """#!/usr/bin/env bash
+echo "fetch $*" >>"$CALLS"
+"""
+
 RATE = 100  # samples per second of the fake stem: small files, the arithmetic does not depend on the rate
 BASIC_TOOLS = ("bash", "env", "date", "mkdir", "basename", "cat")
 
@@ -96,7 +100,8 @@ def sanitized_path(directory: Path) -> str:
 
 
 def run_script(
-    tmp_path: Path, *args: str, duration: float = 700.0, garbage_stem: bool = False, **env: str
+    tmp_path: Path, *args: str, duration: float = 700.0, garbage_stem: bool = False, local_only: tuple[str, ...] = (),
+    **env: str,
 ) -> subprocess.CompletedProcess[str]:
     """Run a copy of the script in a fake repository root; returns the finished process."""
     root = tmp_path / "repo"
@@ -104,9 +109,12 @@ def run_script(
     (root / "pyproject.toml").write_text("", encoding="utf-8")
     shutil.copy(SCRIPT, root / "scripts" / "bench-separation.sh")
     (root / "episode.mkv").write_bytes(b"video")
+    for clip in local_only:  # clips whose metadata marks them local only (set up by hand, never fetched)
+        (root / "benchmarks" / "clips" / clip).mkdir(parents=True)
+        (root / "benchmarks" / "clips" / clip / "metadata.json").write_text('{"local_only": true}', encoding="utf-8")
     fakes = tmp_path / "bin"
     fakes.mkdir()
-    for name, text in {"uv": FAKE_UV, "pewpew-syncro-bench": FAKE_BENCH}.items():
+    for name, text in {"uv": FAKE_UV, "pewpew-syncro-bench": FAKE_BENCH, "pewpew-syncro-fetch-clips": FAKE_FETCH}.items():
         (fakes / name).write_text(text, encoding="utf-8")
         (fakes / name).chmod(0o755)
     stem = tmp_path / "fake-stem.wav"
@@ -148,6 +156,25 @@ def test_without_episode_there_is_no_episode_run_and_the_output_is_the_clip_bloc
     assert excerpt_files(tmp_path) == []
     assert "== 4/4 pewpew-syncro-bench --separation" in done.stderr and "5/5" not in done.stderr
     assert done.stdout.rstrip().endswith("Result JSON: " + re.search(r"Result JSON: (\S+)", done.stdout).group(1))
+
+
+def test_local_only_clips_named_with_clips_are_not_fetched_but_reach_the_bench(tmp_path):
+    done = run_script(
+        tmp_path, "--clips", "humanity-balloons-1937", "overlord-dialogue", local_only=("overlord-dialogue",), SKIP_FETCH="0"
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "fetch") == ["fetch --only humanity-balloons-1937"]
+    assert "--clips humanity-balloons-1937 overlord-dialogue" in calls_of(tmp_path, "bench")[0]
+
+
+def test_nothing_is_fetched_when_only_local_only_clips_are_named(tmp_path):
+    done = run_script(tmp_path, "--clips", "overlord-dialogue", local_only=("overlord-dialogue",), SKIP_FETCH="0")
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "fetch") == []
+    assert "nothing to fetch" in done.stderr
+    assert "--clips overlord-dialogue" in calls_of(tmp_path, "bench")[0]
 
 
 def test_a_separation_model_reaches_the_clip_bench_and_the_episode_run_and_is_named_in_the_block(tmp_path):
@@ -376,7 +403,7 @@ def test_episode_only_runs_the_setup_and_the_episode_step_and_cuts_the_excerpts_
     assert "--preset best" in episode_call and "--separation-extra cpu" in episode_call
     assert "--separation " not in episode_call and "--seam-part-seconds" not in episode_call
     assert [line for line in calls_of(tmp_path, "uv") if "sync" in line]  # the environments were set up
-    assert not [line for line in calls_of(tmp_path, "uv") if "fetch-clips" in line]  # SKIP_FETCH is unset: still no fetch
+    assert calls_of(tmp_path, "fetch") == []  # SKIP_FETCH is unset: still no fetch
     assert len(excerpt_files(tmp_path)) == 2
     assert "== 3/3 pewpew-syncro-bench --episode episode.mkv" in done.stderr and "/5" not in done.stderr
 
