@@ -11,11 +11,11 @@
 
 ## CER
 
-Both texts are normalised with Unicode NFKC and casefolding, then whitespace, control characters and punctuation (including `、。！？「」…`) are dropped. An empty reference gives 0.0 for an empty hypothesis and 1.0 otherwise. Use it for Japanese ASR output against `ja.srt`.
+Both texts are normalised with Unicode NFKC and casefolding, then whitespace, control characters and punctuation (including `、。！？「」…`) are dropped. An empty reference gives 0.0 for an empty hypothesis and 1.0 otherwise. Use it for Japanese ASR output against `ja.srt`. Against the human subtitles of the local-only [Overlord clips](clips.md#overlord-clips-local-only-human-references) the bench reports CER in a [separate section](bench.md#human-reference-clips), not in the totals.
 
 ## chrF
 
-Character n-grams of order 1 to 6, beta 2, whitespace removed, as in Popović 2015 and the sacrebleu defaults (precision and recall are averaged over the orders, then combined). Punctuation is kept. Pass the concatenated text of all cues for a corpus-level score; n-grams then also span cue boundaries. Two empty texts give 100, one empty text gives 0. Use it for German output against `de.srt`.
+Character n-grams of order 1 to 6, beta 2, whitespace removed, as in Popović 2015 and the sacrebleu defaults (precision and recall are averaged over the orders, then combined). Punctuation is kept. Pass the concatenated text of all cues for a corpus-level score; n-grams then also span cue boundaries. Two empty texts give 100, one empty text gives 0. Use it for German output against `de.srt`. The chrF against a human German translation is not comparable with the chrF against the machine-translated references (freer translation, different segmentation); see [bench.md](bench.md#human-reference-clips).
 
 ## Timing
 

@@ -21,3 +21,6 @@ benchmarks/clips/*/*.mkv
 benchmarks/clips/*/*.webm
 # True stems of a built clip, written by the fetch command (see docs/benchmarks/clips.md)
 benchmarks/clips/*/reference-*.wav
+# Overlord clips (copyrighted video and subtitles, kept on the founder's machine): only metadata.json of their folders is committed
+benchmarks/clips/overlord-*/*
+!benchmarks/clips/overlord-*/metadata.json

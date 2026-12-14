@@ -147,6 +147,10 @@ The reference subtitles of a clip belong in its folder next to the metadata: `be
 
 To run the pipeline on the fetched clips and score it against these references, see [bench.md](bench.md).
 
+## References with hearing-impaired markup
+
+`"hearing_impaired_reference": true` in a clip's `metadata.json` says that `ja.srt` and `de.srt` come from hearing-impaired subtitles. The bench then removes sound hints and speaker names from both files before it scores CER and chrF (`src/pewpew_syncro/benchmarks/reference_clean.py`; its docstring lists the rules): bracket groups at the start of a line such as `（アインズ）`, `[Musik]` or `(lacht)`, lines with a music note, speaker labels such as `AINZ:` or `アインズ：`, and the leading dash of a two-speaker cue. A cue that is empty afterwards is dropped from the reference. Brackets and colons inside a sentence, `「」` and `《》` stay. A missing key means `false`: the references are scored as they are, and a test checks that the cleaner would not change any committed reference of a clip without the key. Known limit: a one-word label such as `Achtung:` at the start of a line is taken for a speaker.
+
 ## Not comparable on CER
 
 `"cer_comparable": false` in a clip's `metadata.json` keeps the clip out of the bench [TOTAL CER](bench.md#cer); its own CER is still measured and marked with `*`. A missing key means `true`.
@@ -171,6 +175,8 @@ The evidence is in [high-cer-clips.md](high-cer-clips.md); nobody has listened t
 | `priest-of-darkness-fight-1936` | Priest of Darkness (1936), 1:18:00 to 1:20:30 | 2:30 | Fight scene: brawl in a dark house and alley, impact sounds under speech; `ja.srt` and `vocalizations.tsv` are unchecked machine drafts, vocalizations not confirmed ([format](vocalizations.md)) |
 | `built-inakura-terraces` | Built from a Wikipedia reading, a music bed and effects ([below](#built-clip-with-true-stems)) | 1:00 | One clean speaker with pauses over music and effects, with the exact true speech and background stems; no `de.srt`, so only the separation bench and the ASR-only runs use it |
 | `dbz-goku-vs-vegeta` | Dragon Ball Z fight, provided by the founder (local file, git-ignored, not redistributable) | 3:15 | Anime fight with music and effects, spoken lines, screams, a laugh and grunts; `ja.srt` and `vocalizations.tsv` are unchecked machine drafts ([format](vocalizations.md)) |
+
+The four local-only `overlord-*` clips with human references are described in [their own section](#overlord-clips-local-only-human-references); they are not in this table because their ranges are not set yet.
 
 The five public clips are cuts of public domain films hosted on Wikimedia Commons (template PD-Japan-film; the proof quote is in each `metadata.json`); the film, time range and licence basis of each are in [Origin and licence of the cuts](#origin-and-licence-of-the-cuts). The licence reasoning is the project's reading of the Commons statement, not legal advice.
 
@@ -221,6 +227,74 @@ The build is deterministic: no random numbers, no resampling (all sources are 44
 
 `ja.srt` has one cue per utterance, with the placement times of the recipe (so they are exact). The text is a Whisper large-v3 transcript of each utterance and is **not checked**: the article was not reachable to compare, nobody has listened to it, and cues 3, 7 and 8 contain words that look misrecognised. The separation bench uses only the cue times. `glossary.txt` has four place names and terms with a German side written by hand (nothing to compare with). There is no `de.srt`, so the normal bench skips the clip (it needs both files) and the translation totals do not change; `--asr-only` and `--separation` use it.
 
+## Overlord clips (local only, human references)
+
+**Why.** Every other reference of the bench is machine-made ([open points](#open-points)). These four clips are cut from an episode of the anime *Overlord* and are scored against **human-written** Japanese and German subtitles: the first human references of the project. They also test modern anime sound, which is easier to read than the noisy 1930s optical sound of the 1936 films (those films are harder, so their numbers say little about an anime).
+
+**Local only.** The clips have `"local_only": true`. The video and the subtitles are copyrighted: they stay on the founder's machine, are never committed (git-ignored in the clip folders), never fetched (`pewpew-syncro-fetch-clips` only says why a clip is skipped) and no agent sees them. Only the `metadata.json` of each clip, the ranges file and the code are in the repository. The free clips of the table above therefore stay the workers' regression set. A clip is scored by the bench only when its video, `ja.srt` and `de.srt` are in its folder and its range is set; otherwise the bench skips it with the reason ([bench.md](bench.md#human-reference-clips)).
+
+| Clip | Scene type | Length | Time range in the episode | Checked subtitle offset |
+| --- | --- | --- | --- | --- |
+| `overlord-dialogue` | Dialogue: two or more people talking, little else | 30 to 45 s | open | open |
+| `overlord-fight` | Fight: shouts, effects and music under short spoken lines | 30 to 45 s | open | open |
+| `overlord-quiet` | Quiet scene: soft speech or pauses, little music or noise | 30 to 45 s | open | open |
+| `overlord-music` | Music under speech: spoken lines with background music throughout | 30 to 45 s | open | open |
+
+The time ranges and the offsets are **open**: they are measured and entered by the founder's run, see [`overlord-human-reference`](open-measurements.md#overlord-human-reference). They are entered in one place only, `benchmarks/clips/overlord-ranges.json` (the episode label, the release name and per clip `start`, `end` and `offset`); the `metadata.json` of a clip does not repeat them. While a value there is `null` the clip counts as not set up. The tables of this page get the values from that file once the run has happened; none is invented here.
+
+**Origin of the subtitles.** The founder downloads the human-written Japanese and German subtitles by hand from OpenSubtitles. No tool downloads them (no API, no URL in the code). They must be SRT files in UTF-8 and **must match the release of the video file** (same cut, frame rate and intro); a file of another release is shifted or has other lines. The release name is written to the ranges file (`--release`). Convert other formats to SRT first, for example with ffmpeg.
+
+**What the founder must have ready**, exactly:
+
+1. The Overlord episode video file (the release whose subtitles are used).
+2. The Japanese subtitle file of that release, SRT.
+3. The German subtitle file of that release, SRT.
+4. The time ranges and the release name entered in `benchmarks/clips/overlord-ranges.json`: `start` and `end` of each of the four clips (seconds, `mm:ss` or `HH:MM:SS`, 30 to 45 s each) and `release`. The `offset` fields stay `null`.
+
+**The one step** is one part of the founder script, with no further typing between its stages (cut, offset check, bench, saving):
+
+```bash
+scripts/founder-measure.sh --only overlord-human-reference --overlord-episode EPISODE.mkv --overlord-ja JA.srt --overlord-de DE.srt
+```
+
+If an option, a file or a range is missing, the part is skipped with that exact reason and the rest of the script runs. The part, the files it keeps and the baseline file are described in [open-measurements.md](open-measurements.md#overlord-human-reference) and [bench.md](bench.md#founder-measurement-script).
+
+### Cutting the subtitles
+
+The part cuts the subtitle files for you (`python -m pewpew_syncro.benchmarks.overlord_prepare EPISODE JA.srt DE.srt`, which also cuts the video clips and writes the offsets into the ranges file). The cut of one SRT file is also a command of its own, for a clip that starts at zero:
+
+```bash
+uv run python -m pewpew_syncro.benchmarks.subtitle_cut EPISODE.srt --start 00:04:10 --end 00:06:40 --output clip.srt [--offset -1.5]
+```
+
+Edge rules (also printed by `--help`): times are seconds, `mm:ss` or `HH:MM:SS`. `--offset` is added to every cue time before the cut (positive: later, negative: earlier). A cue fully outside the range is dropped; a cue that only touches an edge (ends exactly at the start or starts exactly at the end) is dropped; a cue that starts before the start is clipped to 0; a cue that ends after the end is clipped to the clip length; a cue exactly on the range is kept whole. The cues are renumbered from 1; text, line breaks and the UTF-8 encoding stay unchanged. An empty result is an error unless `--allow-empty` is given. Only SRT is read.
+
+### Checking the subtitle offset
+
+Subtitles of a release can be shifted against the video. `overlord_prepare` therefore estimates the shift per clip: it runs the Silero VAD on the cut clip audio, moves the Japanese cue intervals from -3 s to +3 s in steps of 0.02 s and measures at each step the share of the cue time that lies in speech. The best shift is the estimate, with the same sign as `--offset`. The line per clip names the applied offset, the best one, the overlap share at both and a verdict:
+
+- `ok`: the best shift is within the tolerance of 0.3 s. The offset used for the cut (0 s unless set with `--offset`) is written to the ranges file.
+- `WARNING`: the best shift is beyond 0.3 s. It is **not applied**: the offset field stays empty, the bench skips the clip, and the line names the `--offset NAME SECONDS` to run once, then the part again. An offset is never applied silently.
+- `WEAK`: the estimate is not reliable (overlap share at the best shift below 50 %, a flat overlap curve, or a best shift at the edge of the search range). Under music or fight noise the VAD is less reliable, so this is expected for `overlord-fight` and `overlord-music`; check such a clip by ear. The offset used for the cut is kept.
+
+### Cleaning the references
+
+The subtitles of these clips are marked `"hearing_impaired_reference": true`, so the bench removes sound hints and speaker names before scoring ([References with hearing-impaired markup](#references-with-hearing-impaired-markup); the rules are in the docstring of `src/pewpew_syncro/benchmarks/reference_clean.py`). The rules, with made-up examples:
+
+| Rule | Example before | After |
+| --- | --- | --- |
+| A line that starts or ends with a music note is dropped | `♪ la la la ♪` | (dropped) |
+| A bracket group at the start of a line is removed (`（）`, `()`, `［］`, `[]`, `【】`, `〔〕`; it needs a letter and at most 30 characters) | `[Musik] Komm her.` | `Komm her.` |
+| The same in Japanese | `（足音）行こう` | `行こう` |
+| A speaker label at the start of a line is removed | `ANNA: Wo bist du?` | `Wo bist du?` |
+| The same in Japanese | `ハナ：行こう` | `行こう` |
+| A leading dash of a two-speaker cue is removed | `- Komm.` | `Komm.` |
+| A cue that is empty afterwards is dropped | `(lacht)` | (dropped) |
+| Brackets inside a sentence, `「」` and `《》` stay | `Er sagte (leise) nichts.` | unchanged |
+| A colon inside a sentence stays | `Um 12:30 geht es los.` | unchanged |
+
+Known limit: a one-word label such as `Achtung:` at the start of a line is taken for a speaker.
+
 ## Coverage
 
 | Scenario | Clip |
@@ -233,6 +307,7 @@ The build is deterministic: no random numbers, no resampling (all sources are 44
 | Fight scene (impacts, calls under speech) | `priest-of-darkness-fight-1936` (references and annotation unchecked) |
 | Separation scored against true stems | `built-inakura-terraces` (SI-SDR and speech leak, [bench.md](bench.md#reference-based-values)) |
 | Anime fight with speech, music, effects and vocalizations | `dbz-goku-vs-vegeta` (local, copyrighted; references unchecked) |
+| Human references: dialogue, fight, quiet scene, music under speech | `overlord-dialogue`, `overlord-fight`, `overlord-quiet`, `overlord-music` (local, copyrighted; [set up by the founder's run](#overlord-clips-local-only-human-references), ranges open) |
 
 ## Open points
 

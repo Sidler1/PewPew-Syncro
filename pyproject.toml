@@ -77,6 +77,7 @@ pewpew-syncro-web = "pewpew_syncro.web.server:main"
 pewpew-syncro-fetch-clips = "pewpew_syncro.benchmarks.fetch:main"
 pewpew-syncro-bench = "pewpew_syncro.benchmarks.bench:main"
 pewpew-syncro-cue-events = "pewpew_syncro.benchmarks.cue_events:main"
+pewpew-syncro-cut-subtitles = "pewpew_syncro.benchmarks.subtitle_cut:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

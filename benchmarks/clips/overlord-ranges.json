@@ -1,0 +1,26 @@
+{
+  "episode": null,
+  "release": null,
+  "clips": {
+    "overlord-dialogue": {
+      "start": null,
+      "end": null,
+      "offset": null
+    },
+    "overlord-fight": {
+      "start": null,
+      "end": null,
+      "offset": null
+    },
+    "overlord-quiet": {
+      "start": null,
+      "end": null,
+      "offset": null
+    },
+    "overlord-music": {
+      "start": null,
+      "end": null,
+      "offset": null
+    }
+  }
+}

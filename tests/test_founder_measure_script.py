@@ -73,6 +73,14 @@ echo "args: $*"
 echo "cache: $HOME/.cache/pewpew/model.bin"
 echo "repo: $PWD/benchmarks/media/clip.mkv"
 echo "other: /home/someoneelse/work/file"
+if [[ " $* " == *" overlord-dialogue "* && -z "$FAKE_NO_HUMAN" ]]; then
+  echo
+  echo "human reference clips (CER against the human Japanese subtitles, chrF against the human German subtitles); own totals, not part of the TOTAL above or of the baseline comparison"
+  echo "note: chrF against the human German translation is not comparable with the machine-reference baseline (freer translation, different segmentation)"
+  echo "| clip | scene | CER | chrF | time s |"
+  echo "| overlord-dialogue | dialogue | 0.100 | 50.0 | 10.0 |"
+  echo "| HUMAN TOTAL |  | 0.100 | 50.0 | 10.0 |"
+fi
 echo "===== END REPORT ====="
 """
 
@@ -95,6 +103,19 @@ echo "| 3 | a line from $HOME/.cache/x | speech |"
 # `python` of the fakes: the dub_timing module is stubbed at the process boundary (it logs its arguments and the GPU variables
 # and writes a report and a JSON like the real one); every other `python -m ...` call runs the real interpreter.
 FAKE_PYTHON = """#!/usr/bin/env bash
+if [[ " $* " == *" pewpew_syncro.benchmarks.overlord_prepare "* ]]; then
+  echo "prepare $*" >>"$CALLS"
+  if [[ -n "$FAKE_PREPARE_FAIL" ]]; then
+    echo "overlord-fight: the range ends at 00:25:00, after the end of the episode (1440.0 s)" >&2
+    exit 2
+  fi
+  echo "overlord-dialogue: applied offset +0.00 s, best +0.02 s, overlap at applied 80%, at best 82%: ok (within 0.3 s); offset +0.00 s written to overlord-ranges.json"
+  echo "overlord-fight: applied offset +0.00 s, best +0.00 s, overlap at applied 40%, at best 41%: WEAK estimate (low or flat overlap, the VAD is less reliable here), not applied; check by ear; offset +0.00 s written to overlord-ranges.json"
+  echo "overlord-quiet: applied offset +0.00 s, best -1.20 s, overlap at applied 10%, at best 75%: WARNING shift beyond 0.3 s, not applied; rerun with --offset overlord-quiet -1.20; offset left unset"
+  echo "overlord-music: applied offset +0.00 s, best +0.00 s, overlap at applied 50%, at best 50%: WEAK estimate (low or flat overlap, the VAD is less reliable here), not applied; check by ear; offset +0.00 s written to overlord-ranges.json"
+  echo "cut into $PWD/benchmarks/clips"
+  exit 0
+fi
 if [[ " $* " != *" pewpew_syncro.benchmarks.dub_timing "* ]]; then
   exec "$REAL_PYTHON" "$@"
 fi
@@ -179,7 +200,7 @@ fi
 
 BASIC_TOOLS = (
     "bash", "env", "date", "mkdir", "basename", "cat", "sed", "grep", "tee", "tail", "head", "cut", "diff", "sha256sum",
-    "cp", "rm", "wc", "sort",
+    "cp", "rm", "wc", "sort", "tr", "mv",
 )
 
 
@@ -198,6 +219,27 @@ def sanitized_path(directory: Path) -> str:
     return path
 
 
+OVERLORD_CLIPS = ("overlord-dialogue", "overlord-fight", "overlord-quiet", "overlord-music")
+OVERLORD_RANGES = "benchmarks/clips/overlord-ranges.json"
+OVERLORD_ARGS = ("--overlord-episode", "overlord-episode.mkv", "--overlord-ja", "ja.srt", "--overlord-de", "de.srt")
+
+
+def overlord_ranges(release: str | None = "Fake.Release.1080p", **unset: str) -> dict:
+    """The ranges file with every range set; `unset` maps a clip to the field to null (e.g. overlord-fight="end")."""
+    clips = {name: {"start": "10:00", "end": "10:40", "offset": None} for name in OVERLORD_CLIPS}
+    for name, field in unset.items():
+        clips[name.replace("_", "-")][field] = None
+    return {"episode": "Fake episode", "release": release, "clips": clips}
+
+
+def write_overlord_inputs(root: Path, ranges: dict | None = None) -> None:
+    for name in ("overlord-episode.mkv", "ja.srt", "de.srt"):
+        (root / name).write_bytes(b"fake")
+    path = root / OVERLORD_RANGES
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(overlord_ranges() if ranges is None else ranges, indent=2) + "\n", encoding="utf-8")
+
+
 def make_repo(tmp_path: Path, *, dbz: bool = True, dbz_bytes: bytes = DBZ_BYTES) -> Path:
     root = tmp_path / "repo"
     (root / "scripts").mkdir(parents=True)
@@ -212,6 +254,7 @@ def make_repo(tmp_path: Path, *, dbz: bool = True, dbz_bytes: bytes = DBZ_BYTES)
     if dbz:
         (clip / "Vegeta-Vs-Goku.mp4").write_bytes(dbz_bytes)
     (root / "episode.mkv").write_bytes(b"video")
+    write_overlord_inputs(root)
     return root
 
 
@@ -434,7 +477,7 @@ def test_a_run_without_episode_prints_not_run_before_the_paste_block_and_the_sum
 def test_a_failed_part_shows_its_exit_code_and_last_error_line_in_the_output_and_the_summary_file(tmp_path):
     error = "CudaError: out of memory on device 0"
     done = run_script(
-        tmp_path, "--episode", "episode.mkv", "--only", every_part_but_the_ones_on_hold(),
+        tmp_path, "--episode", "episode.mkv", *OVERLORD_ARGS, "--only", every_part_but_the_ones_on_hold(),
         FAKE_FAIL="--no-vad", FAKE_FAIL_CODE="3", FAKE_FAIL_LINE=error,
     )
 
@@ -831,6 +874,8 @@ def test_usage_errors_are_refused_before_any_work(tmp_path):
         (("--only", "nope"), "unknown part id: nope"),
         (("--wat",), "unknown argument: --wat"),
         (("--dbz", "missing.mp4"), "--dbz: file not found: missing.mp4"),
+        (("--overlord-ja",), "--overlord-ja needs a file: --overlord-ja FILE"),
+        (("--overlord-de=",), "--overlord-de needs a file: --overlord-de FILE"),
     ):
         done = run_script(tmp_path / re.sub(r"\W", "_", " ".join(args)), *args)
         assert done.returncode == 2, args
@@ -921,7 +966,7 @@ def test_a_default_run_pulls_only_the_preset_models_of_the_selected_parts(tmp_pa
 
 
 def test_a_default_run_names_what_it_left_out_and_how_to_run_it(tmp_path):
-    done = run_script(tmp_path, "--episode", "episode.mkv")
+    done = run_script(tmp_path, "--episode", "episode.mkv", *OVERLORD_ARGS)
 
     overview = doc_overview()
     backlog = [part for part, (_, group) in overview.items() if group == "backlog"]
@@ -1572,3 +1617,242 @@ def test_the_open_measurements_page_lists_the_dub_timing_part_with_its_command_i
     assert "CPU only" in section and "Needs the episode file" in section and "separation-episode" in section
     assert "bench_dub-timing-episode_<date>.md" in section and "docs/benchmarks/dub-timing.md" in section
     assert "skipped with the reason" in section and "- **Status.** open." in section and "- **Docs to update.**" in section
+
+
+OVERLORD_PART = "overlord-human-reference"
+OVERLORD_HINT = "run the script again with"
+PREPARE_CALL = "prepare -m pewpew_syncro.benchmarks.overlord_prepare overlord-episode.mkv ja.srt de.srt"
+OFFSET_LINES = [
+    "overlord-dialogue: applied offset +0.00 s, best +0.02 s, overlap at applied 80%, at best 82%: ok (within 0.3 s); offset +0.00 s written to overlord-ranges.json",
+    "overlord-fight: applied offset +0.00 s, best +0.00 s, overlap at applied 40%, at best 41%: WEAK estimate (low or flat overlap, the VAD is less reliable here), not applied; check by ear; offset +0.00 s written to overlord-ranges.json",
+    "overlord-quiet: applied offset +0.00 s, best -1.20 s, overlap at applied 10%, at best 75%: WARNING shift beyond 0.3 s, not applied; rerun with --offset overlord-quiet -1.20; offset left unset",
+    "overlord-music: applied offset +0.00 s, best +0.00 s, overlap at applied 50%, at best 50%: WEAK estimate (low or flat overlap, the VAD is less reliable here), not applied; check by ear; offset +0.00 s written to overlord-ranges.json",
+]
+BLOCK_NAME = f"bench_overlord-human_{DATE}.md"
+BASELINE_NAME = f"bench_human-reference-baseline_{DATE}.md"
+
+
+def kept_text(tmp_path: Path, name: str) -> str:
+    return (tmp_path / "repo" / "docs" / "benchmarks" / name).read_text(encoding="utf-8")
+
+
+def test_the_overlord_part_is_open_in_the_asr_group_and_needs_the_overlord_inputs(tmp_path):
+    assert listed_parts(tmp_path)[OVERLORD_PART] == ("open", "asr")
+    done = run_script(tmp_path / "listed", "--list")
+    (line,) = [line for line in done.stdout.splitlines() if line.startswith(OVERLORD_PART + "\t")]
+    assert line == f"{OVERLORD_PART}\tgroup asr\tstatus open\tneeds overlord"
+
+
+def test_the_overlord_part_runs_the_prepare_command_and_then_the_bench_with_the_default_preset(tmp_path):
+    done = run_script(tmp_path, "--only", OVERLORD_PART, *OVERLORD_ARGS)
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "prepare") == [PREPARE_CALL]
+    (bench,) = calls_of(tmp_path, "bench")
+    assert re.fullmatch(
+        r"bench --clips overlord-dialogue overlord-fight overlord-quiet overlord-music "
+        r"--output \S+/founder-measure/\S+/overlord-human\.json",
+        bench,
+    ), bench  # no --preset: the default preset
+    assert "--preset" not in bench
+    assert "uv run --extra rocm python -m pewpew_syncro.benchmarks.overlord_prepare overlord-episode.mkv ja.srt de.srt" in done.stderr
+    assert [line.split()[0] for line in (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines() if line.split()[0] in ("prepare", "bench")] == ["prepare", "bench"]
+    assert calls_of(tmp_path, "ollama") == ["ollama pull qwen3.5:9b"]  # the default preset's model, nothing else
+    assert re.search(
+        rf"^  ok\s+{OVERLORD_PART}\s.*the block is kept as {re.escape(BLOCK_NAME)}, the baseline as {re.escape(BASELINE_NAME)}",
+        done.stdout, re.MULTILINE,
+    )
+
+
+def test_the_overlord_block_has_the_offset_lines_in_front_and_is_printed_and_redacted(tmp_path):
+    done = run_script(tmp_path, "--only", OVERLORD_PART, *OVERLORD_ARGS)
+
+    assert done.returncode == 0, done.stderr
+    text = kept_text(tmp_path, BLOCK_NAME)
+    head, block = text.split("\n\n", 1)
+    assert head.splitlines()[1:5] == OFFSET_LINES  # one line per clip, in front of the verbatim block
+    assert head.splitlines()[0].startswith("Subtitle offset per clip")
+    assert head.splitlines()[5] == "cut into <repo>/benchmarks/clips"  # the repository prefix is a placeholder
+    assert block.startswith("===== PEWPEW BENCH REPORT =====\n") and block.rstrip().endswith("===== END REPORT =====")
+    assert "cache: <cache>/pewpew/model.bin" in block and "/home/" not in text and "alice" not in text
+    printed = done.stdout[done.stdout.index("Paste everything between") :]
+    assert f"----- {BLOCK_NAME} -----" in printed and all(line in printed for line in OFFSET_LINES)
+    assert printed.count("human reference clips (CER") == 1  # the baseline file is listed, not pasted a second time
+    assert f"docs/benchmarks/{BLOCK_NAME}" in done.stdout[done.stdout.index("Files written") :]
+
+
+def test_the_overlord_baseline_file_holds_the_offsets_and_the_human_reference_section(tmp_path):
+    done = run_script(tmp_path, "--only", OVERLORD_PART, *OVERLORD_ARGS)
+
+    assert done.returncode == 0, done.stderr
+    text = kept_text(tmp_path, BASELINE_NAME)
+    assert text.startswith(f"# Human-reference baseline {DATE}\n")
+    assert all(f"- {line}" in text for line in OFFSET_LINES)
+    assert "| overlord-dialogue | dialogue | 0.100 | 50.0 | 10.0 |" in text and "| HUMAN TOTAL |  | 0.100 | 50.0 | 10.0 |" in text
+    assert BLOCK_NAME in text and "benchmarks/clips/overlord-ranges.json" in text
+    assert "===== PEWPEW BENCH REPORT" not in text and "END REPORT" not in text  # only the human section of the block
+    assert "alice" not in text and "/home/" not in text and "cut into <repo>" in text
+    assert f"{BASELINE_NAME} (1 lines with a path prefix redacted)" in done.stdout
+    assert summary_row(summary_file(tmp_path), OVERLORD_PART)[1] == "ok"
+
+
+def test_the_overlord_part_reads_a_compact_ranges_file_and_the_option_forms_with_equals(tmp_path):
+    def compact(root: Path) -> None:
+        (root / OVERLORD_RANGES).write_text(json.dumps(overlord_ranges()), encoding="utf-8")
+
+    done = run_script(
+        tmp_path, "--only", OVERLORD_PART, "--overlord-episode=overlord-episode.mkv", "--overlord-ja=ja.srt",
+        "--overlord-de=de.srt", before=compact,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "prepare") == [PREPARE_CALL]
+
+
+@pytest.mark.parametrize(
+    ("args", "reason"),
+    [
+        (
+            (),
+            (
+                "needs the Overlord inputs: no Overlord episode video: run the script again with --overlord-episode FILE; "
+                "no Overlord JA subtitle file: run the script again with --overlord-ja FILE; "
+                "no Overlord DE subtitle file: run the script again with --overlord-de FILE"
+            ),
+        ),
+        (
+            ("--overlord-ja", "ja.srt", "--overlord-de", "de.srt"),
+            "needs the Overlord inputs: no Overlord episode video: run the script again with --overlord-episode FILE",
+        ),
+        (
+            ("--overlord-episode", "overlord-episode.mkv", "--overlord-de", "de.srt"),
+            "needs the Overlord inputs: no Overlord JA subtitle file: run the script again with --overlord-ja FILE",
+        ),
+        (
+            ("--overlord-episode", "overlord-episode.mkv", "--overlord-ja", "ja.srt"),
+            "needs the Overlord inputs: no Overlord DE subtitle file: run the script again with --overlord-de FILE",
+        ),
+        (
+            ("--overlord-episode", "gone.mkv", "--overlord-ja", "gone-ja.srt", "--overlord-de", "de.srt"),
+            (
+                "needs the Overlord inputs: the Overlord episode video gone.mkv does not exist (--overlord-episode); "
+                "the Overlord JA subtitle file gone-ja.srt does not exist (--overlord-ja)"
+            ),
+        ),
+    ],
+)
+def test_the_overlord_part_is_skipped_with_the_exact_reason_for_each_missing_file_option(tmp_path, args, reason):
+    done = run_script(tmp_path, "--only", f"{OVERLORD_PART},batch-spread", *args)
+
+    assert done.returncode == 0, done.stderr  # a skip is not a failure
+    assert f"{OVERLORD_PART} NOT RUN: {reason}" in done.stdout.splitlines()
+    assert calls_of(tmp_path, "prepare") == []
+    assert not any("overlord" in call for call in calls_of(tmp_path, "bench"))
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)  # the rest of the script runs
+    row = summary_row(summary_file(tmp_path), OVERLORD_PART)
+    assert row[1] == "skipped" and row[2] == "-" and row[3] == reason
+    assert not [name for name in kept(tmp_path) if "overlord" in name or "human-reference" in name]
+
+
+RANGES_PROBLEM = "in benchmarks/clips/overlord-ranges.json: enter the times there"
+
+
+@pytest.mark.parametrize(
+    ("ranges", "reason"),
+    [
+        (overlord_ranges(overlord_fight="start"), f"the range of overlord-fight has no start {RANGES_PROBLEM}"),
+        (overlord_ranges(overlord_music="end"), f"the range of overlord-music has no end {RANGES_PROBLEM}"),
+        (
+            {**overlord_ranges(), "clips": {name: {"start": None, "end": None, "offset": None} for name in OVERLORD_CLIPS}},
+            "; ".join(f"the range of {name} has no start and end {RANGES_PROBLEM}" for name in OVERLORD_CLIPS),
+        ),
+        (
+            {**overlord_ranges(), "clips": {k: v for k, v in overlord_ranges()["clips"].items() if k != "overlord-quiet"}},
+            f"the range of overlord-quiet has no start and end {RANGES_PROBLEM}",
+        ),
+        (
+            overlord_ranges(release=None),
+            "the release name is not set in benchmarks/clips/overlord-ranges.json: enter it there",
+        ),
+    ],
+)
+def test_the_overlord_part_is_skipped_with_the_exact_reason_while_a_range_is_null(tmp_path, ranges, reason):
+    done = run_script(
+        tmp_path, "--only", f"{OVERLORD_PART},batch-spread", *OVERLORD_ARGS, before=lambda root: write_overlord_inputs(root, ranges),
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert f"{OVERLORD_PART} NOT RUN: needs the Overlord inputs: {reason}" in done.stdout.splitlines()
+    assert calls_of(tmp_path, "prepare") == [] and not any("overlord" in call for call in calls_of(tmp_path, "bench"))
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+
+
+def test_the_overlord_part_is_skipped_when_the_ranges_file_is_missing(tmp_path):
+    done = run_script(
+        tmp_path, "--only", OVERLORD_PART, *OVERLORD_ARGS, before=lambda root: (root / OVERLORD_RANGES).unlink(),
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert f"{OVERLORD_PART} NOT RUN: needs the Overlord inputs: benchmarks/clips/overlord-ranges.json is missing" in done.stdout.splitlines()
+    assert calls_of(tmp_path, "prepare") == []
+
+
+def test_a_failing_prepare_step_fails_only_this_part_and_no_bench_runs_for_it(tmp_path):
+    done = run_script(tmp_path, "--only", f"{OVERLORD_PART},batch-spread", *OVERLORD_ARGS, FAKE_PREPARE_FAIL="1")
+
+    assert done.returncode == 1
+    error = "overlord-fight: the range ends at 00:25:00, after the end of the episode (1440.0 s)"
+    assert f"{OVERLORD_PART} FAILED (exit 2): {error}" in done.stdout.splitlines()
+    assert not any("overlord" in call for call in calls_of(tmp_path, "bench"))
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+    assert not [name for name in kept(tmp_path) if "overlord" in name or "human-reference" in name]
+
+
+def test_a_report_without_a_human_section_fails_the_part_and_writes_no_baseline(tmp_path):
+    done = run_script(tmp_path, "--only", f"{OVERLORD_PART},batch-spread", *OVERLORD_ARGS, FAKE_NO_HUMAN="1")
+
+    assert done.returncode == 1
+    reason = "no human-reference section in the report block (were all Overlord clips skipped?)"
+    assert f"{OVERLORD_PART} FAILED (exit 1): {reason}" in done.stdout.splitlines()
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+    assert BASELINE_NAME not in kept(tmp_path)
+
+
+def test_a_crashed_overlord_bench_fails_the_part_and_keeps_the_crash_block_without_a_baseline(tmp_path):
+    done = run_script(tmp_path, "--only", OVERLORD_PART, *OVERLORD_ARGS, FAKE_FAIL="overlord-dialogue")
+
+    assert done.returncode == 1
+    assert f"{OVERLORD_PART} FAILED (exit 1): RuntimeError: GPU went away" in done.stdout.splitlines()
+    assert "status: CRASHED" in kept_text(tmp_path, BLOCK_NAME)
+    assert BASELINE_NAME not in kept(tmp_path)
+
+
+def test_the_overlord_part_runs_in_a_default_run_and_changes_no_other_part(tmp_path):
+    with_files = run_script(tmp_path / "with", "--episode", "episode.mkv", *OVERLORD_ARGS)
+    without = run_script(tmp_path / "without", "--episode", "episode.mkv")
+
+    assert with_files.returncode == 0, with_files.stderr
+    assert without.returncode == 0, without.stderr
+    assert re.search(rf"^  ok\s+{OVERLORD_PART}\s", with_files.stdout, re.MULTILINE)
+    assert f"{OVERLORD_PART} NOT RUN: needs the Overlord inputs:" in without.stdout
+    for part in ("separation-episode", "dub-timing-episode", "cue-events-dbz"):
+        assert summary_row(summary_file(tmp_path / "with"), part)[1] == summary_row(summary_file(tmp_path / "without"), part)[1] == "ok"
+
+
+def test_the_open_measurements_page_lists_the_overlord_part_as_open_with_its_inputs_command_and_files():
+    text = DOC.read_text(encoding="utf-8")
+    section = text[text.index(f"### `{OVERLORD_PART}`") :]
+    section = section[: section.index("\n## ", 1)]
+    row = [line for line in text.splitlines() if line.startswith(f"| [`{OVERLORD_PART}`](#{OVERLORD_PART}) |")]
+
+    assert len(row) == 1 and " open " in row[0] and "| asr |" in row[0]
+    assert "bench_overlord-human_<date>.md" in row[0] and "bench_human-reference-baseline_<date>.md" in row[0]
+    assert "--overlord-episode EPISODE.mkv --overlord-ja JA.srt --overlord-de DE.srt" in section
+    assert "pewpew_syncro.benchmarks.overlord_prepare" in section
+    assert "pewpew-syncro-bench --clips overlord-dialogue overlord-fight overlord-quiet overlord-music" in section
+    for needed in ("The Overlord episode video file", "The Japanese subtitle file", "The German subtitle file", "benchmarks/clips/overlord-ranges.json"):
+        assert needed in section, needed
+    assert "CER against the human Japanese subtitles" in section and "chrF against the human German subtitles" in section
+    assert "checked subtitle offset" in section and "both open until this run" in section
+    assert "bench_human-reference-baseline_<date>.md" in section and "skipped with the exact reason" in section
+    assert "- **Status.** open." in section and "- **Docs to update.**" in section and "- **Inputs.**" in section

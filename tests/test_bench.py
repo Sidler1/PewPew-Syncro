@@ -468,7 +468,11 @@ def test_find_clips_attaches_glossary_only_when_asked(tmp_path):
 
 
 def test_every_clip_has_a_parsing_glossary():
-    folders = [path.parent for path in bench.CLIPS_DIR.glob("*/metadata.json")]
+    # The Overlord clips (`ranges_file`) keep no committed files but metadata.json (copyrighted, see .gitignore): no glossary.txt.
+    folders = [
+        path.parent for path in bench.CLIPS_DIR.glob("*/metadata.json")
+        if "ranges_file" not in json.loads(path.read_text(encoding="utf-8"))
+    ]
     assert folders
     for folder in folders:
         assert glossary.load(folder / "glossary.txt"), folder.name

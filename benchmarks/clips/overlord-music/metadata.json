@@ -1,0 +1,43 @@
+{
+  "name": "overlord-music",
+  "title": "Overlord, music under speech",
+  "local_only": true,
+  "scene_type": "music",
+  "scene_description": "music under speech: spoken lines with background music throughout",
+  "duration_seconds": {
+    "min": 30,
+    "max": 45
+  },
+  "ranges_file": "overlord-ranges.json",
+  "ranges_note": "Start, end and the checked subtitle offset of this clip are read from the ranges file (also the episode label and release name); they are not repeated here. While one is null the clip is not set up and fetch and bench skip it.",
+  "original_source": "An episode of the anime Overlord, owned by the founder. The video is copyrighted: it stays on the founder's machine, is cut to the range by hand into this folder, and is never committed (see .gitignore).",
+  "licence": {
+    "name": "Copyrighted, kept by the founder for local testing only, not for redistribution",
+    "reasoning": "Not freely licensed. The benchmark needs references made by people, and no freely licensed anime with human Japanese and German subtitles was found. Neither the video nor any subtitle text of this clip is committed; only this metadata is."
+  },
+  "reference_kind": "human",
+  "hearing_impaired_reference": true,
+  "references": {
+    "ja": {
+      "file": "ja.srt",
+      "kind": "human Japanese subtitles",
+      "origin": "Downloaded by hand by the founder from OpenSubtitles and cut to the clip range with `python -m pewpew_syncro.benchmarks.subtitle_cut`. No tool downloads them: there is no URL or API access.",
+      "release_match": "The subtitles must match the release of the video file (same cut, frame rate and intro); a subtitle file of another release is shifted or has other lines. The release name is in the ranges file.",
+      "cleaning": "hearing-impaired markup (sound hints, speaker names) is removed before scoring (`hearing_impaired_reference`)."
+    },
+    "de": {
+      "file": "de.srt",
+      "kind": "human German subtitles",
+      "origin": "Downloaded by hand by the founder from OpenSubtitles and cut to the clip range with `python -m pewpew_syncro.benchmarks.subtitle_cut`. No tool downloads them: there is no URL or API access.",
+      "release_match": "The subtitles must match the release of the video file (same cut, frame rate and intro); a subtitle file of another release is shifted or has other lines. The release name is in the ranges file.",
+      "cleaning": "hearing-impaired markup (sound hints, speaker names) is removed before scoring (`hearing_impaired_reference`).",
+      "limit": "A human translation is freer and cut into other cues than the machine reference, so its chrF is not comparable with the machine-reference clips."
+    },
+    "licence_of_references": "Copyrighted subtitles, kept on the founder's machine only; not committed."
+  },
+  "local_files": [
+    "a video file (.mp4, .mkv or .webm) cut to the range",
+    "ja.srt",
+    "de.srt"
+  ]
+}
