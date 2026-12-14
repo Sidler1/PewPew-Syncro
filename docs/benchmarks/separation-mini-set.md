@@ -55,6 +55,8 @@ Outputs (all under the git-ignored `benchmarks/results/`, relative paths):
 | `benchmarks/results/separation-mini/<UTC time>/stem-window/sisters-gion-1936/` | `window.wav`, `speech.wav`, `background.wav`, `stems/music.wav`, `stems/effects.wav`, `worker.log` |
 | `benchmarks/results/separation/<UTC time>/` | The bench's own folder of run 1: `report-block.txt`, `result.json`, the listening excerpts and the stems |
 
+**Stem cache.** The mini set itself never uses the [stem cache](stem-cache.md) (its seconds are measured). A task that only changes the scoring of the same two windows can run `stem_window` with the cache on: 727 s cold, 9 s cached ([measured](stem-cache.md#measured-cold-and-cached-run-on-the-mini-set-cpu-bandit-plus)); `--no-stem-cache` switches it off.
+
 ## Measured on the CPU (BandIt Plus)
 
 One mini set, run alone and in the foreground, 2026-12-14, commit `c9d80e2`, Intel i5-14600KF (14 cores, 20 threads), 62.3 GiB RAM, torch 2.11.0+cpu in `.venv-separation`, BandIt Plus with weights already in the model cache. The whole output is kept unchanged in [bench_separation-mini-cpu_20261214.md](bench_separation-mini-cpu_20261214.md) (only the home prefix of two warning lines is replaced by `<repo>`; the last line, `exit 0`, is the exit status of the script, added by the caller).
