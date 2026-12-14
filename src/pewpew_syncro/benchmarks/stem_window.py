@@ -8,12 +8,18 @@ the cue time in which the Silero judge finds speech. The mix gets the same Siler
     uv run python -m pewpew_syncro.benchmarks.stem_window --clips <name> [<name> ...] --out benchmarks/results/stem-window
 
 The judge, its settings and the metrics are those of `separation_metrics` (the separation bench and `mix_speech`).
+
+The separated stems are kept in a cache (`stem_cache`, default `benchmarks/results/stem-cache`, `--stem-cache DIR` or
+`PEWPEW_STEM_CACHE` to move it), so a run that only changes the scoring does not separate again. A window whose stems came
+from the cache has no separation time and no memory figure: it was not measured. Pass `--no-stem-cache` for every run that
+measures runtime or memory (`scripts/separation-mini.sh` does).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,13 +27,18 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from pewpew_syncro.benchmarks import separation_metrics
+from pewpew_syncro.benchmarks import separation_metrics, stem_cache
 from pewpew_syncro.benchmarks.bench import find_clips
 from pewpew_syncro.benchmarks.fetch import CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.report_common import display_path, format_table
 from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_MODELS
-from pewpew_syncro.separation import WORKER_MODULE, env_python, model_dir
-from pewpew_syncro.separation_worker import batch_size_value, extract_track
+from pewpew_syncro.separation import WORKER_MODULE, env_python, model_dir, model_files
+from pewpew_syncro.separation_worker import (
+    OVERLAP_SECONDS,
+    PART_SECONDS,
+    batch_size_value,
+    extract_track,
+)
 from pewpew_syncro.tools import check_ffmpeg
 
 Interval = tuple[float, float]
@@ -38,6 +49,8 @@ WORKER_KEYS = ("wall_seconds", "extract_seconds", "model_seconds", "mix_seconds"
 MEMORY_KEYS = (
     "rss_after_load_peak_gib", "rss_after_load_gib", "rss_after_first_part_peak_gib", "rss_after_first_part_gib",
 )
+DEVICE = "cpu"  # the worker command below always passes --cpu
+FROM_CACHE = "from cache, not measured"
 
 
 def densest_window(cues: Sequence[Interval], duration: float, length: float = WINDOW_SECONDS) -> Interval:
@@ -137,12 +150,25 @@ def render(rows: dict[str, dict[str, Any]]) -> str:
             ])
     text = format_table(["clip", "window s", "cues", "cue s", "stem", "RMS dB", "silero", "mix silero"], table)
     note = "RMS dB: stem RMS in the cues relative to the mix RMS there; silero: share of the cue time with speech by the Silero judge"
-    return "\n".join([text, "", note, json.dumps(rows, ensure_ascii=False, separators=(",", ":"))]) + "\n"
+    where = [source_line(name, row) for name, row in rows.items() if "stems_from" in row]
+    return "\n".join([text, "", note, *where, json.dumps(rows, ensure_ascii=False, separators=(",", ":"))]) + "\n"
 
 
-def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ffmpeg: str, model: str, batch_size: int | None = None
+def source_line(name: str, row: dict[str, Any]) -> str:
+    """Whether the stems of a window came from the cache or were separated; a hit has no separation figures."""
+    if row["stems_from"] == "cache":
+        return f"stems of {name}: from the cache ({FROM_CACHE}: no separation time, no memory figure)"
+    return f"stems of {name}: separated ({row['cache']})"
+
+
+def run_clip(
+    clip: Any, length: float, out: Path, python: Path, folder: Path, ffmpeg: str, model: str, batch_size: int | None = None,
+    cache: stem_cache.StemCache | None = None, weights: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Cut the densest window of `clip`, separate it on the CPU and score the three stems; the files go to `out/<clip>`."""
+    """Cut the densest window of `clip`, separate it on the CPU and score the three stems; the files go to `out/<clip>`.
+
+    With a `cache` (and the SHA-256 of the model's files in `weights`) the stems of an unchanged window come from the cache
+    and the worker does not run; the row then has no worker figures. Without a cache the worker always runs."""
     import soundfile
 
     outputs = out / clip.name
@@ -158,15 +184,35 @@ def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ff
     window = outputs / "window.wav"
     soundfile.write(str(window), mix, rate, subtype="PCM_16")
     mix, _ = soundfile.read(str(window), dtype="float32", always_2d=True)  # what the worker reads, so mix and stems line up
-    result = subprocess.run(
-        worker_command(python, window, ffmpeg, folder, outputs, model, batch_size), check=False, capture_output=True, text=True, errors="replace"
+    paths = {
+        "speech": outputs / "speech.wav", "music": outputs / "stems" / "music.wav", "effects": outputs / "stems" / "effects.wav",
+    }
+    key = None if cache is None or weights is None else stem_cache.make_key(
+        clip=clip.name, start=start, end=end, audio=stem_cache.audio_sha256(mix, rate), model=model, weights=weights,
+        part_seconds=PART_SECONDS, overlap_seconds=OVERLAP_SECONDS, batch_size=batch_size, device=DEVICE, sample_rate=rate,
+        channels=mix.shape[1],
     )
-    (outputs / "worker.log").write_text(result.stdout + result.stderr, encoding="utf-8")
-    if result.returncode != 0:
-        raise RuntimeError(f"the separation worker failed with exit code {result.returncode} ({display_path(outputs / 'worker.log')})")
-    stats = worker_stats(result.stdout)
+    hit = key is not None and cache.lookup(key, paths)
+    state = "off" if key is None else "hit"
+    stats = None
+    if hit:
+        (outputs / "worker.log").unlink(missing_ok=True)  # the log of an earlier run is not this run's
+    else:
+        result = subprocess.run(
+            worker_command(python, window, ffmpeg, folder, outputs, model, batch_size), check=False, capture_output=True, text=True, errors="replace"
+        )
+        (outputs / "worker.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+        if result.returncode != 0:
+            raise RuntimeError(f"the separation worker failed with exit code {result.returncode} ({display_path(outputs / 'worker.log')})")
+        stats = worker_stats(result.stdout)
+        if key is not None:
+            try:
+                cache.store(key, paths)
+                state = "stored in the cache"
+            except OSError as err:
+                state = f"not stored in the cache: {err}"
     stems = {}
-    for name, path in (("speech", outputs / "speech.wav"), ("music", outputs / "stems" / "music.wav"), ("effects", outputs / "stems" / "effects.wav")):
+    for name, path in paths.items():
         stems[name], stem_rate = soundfile.read(str(path), dtype="float32", always_2d=True)
         if stem_rate != rate:
             raise RuntimeError(f"the {name} stem has {stem_rate} Hz, the window {rate} Hz")
@@ -174,7 +220,9 @@ def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ff
     return {
         "window_start_s": start, "window_end_s": end,
         **window_row(stems, mix, rate, window_cues),
-        "worker": worker_figures(stats),
+        "stems_from": "cache" if hit else "separated", "cache": state,
+        "worker": None if stats is None else worker_figures(stats),
+        **({"timing": FROM_CACHE} if hit else {}),
         **({} if batch_size is None else {"inference_batch_size": batch_size}),
         "outputs": display_path(outputs),
     }
@@ -191,17 +239,40 @@ def main(argv: list[str] | None = None) -> int:
         "--inference-batch-size", type=batch_size_value, metavar="N",
         help="chunks the model runs at once (less memory, more time; default: the model's config)",
     )
+    parser.add_argument(
+        "--stem-cache", type=Path, metavar="DIR",
+        help=f"folder of the stem cache (default: ${stem_cache.ENV_VAR} or {stem_cache.DEFAULT_ROOT})",
+    )
+    parser.add_argument(
+        "--no-stem-cache", action="store_true",
+        help="separate every window and neither read nor write the cache (use it for every run that measures runtime or memory)",
+    )
     args = parser.parse_args(argv)
     if args.window_seconds <= 0:
         parser.error("--window-seconds must be positive")
+    if args.no_stem_cache and args.stem_cache:
+        parser.error("--stem-cache and --no-stem-cache exclude each other")
     clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, asr_only=True)  # only ja.srt is needed
     for name, why in skipped.items():
         print(f"Note: {name}: skipped, {why}", file=sys.stderr)
     ffmpeg = check_ffmpeg()
+    folder = model_dir(args.separation_model)
+    root = stem_cache.cache_root(args.no_stem_cache, args.stem_cache, os.environ)
+    cache, weights = None, None
+    if root is not None and clips:
+        try:
+            weights = stem_cache.file_digests(folder, model_files(args.separation_model))  # once per run
+            cache = stem_cache.StemCache(root)
+            print(f"Stem cache: {display_path(root)}", file=sys.stderr)
+        except OSError as err:  # the worker names the missing weights itself
+            print(f"Note: no stem cache, the weights could not be read: {err}", file=sys.stderr)
     rows: dict[str, dict[str, Any]] = {}
     for clip in clips:
         print(f"stem window: {clip.name}", file=sys.stderr, flush=True)
-        rows[clip.name] = run_clip(clip, args.window_seconds, args.out, env_python(), model_dir(args.separation_model), ffmpeg, args.separation_model, args.inference_batch_size)
+        rows[clip.name] = run_clip(
+            clip, args.window_seconds, args.out, env_python(), folder, ffmpeg, args.separation_model, args.inference_batch_size, cache, weights
+        )
+        print(f"stem window: {clip.name}: {source_line(clip.name, rows[clip.name]).split(': ', 1)[1]}", file=sys.stderr, flush=True)
     if not rows:
         print("No clip was measured.", file=sys.stderr)
         return 1
