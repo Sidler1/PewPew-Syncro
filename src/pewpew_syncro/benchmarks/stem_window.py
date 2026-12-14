@@ -33,6 +33,11 @@ from pewpew_syncro.tools import check_ffmpeg
 Interval = tuple[float, float]
 WINDOW_SECONDS = 30.0
 STEMS = ("speech", "music", "effects")
+WORKER_KEYS = ("wall_seconds", "extract_seconds", "model_seconds", "mix_seconds", "peak_rss_gib")
+# Process memory after the model load and after the first part, kept in the result when the worker reports it.
+MEMORY_KEYS = (
+    "rss_after_load_peak_gib", "rss_after_load_gib", "rss_after_first_part_peak_gib", "rss_after_first_part_gib",
+)
 
 
 def densest_window(cues: Sequence[Interval], duration: float, length: float = WINDOW_SECONDS) -> Interval:
@@ -107,6 +112,11 @@ def worker_stats(stdout: str) -> dict[str, Any]:
     return stats
 
 
+def worker_figures(stats: dict[str, Any]) -> dict[str, Any]:
+    """The runtime and memory figures of the worker's stats line kept in the result; the memory marks only when reported."""
+    return {**{key: stats.get(key) for key in WORKER_KEYS}, **{key: stats[key] for key in MEMORY_KEYS if key in stats}}
+
+
 def render(rows: dict[str, dict[str, Any]]) -> str:
     """Per clip and stem the RMS and share, with the mix's share and the window bounds; then the rows as one JSON line."""
 
@@ -159,7 +169,7 @@ def run_clip(clip: Any, length: float, out: Path, python: Path, folder: Path, ff
     return {
         "window_start_s": start, "window_end_s": end,
         **window_row(stems, mix, rate, window_cues),
-        "worker": {key: stats.get(key) for key in ("wall_seconds", "extract_seconds", "model_seconds", "mix_seconds", "peak_rss_gib")},
+        "worker": worker_figures(stats),
         "outputs": display_path(outputs),
     }
 
