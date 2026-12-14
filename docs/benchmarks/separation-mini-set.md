@@ -92,3 +92,13 @@ It does not answer:
 - **Quality on all clips.** Two short pieces are no sample of the five clips, the 1930s films or a whole episode; the Silero judge may fire on film noise, and nobody listened to the stems.
 
 The numbers to compare with a GPU run come from the founder's measurement script ([open-measurements.md](open-measurements.md)), not from this set.
+
+## Rules for worker runs on the CPU
+
+These rules apply to every worker task that runs the voice separation on the CPU.
+
+1. **The mini set is the default.** A task that needs a separation run on the CPU runs `scripts/separation-mini.sh` ([the command](#the-command)), one model per call. It took 796 s (13 min 16 s) for BandIt Plus, against a target of about 15 minutes ([measured](#measured-on-the-cpu-bandit-plus)).
+2. **All five 30 s windows only on an explicit request.** Run them only when the task asks for it and gives a reason. The known cost on the CPU: 1290.8 s for BandIt Plus and 1728.7 s for Bandit v2 multi ([section 6](separation-parts-eval.md#6-per-stem-check-on-30-s-windows-cpu), [section 8](separation-parts-eval.md#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu)).
+3. **On the CPU check only the direction.** Does the speech land in the right stem, and for the built clip the reference-based values ([how to read it](#how-to-read-it)). Do not measure runtime, memory or quality over all clips on the CPU.
+4. **Runtime, memory and all-clip quality go to the founder's GPU run, as a line.** Add the measurement as a part: an entry in [open-measurements.md](open-measurements.md#for-future-goals) and a line in `scripts/founder-measure.sh`, collected in the founder's one run. Never ask for a separate run, and no task waits for it.
+5. **CPU runs go strictly one after the other, in the foreground.** Never in parallel, never as overlapping background runs; one variant at a time, and do not run the same window again in another variant unless the task asks for it. Why: overlapping runs slowed each other, and single runs then took up to 88 minutes, while a GPU separates a whole clip of up to 195 s in 52 to 64 s ([section 1](separation-parts-eval.md#1-stability-runtime-peak-vram-peak-ram)).

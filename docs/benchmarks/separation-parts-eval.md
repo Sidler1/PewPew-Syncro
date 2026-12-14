@@ -129,6 +129,8 @@ Question: the background stem is `music` plus `effects` ([usage.md](../usage.md#
 
 **Metrics** (the helpers of the separation bench, [bench.md](bench.md#separation-quality); nothing new in the definitions): *RMS in cues* is the RMS of the stem inside the window's cues relative to the RMS of the mix there, in dB (0 dB = as loud as the mix; -100 dB and lower = silent). *Silero share* is the share of the cue time in which the Silero judge, with the settings of `voice_leakage`, finds speech in that stem; the *mix* column is the same judge on the window's mix (`mix_speech_in_cues` of the window). The shares of the three stems are separate judge runs on separate signals: they do not add up to the mix share, and a stem can have speech at the same time as another.
 
+**Before you run this again:** a worker on the CPU runs the [mini set](separation-mini-set.md) by default and these five windows only on an explicit request ([Rules for worker runs on the CPU](separation-mini-set.md#rules-for-worker-runs-on-the-cpu)).
+
 **Commands** (repository root; `uv run` is the project's way and does the same as the environment's own Python that was used here, because `uv` was not on this machine's path; the home and cache prefixes are left out):
 
 ```bash
@@ -203,6 +205,8 @@ The CPU separates 30 s of audio in 256 to 260 s (about 8.6 times slower than rea
 Question: does the opt-in `bandit-v2-multi` ([usage.md](../usage.md#voice-separation)) put the speech of the 1930s clips into its `speech` stem on the clips where BandIt Plus did not ([section 6](#6-per-stem-check-on-30-s-windows-cpu), [section 7](#7-finding-speech-is-not-separated-on-1930s-audio))? This is the same per-stem check as section 6 with the other model, on the CPU. It is not a GPU run, no founder run was needed, and nothing in the pipeline, its defaults or the model choice changed. `dbz-goku-vs-vegeta` and the built clip are not part of it. BandIt Plus was not run again: its values are those of section 6.
 
 **Ran on:** commit `467c368` plus these docs (no code change). Bandit v2 `multi` weights fetched with `pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation` (no host was blocked; `zenodo.org` and `raw.githubusercontent.com`), separation environment `.venv-separation` with torch 2.11.0+cpu, `--cpu`, parts of 300 s (one part per window, no seam). Host: Intel i5-14600KF, 20 logical cores, 62 GiB RAM, shared; the load average was about 12 at the start, so the seconds are indicative.
+
+**Before you run this again:** all five windows with this model only on an explicit request, the [mini set](separation-mini-set.md) otherwise ([Rules for worker runs on the CPU](separation-mini-set.md#rules-for-worker-runs-on-the-cpu)).
 
 **Command** (same options as section 6 except the model; the five clips in one call, the paths are relative to the repository):
 

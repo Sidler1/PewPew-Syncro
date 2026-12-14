@@ -13,6 +13,7 @@ Local pipeline that transcribes a Japanese video and adds German subtitles.
 - [Benchmark metrics](docs/benchmarks/metrics.md)
 - [Benchmark command](docs/benchmarks/bench.md)
 - [Open RX 9070 measurements](docs/benchmarks/open-measurements.md)
+- [Rules for worker runs of the voice separation on the CPU](docs/benchmarks/separation-mini-set.md#rules-for-worker-runs-on-the-cpu)
 - [Licenses of dependencies and models](docs/license.md)
 
 License: GPL-3.0-or-later, see [LICENSE](LICENSE).
