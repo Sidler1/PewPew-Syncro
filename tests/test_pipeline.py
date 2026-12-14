@@ -8,8 +8,9 @@ from pewpew_syncro.config import Config
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.separation import SeparateVoiceFailed, SeparationError
-from pewpew_syncro.steps.base import PipelineContext, Segment
+from pewpew_syncro.steps.base import PipelineContext, Segment, SeparationStats
 from pewpew_syncro.tools import ToolError
+from pewpew_syncro.voice_check import VOICE_WARNING
 from pewpew_syncro.vocalization import VOCALIZATION
 from test_translate import FakeOllama, numbered_translation
 
@@ -144,6 +145,30 @@ def test_cli_prints_outputs(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "[1/1] finish" in out
     assert "a.srt" in out and "a.mkv" in out
+
+
+@pytest.mark.parametrize(
+    ("warning", "printed"),
+    [(VOICE_WARNING, True), (None, False)],
+    ids=["below the threshold", "no warning"],
+)
+def test_cli_summary_prints_the_voice_warning_and_still_exits_zero(monkeypatch, tmp_path, capsys, warning, printed):
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    stats = SeparationStats(wall_seconds=1.0, voice_rms_in_cues_db=-60.0 if warning else -1.0, voice_warning=warning)
+
+    class Finish:
+        name = "finish"
+
+        def run(self, context):
+            return replace(context, srt_path=Path("a.srt"), output_video=Path("a.mkv"), separation_stats=stats)
+
+    monkeypatch.setattr(cli, "default_pipeline", lambda config: Pipeline([Finish()]))
+
+    assert cli.main([str(video)]) == 0
+    out = capsys.readouterr().out
+    assert "Voice separation: " in out
+    assert (VOICE_WARNING in out) is printed
 
 
 def test_cli_reports_expected_error_without_traceback(monkeypatch, tmp_path, capsys):
