@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pewpew_syncro import tools
+from pewpew_syncro.benchmarks import local_ranges
 
 BENCHMARKS_DIR = Path(__file__).resolve().parents[3] / "benchmarks"
 REPO_ROOT = BENCHMARKS_DIR.parent  # the `file` of a distribution section is relative to it
@@ -368,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error(f"unknown clip(s) {', '.join(sorted(unknown))}; available: {', '.join(names)}")
     cache = args.cache or args.dest / "sources"
+    for note in local_ranges.local_notes(CLIPS_DIR, args.only):  # local-only clips cut by hand: nothing to fetch
+        print(note)
 
     failed = 0
     for path in paths:

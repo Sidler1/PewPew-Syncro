@@ -25,6 +25,7 @@ from typing import Any
 
 from pewpew_syncro import skip
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
+from pewpew_syncro.benchmarks.local_ranges import unset_reason
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
 from pewpew_syncro.benchmarks.reference_clean import clean_cues
 from pewpew_syncro.benchmarks.report_common import (
@@ -99,6 +100,14 @@ EPISODE_S = 24 * 60
 EPISODE_PRESETS = ("fast", "best")  # of --episode without --preset
 REFERENCE_KEYS = ("cer", "chrf", "timing", "unmatched_cues", "vocalization")  # sections of an episode lack them
 NOT_COMPARABLE_NOTE = "* CER not comparable (unreliable reference, see docs/benchmarks/clips.md): left out of the TOTAL CER"
+HUMAN_HEADING = (
+    "human reference clips (CER against the human Japanese subtitles, chrF against the human German subtitles); "
+    "own totals, not part of the TOTAL above or of the baseline comparison"
+)
+HUMAN_NOTE = (
+    "note: chrF against the human German translation is not comparable with the machine-reference baseline "
+    "(freer translation, different segmentation)"
+)
 
 PipelineFactory = Callable[[Config], Pipeline]
 # Heading of the skip range lines of the VAD sweep and the episode run.
@@ -161,6 +170,8 @@ class ClipResult:
     asr_load_seconds: float | None = None
     asr_decode_seconds: float | None = None
     cer_comparable: bool = True
+    human_reference: bool = False  # scored in the separate human-reference section, not in the totals
+    scene: str | None = None
     separation_stats: SeparationStats | None = None
     separation_quality: dict[str, Any] | None = None  # episode run with separation: stem metrics against the own ASR cues
     skip_ranges: list[skip.SkipRange] = field(default_factory=list)
@@ -450,6 +461,8 @@ def benchmark_clip(
         audio_seconds=audio_seconds,
         unmatched_cues=classify_unmatched(clip.ja, context.segments, context.asr_stats),
         cer_comparable=clip.cer_comparable,
+        human_reference=clip.human_reference,
+        scene=clip.scene,
         **_run_stats(context, transcribed=not translate_only),
     )
 
@@ -844,6 +857,32 @@ def total_section(results: list[ClipResult]) -> dict[str, Any]:
     )
 
 
+def _human_scores(results: list[ClipResult]) -> dict[str, Any]:
+    """CER over the Japanese and chrF over the German texts of `results` (None without a German reference)."""
+    german = [r for r in results if r.de_ref]
+    cer_value = cer("\n".join(r.ja_ref for r in results), "\n".join(r.ja_hyp for r in results))
+    chrf_value = chrf("\n".join(r.de_ref for r in german), "\n".join(r.de_hyp for r in german)) if german else None
+    return {"cer": round(cer_value, 4), "chrf": None if chrf_value is None else round(chrf_value, 2)}
+
+
+def human_section(results: list[ClipResult]) -> dict[str, Any]:
+    """The human-reference clips: CER and chrF per clip and in total, apart from every other figure of the report."""
+    clips = {}
+    for result in results:
+        seconds = sum(step.seconds for step in result.steps)
+        clips[result.name] = {
+            "scene": result.scene, **_human_scores([result]), "seconds": round(seconds, 3),
+            "over_limit": any(step.over_limit for step in result.steps),
+            "offload": any(step.offload for step in result.steps),
+        }
+    total = {
+        **_human_scores(results), "seconds": round(sum(c["seconds"] for c in clips.values()), 3),
+        "over_limit": any(c["over_limit"] for c in clips.values()),
+        "offload": any(c["offload"] for c in clips.values()),
+    }
+    return {"reference": "human", "note": HUMAN_NOTE, "clips": clips, "total": total}
+
+
 def backend_info(config: Config) -> dict[str, Any]:
     """Which torch build and GPU ran the benchmark, and which Ollama model translated."""
     info: dict[str, Any] = {
@@ -877,9 +916,14 @@ def build_report(
     settings = dataclasses.asdict(config)
     for per_clip in ("input_video", "output_dir", "glossary_path", "series_id", "library_path"):
         del settings[per_clip]
+    human = [r for r in results if r.human_reference]
+    results = [r for r in results if not r.human_reference]  # the totals and the baseline are machine-reference only
     total = total_section(results) if results else None
     # Without a GPU in torch, speech recognition falls back to the CPU whatever `device` asks for.
     asr_device = None if translate_only else config.device if backend.get("gpu") else "cpu"
+    human_total = human_section(human) if human else None
+    # A human-reference clip over the VRAM limit or offloading still raises the report-level warnings.
+    flagged = {key: bool(total and total[key]) or bool(human_total and human_total["total"][key]) for key in ("over_limit", "offload")}
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
         "settings": {**settings, "asr_device": asr_device, "glossary": glossary, "translate_only": translate_only, "asr_only": asr_only, "vram_limit_gb": limit_gb, "vram_unit": "GiB (2^30 bytes)"},
@@ -889,8 +933,8 @@ def build_report(
         "total": total,
         "skipped": skipped,
         "failed": failed,
-        "over_limit": bool(total and total["over_limit"]),
-        "offload": bool(total and total["offload"]),
+        **flagged,
+        **({} if human_total is None else {"human_reference": human_total}),
     }
 
 
@@ -1163,10 +1207,30 @@ def _format_episode(report: dict[str, Any]) -> str:
     return f"{text}\n\n{SKIP_NOTE}\n" + "\n".join(_skip_lines(skipped)) if skipped else text
 
 
+def _human_text(report: dict[str, Any]) -> str:
+    """The human-reference section: CER and chrF per clip and in total, with the note that chrF is not comparable."""
+    human = report["human_reference"]
+    rows = [
+        [name, s["scene"] or "n/a", _rate(s["cer"]), "n/a" if s["chrf"] is None else f"{s['chrf']:.1f}", f"{s['seconds']:.1f}"]
+        for name, s in human["clips"].items()
+    ]
+    total = human["total"]
+    rows.append(["HUMAN TOTAL", "", _rate(total["cer"]), "n/a" if total["chrf"] is None else f"{total['chrf']:.1f}", f"{total['seconds']:.1f}"])
+    return "\n".join([HUMAN_HEADING, human["note"], format_table(["clip", "scene", "CER", "chrF", "time s"], rows)])
+
+
 def format_report(report: dict[str, Any]) -> str:
-    """The console output of a report: the preset, metrics per clip, then runtime and memory per step."""
+    """The console output of a report: the preset, metrics per clip, then runtime and memory per step.
+
+    The human-reference clips follow in their own section, after everything else.
+    """
     if _is_episode(report):
         return _format_episode(report)
+    if report.get("human_reference"):
+        if not report["clips"]:
+            return f"preset: {report['settings']['preset']}\n\n{_human_text(report)}"
+        machine = format_report({key: value for key, value in report.items() if key != "human_reference"})
+        return f"{machine}\n\n{_human_text(report)}"
     sections = {**report["clips"]}
     if report["total"]:
         sections["TOTAL"] = report["total"]
@@ -1364,7 +1428,7 @@ def render_report(
     if reports:
         lines += ["", _episode_summary(reports) if episode else _summary_tables(reports)]
     for report in reports:
-        if report["clips"]:
+        if report["clips"] or report.get("human_reference"):
             lines += ["", format_report(report)]
     skipped = {clip: why for r in reports[:1] for clip, why in r["skipped"].items()}
     problems = [f"skipped {clip}: {why}" for clip, why in skipped.items()]
@@ -1496,20 +1560,30 @@ def find_clips(
     use_glossary: bool = False,
     translate_only: bool = False,
     asr_only: bool = False,
+    human_reference: bool = False,
 ) -> tuple[list[ClipInput], dict[str, str]]:
     """Clips with a video and a non-empty ja.srt, and why the others are skipped.
 
     A clip needs de.srt too, unless `asr_only` or it has a `vocalizations.tsv` annotation (then chrF
     is n/a). A clip with `"hearing_impaired_reference": true` has its references cleaned (`reference_clean`). With `use_glossary` a clip's glossary.txt is attached when it exists. With
     `translate_only` the video is not needed.
+    A clip with `"reference_kind": "human"` is found only with `human_reference` (the bench run); other modes skip it.
+    A clip with a `ranges_file` is skipped while its range is not set (`local_ranges`).
     """
     found, skipped = [], {}
     for metadata in sorted(clips_dir.glob("*/metadata.json")):
         name = metadata.parent.name
         if only and name not in only:
             continue
-        video = _clip_video(metadata.parent, media_dir)
         meta = json.loads(metadata.read_text(encoding="utf-8"))
+        human = meta.get("reference_kind") == "human"
+        if human and not human_reference:
+            skipped[name] = "human-reference clip: scored only by the normal bench run, not in this mode"
+            continue
+        if reason := unset_reason(clips_dir, meta, name):
+            skipped[name] = reason
+            continue
+        video = _clip_video(metadata.parent, media_dir)
         refs = {}
         for lang in ("ja", "de"):
             path = metadata.parent / f"{lang}.srt"
@@ -1520,10 +1594,14 @@ def find_clips(
         annotation = parse_annotation(annotation_path.read_text(encoding="utf-8")) if annotation_path.is_file() else []
         needed = ("ja",) if annotation or asr_only else ("ja", "de")
         if not translate_only and not video.is_file():
-            skipped[name] = f"not fetched (<media>/{video.relative_to(media_dir).as_posix()} missing); run pewpew-syncro-fetch-clips"
+            if meta.get("ranges_file"):  # local only: nothing to fetch
+                skipped[name] = f"video missing: put the cut video (.mp4, .mkv or .webm) into benchmarks/clips/{name}/"
+            else:
+                skipped[name] = f"not fetched (<media>/{video.relative_to(media_dir).as_posix()} missing); run pewpew-syncro-fetch-clips"
         elif any(not refs[lang] for lang in needed):
             missing = [f"{lang}.srt" for lang in needed if not refs[lang]]
-            skipped[name] = f"{' and '.join(missing)} missing or empty"
+            hint = f" in benchmarks/clips/{name}/ (cut them with pewpew_syncro.benchmarks.subtitle_cut)" if meta.get("ranges_file") else ""
+            skipped[name] = f"{' and '.join(missing)} missing or empty{hint}"
         else:
             glossary = metadata.parent / GLOSSARY_NAME
             stems = {
@@ -1533,7 +1611,7 @@ def find_clips(
             found.append(
                 ClipInput(
                     name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None,
-                    annotation, meta.get("cer_comparable", True), stems,
+                    annotation, meta.get("cer_comparable", True), stems, human, meta.get("scene_type") if human else None,
                 )
             )
     return found, skipped
@@ -1642,7 +1720,9 @@ def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str
     if args.episode:
         inputs = {args.episode.stem: args.episode}
     else:
-        clips, found_skipped = find_clips(CLIPS_DIR, args.media, args.clips, args.glossary, args.translate_only, args.asr_only)
+        clips, found_skipped = find_clips(
+            CLIPS_DIR, args.media, args.clips, args.glossary, args.translate_only, args.asr_only, True
+        )
         skipped.update(found_skipped)
         inputs = {clip.name: clip for clip in clips}
     if not inputs:
