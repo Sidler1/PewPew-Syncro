@@ -530,6 +530,45 @@ def test_the_committed_script_passes_the_seam_flags_to_the_bench_by_default_and_
     assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0
 
 
+# --- --inference-batch-size: handed to the worker of every run, shown in the settings only when given -----------------
+
+
+def test_the_batch_size_goes_to_the_worker_of_the_normal_and_the_parted_run_and_to_the_settings(separation, capsys, tmp_path):
+    code, _ = run(separation, capsys, "--inference-batch-size", "2", *SEAM_FLAGS)
+
+    batch = ["--inference-batch-size", "2"]
+    parted = ["--part-seconds", "8", "--overlap-seconds", "2", *batch]
+    assert code == 0
+    assert [(name, args) for name, args, _ in separation["worker_calls"]] == [
+        ("long", batch), ("long", parted), ("short", batch), ("short", parted),
+    ]
+    assert report_of(tmp_path)["settings"]["inference_batch_size"] == 2
+
+
+def test_without_a_batch_size_the_workers_arguments_and_the_settings_are_as_before(separation, capsys, tmp_path):
+    code, _ = run(separation, capsys)
+
+    assert code == 0
+    assert [args for _, args, _ in separation["worker_calls"]] == [[], []]
+    assert "inference_batch_size" not in report_of(tmp_path)["settings"]
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "two"])
+def test_an_unusable_batch_size_is_refused_before_any_work(separation, capsys, value):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--separation", "--inference-batch-size", value])
+
+    assert stopped.value.code == 2 and "--inference-batch-size" in capsys.readouterr().err
+    assert separation["worker_calls"] == [] and separation["checked"] == []
+
+
+def test_the_batch_size_needs_the_separation_mode(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--inference-batch-size", "2"])
+
+    assert stopped.value.code == 2 and "needs --separation" in capsys.readouterr().err
+
+
 # --- leakage floor and voice RMS in the cues ---------------------------------------------------------------------------
 
 

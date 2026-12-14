@@ -62,7 +62,7 @@ from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_EXTRAS, SE
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.separation import SeparateVoice, check_separation
 from pewpew_syncro.separation_seams import check_part_sizes
-from pewpew_syncro.separation_worker import OVERLAP_SECONDS
+from pewpew_syncro.separation_worker import OVERLAP_SECONDS, batch_size_value
 from pewpew_syncro.steps import asr
 from pewpew_syncro.steps.asr import Transcribe, check_asr_model
 from pewpew_syncro.steps.base import AsrStats, PipelineContext, Segment, SeparationStats, Step, TranslateStats
@@ -1622,6 +1622,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="voice separation model, with --separation or --episode --separate-voice; bandit-v2-multi needs its weights "
         "fetched first with `pewpew-syncro-fetch-models --separation-model bandit-v2-multi` (default: %(default)s)",
     )
+    parser.add_argument(
+        "--inference-batch-size", type=batch_size_value, metavar="N",
+        help="with --separation: chunks the separation model runs at once (less memory, more time; default: the model's config)",
+    )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit or Ollama offloads to the CPU")
     return parser
@@ -1743,14 +1747,16 @@ def _separation_only(args: argparse.Namespace, config: Config) -> int:
             name = clip.name
             print(f"separation: {name}", file=sys.stderr, flush=True)
             try:
-                results[name] = separate_clip(clip, config, excerpt_folder, seam, excerpt_folder.parent / STEMS_DIR / name)
+                results[name] = separate_clip(
+                    clip, config, excerpt_folder, seam, excerpt_folder.parent / STEMS_DIR / name, args.inference_batch_size
+                )
             except EXPECTED_ERRORS as err:
                 failed[name] = redact_paths(str(err))
                 print(f"Error in {name}: {err}", file=sys.stderr)
     except (Exception, KeyboardInterrupt):
         crash = Crash("-", name, "separation", redact_paths(traceback.format_exc()))
     system = {k: redact_paths(v) for k, v in collect_system_info(ollama=False).items()}
-    report = build_separation_report(config, results, skipped, failed, now, system, seam)
+    report = build_separation_report(config, results, skipped, failed, now, system, seam, args.inference_batch_size)
     if crash:
         report["crash"] = dataclasses.asdict(crash)
     files = _write_results([report], args.output, now, notes)
@@ -1784,6 +1790,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--seam-part-seconds and --seam-overlap-seconds need --separation")
     elif (args.separate_voice or args.separation_extra) and not args.episode:
         parser.error("--separate-voice and --separation-extra need --episode (or --separation for --separation-extra)")
+    if args.inference_batch_size is not None and not args.separation:
+        parser.error("--inference-batch-size needs --separation")
     if args.separation_model != DEFAULT_SEPARATION_MODEL and not (args.separation or args.separate_voice):
         parser.error("--separation-model needs --separation, or --episode with --separate-voice")
     if args.episode:
