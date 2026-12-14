@@ -19,31 +19,17 @@ from typing import Any
 
 import numpy as np
 
+from pewpew_syncro import voice_check
 from pewpew_syncro.benchmarks.metrics import parse_srt
+from pewpew_syncro.voice_check import DB_FLOOR, Interval, merge_intervals
+from pewpew_syncro.voice_check import db_ratio as _db
 
-Interval = tuple[float, float]
 # Speech spans in seconds that a VAD finds in a signal: `vad(signal, sample_rate)`.
 VadFunction = Callable[[Any, int], list[Interval]]
 
-# Stand-in for -inf dB, so that results stay JSON-safe.
-DB_FLOOR = -120.0
 # Stand-in for +inf dB (a perfect estimate), for the same reason.
 DB_CEIL = 120.0
 _VAD_RATE = 16_000
-
-
-def merge_intervals(intervals: Iterable[Interval], duration: float) -> list[Interval]:
-    """Sorted, overlapping or touching intervals joined, clipped to [0, duration]; empty ones dropped."""
-    clipped = sorted(
-        (max(0.0, start), min(duration, end)) for start, end in intervals if min(duration, end) > max(0.0, start)
-    )
-    merged: list[Interval] = []
-    for start, end in clipped:
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return merged
 
 
 def complement_intervals(intervals: Sequence[Interval], duration: float) -> list[Interval]:
@@ -101,15 +87,6 @@ def _inside(signal: Any, sample_rate: int, intervals: Sequence[Interval]) -> Any
     """The samples of `signal` within `intervals`, joined; (0, channels) when there are none."""
     parts = [signal[round(start * sample_rate):round(end * sample_rate)] for start, end in intervals]
     return np.concatenate(parts) if parts else signal[:0]
-
-
-def _db(numerator: float, denominator: float) -> float | None:
-    """10 log10 of an energy ratio, clamped to `DB_FLOOR`; None when the denominator is zero."""
-    if denominator <= 0.0:
-        return None
-    if numerator <= 0.0:
-        return DB_FLOOR
-    return max(DB_FLOOR, float(10.0 * np.log10(numerator / denominator)))
 
 
 def silero_speech_spans(signal: Any, sample_rate: int) -> list[Interval]:
@@ -191,12 +168,9 @@ def rms_ratio_db(background: Any, mix: Any, sample_rate: int, intervals: Sequenc
     the background). None when the intervals hold no samples or the mix is silent there; `DB_FLOOR` for a silent
     background.
     """
-    background, mix = _aligned(background, mix)
-    inside = merge_intervals(intervals, len(mix) / sample_rate)
-    wanted, reference = _inside(background, sample_rate, inside), _inside(mix, sample_rate, inside)
-    if not wanted.size:
-        return None
-    return _db(float(np.mean(wanted**2)), float(np.mean(reference**2)))
+    return voice_check.rms_ratio_db(
+        voice_check.ArraySamples(background, sample_rate), voice_check.ArraySamples(mix, sample_rate), intervals
+    )
 
 
 def music_effects_loss_db(mix: Any, background: Any, sample_rate: int, intervals: Sequence[Interval]) -> float | None:

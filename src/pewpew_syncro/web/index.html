@@ -300,6 +300,7 @@ function jobCard(job) {
     card.append(downloads);
     if (job.separation_error) card.append(element("div", "errbox", `Voice separation failed: ${job.separation_error}`));
     else if (job.separate_voice) card.append(separationInfo(job));
+    if (job.separation && job.separation.voice_warning) card.append(element("div", "errbox", `Warning: ${job.separation.voice_warning}`));
   }
   if (job.status === "failed") card.append(element("div", "errbox", job.error || "Failed"));
   return card;

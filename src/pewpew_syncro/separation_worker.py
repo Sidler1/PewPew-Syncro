@@ -41,7 +41,7 @@ from pewpew_syncro.separation import (
     SeparationError,
 )
 from pewpew_syncro.separation_seams import check_part_sizes
-from pewpew_syncro.steps.base import SeparationStats
+from pewpew_syncro.steps.base import PIPELINE_FIGURES, SeparationStats
 from pewpew_syncro.steps.ffmpeg import (
     audio_streams,
     late_start_padding,
@@ -488,7 +488,8 @@ def main(argv: list[str] | None = None) -> int:
     except SeparationError as err:  # the step shows the end of this output; a traceback would only bury the message
         print(err, file=sys.stderr)
         return 1
-    print(json.dumps({**asdict(stats), **args.marks}))  # the last line of stdout; the step reads it (separation.read_stats)
+    figures = {key: value for key, value in asdict(stats).items() if key not in PIPELINE_FIGURES}
+    print(json.dumps({**figures, **args.marks}))  # the last line of stdout; the step reads it (separation.read_stats)
     return 0
 
 
