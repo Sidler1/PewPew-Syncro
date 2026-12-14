@@ -391,6 +391,29 @@ Voice separation: 63.7 s (extract 0.2 s, model 61.8 s, mix 0.2 s), peak VRAM 0.9
 
 > **History: old whole-file figures (not the current step).** Before the worker separated in parts, the trial separated a whole file in one go. On the RX 9070 (`separation-rocm`, torch 2.11.0+rocm7.2) a whole 24-minute episode (1422.14 s of audio) took 394.62 s (about 6.6 min, 3.6 times faster than real time), with a peak of 0.97 GiB VRAM reserved (0.71 GiB allocated) and 10.26 GiB peak host RAM. They stay as history only: the RAM grew with the length of the track, which parts avoid, and the time covers the model run but not the extraction and mixing. Whole output: [bench_separation-episode_20261206.md](benchmarks/bench_separation-episode_20261206.md); details: [trial](research/voice-separation-trial.md#whole-episode-run).
 
+### Voice-stem warning
+
+Right after the stems are written, the step checks whether the voice stem holds any speech and warns if it does not: `voice separation removed little or no speech on this file`.
+
+**What is computed.** The RMS of the voice stem relative to the RMS of the original audio track (the one the speech recognition used), in dB, taken only inside the cues of this run's source-language subtitles (`video.ja.srt`). 0 dB means the voice stem is as loud as the original there; a silent voice stem gives -120 dB (the floor). The two files are read in blocks on the CPU, so nothing is loaded whole; there is no model and no VRAM. The check was not timed separately. The logic is the one of the bench value `voice_rms_in_cues_db` ([bench.md](benchmarks/bench.md#reference-based-values)), which uses the same code.
+
+**Threshold.** The warning is set when the value is below **-20 dB**; exactly -20 dB or higher gives none. The figures behind it are existing measurements of BandIt Plus on the CPU ([per-stem table, section 6](benchmarks/separation-parts-eval.md#6-per-stem-check-on-30-s-windows-cpu)): the failed separations had the voice stem at -103.1 dB (`sisters-gion-quiet-1936`) and -48.0 dB (`priest-of-darkness-fight-1936`), the working ones at -1.7 dB (`mr-thank-you-1936`) and -0.9 dB (the built clip, [kept block](benchmarks/bench_separation-built-cpu_20261213.md), column `voice_dB`). -20 dB lies in the large gap between them; it is not tuned on more data.
+
+**Where it shows.**
+
+| Place | What you see |
+| --- | --- |
+| Log | A warning line with the sentence and the value, for example `... (voice stem -60.0 dB of the original inside the cues).` |
+| Command line | After the `Voice separation:` line of the summary: `Warning: voice separation removed little or no speech on this file` |
+| Web interface | On the `done` card, a red box `Warning: voice separation removed little or no speech on this file`, see [web.md](web.md#job-cards) |
+| Job JSON | In the `separation` object: `voice_rms_in_cues_db` (the value in dB, `null` when not computed) and `voice_warning` (the sentence, `null` when there is no warning) |
+
+**A warning only.** The job stays `done`, the stems, the subtitles and the `.mkv` are written as usual and stay available, and the exit code of the command stays 0.
+
+**No value, no warning.** Without cues in the source subtitles, without `--separate-voice`, or when the check fails for any reason (for example the stem and the original track differ in length by more than 1 s), no value is stored and no warning is shown; a failed check only writes an info line to the log. If the worker's figures were unreadable, the value is not stored either, so the command line, the web card and the JSON show nothing; only the log line is written. A job record saved before the check existed has neither field and loads as before.
+
+**What it does not catch.** It catches a voice stem that is nearly silent in the cues, not a partial failure. In the same table the voice stem of `humanity-balloons-1937` is at -4.1 dB and that of `sisters-gion-1936` at -5.8 dB, yet the Silero share of the cue time in it is 0.467 of 0.827 and 0.312 of 0.953 in the mix: much of the speech sits in another stem. Such a stem is only 4 to 6 dB below the original, so it raises no warning. A missing warning therefore does not show that the separation is good; the quality has not been rated ([listening verdict pending](benchmarks/bench.md#listening-pointers-pending)).
+
 ## Outputs
 
 For `video.mkv` and the defaults, in `output/`:

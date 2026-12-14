@@ -386,7 +386,7 @@ Per stem (RMS in cues dB, leakage): `background` -7.5, 0.000; `music` -10.0, 0.0
 **Reading `leakage` with `leak_floor` and `voice_dB`.** `leakage` alone cannot say whether the speech Silero finds in the background is audible speech. The other two values give the context (all three are in the clip table and the JSON of every run; the `seam` block has them for the normal and the parted run, with deltas):
 
 - `leakage_floor` runs the same judge on the same stem outside the cues, where the stem holds no dialogue, so what it finds there is false alarms on noise or music. It is the reference for `leakage`; 0 means no false alarm, `null` (`n/a`) means the cues cover the whole clip.
-- `voice_rms_in_cues_db` is how loud the voice stem is against the mix inside the cues: about 0 dB means the voice stem holds nearly everything there, a very negative value (towards -120, the floor of a silent stem) means it is near silent.
+- `voice_rms_in_cues_db` is how loud the voice stem is against the mix inside the cues: about 0 dB means the voice stem holds nearly everything there, a very negative value (towards -120, the floor of a silent stem) means it is near silent. The separation step of the pipeline computes the same value against the job's own cues and warns below -20 dB, see [Voice-stem warning](../usage.md#voice-stem-warning); both share one implementation.
 
 | What you see | Reading |
 | --- | --- |
