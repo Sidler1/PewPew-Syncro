@@ -957,9 +957,10 @@ def build_episode_report(
     if config.separate_voice:  # n/a (None) when the worker's figures were unreadable
         for result in results:
             stats = result.separation_stats
-            # The seams of the parts are left out when the worker gave none, so older figures read the same.
+            # Optional figures (seams, voice check) are left out when not measured, so older figures read the same.
+            optional = ("seams", "voice_rms_in_cues_db", "voice_warning")
             sections[result.name]["separation"] = None if stats is None else {
-                key: value for key, value in dataclasses.asdict(stats).items() if key != "seams" or value is not None
+                key: value for key, value in dataclasses.asdict(stats).items() if key not in optional or value is not None
             }
             sections[result.name]["separation_quality"] = result.separation_quality
     total = next(iter(sections.values()), None)

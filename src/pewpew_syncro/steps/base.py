@@ -98,6 +98,10 @@ class AsrStats:
     extra_segments: int = 0
 
 
+# The `SeparationStats` fields the pipeline sets after the worker; the worker does not print them.
+PIPELINE_FIGURES = ("voice_rms_in_cues_db", "voice_warning")
+
+
 @dataclass
 class SeparationStats:
     """What the voice separation worker measured over its whole run, in seconds and GiB.
@@ -108,6 +112,9 @@ class SeparationStats:
     `{"seam_s": middle of the crossfade in seconds, "disagreement_db": 10 * log10(energy(tail - head) / energy(crossfaded
     overlap)) with a floor of -120, "max_abs_diff": largest |tail - head|}` of the two versions of the overlap before they
     are mixed; an empty list for a track that fits in one part, None when the worker did not report them.
+    The pipeline sets the last two after the worker: `voice_rms_in_cues_db` is the RMS of the voice stem relative to
+    the original track inside the subtitle cues (None when it could not be measured), `voice_warning` the warning text
+    when that is below the threshold (None otherwise).
     """
 
     wall_seconds: float
@@ -118,6 +125,8 @@ class SeparationStats:
     peak_vram_allocated_gib: float | None = None
     peak_rss_gib: float | None = None
     seams: dict[str, list[dict[str, float]]] | None = None
+    voice_rms_in_cues_db: float | None = None
+    voice_warning: str | None = None
 
 
 @dataclass
