@@ -164,6 +164,14 @@ def test_search_by_title_sorted_lowercase_parameters():
     )
 
 
+def test_machine_translated_hits_are_requested_only_on_demand():
+    client, fake = logged_in(reply(200, SEARCH), reply(200, SEARCH))
+    client.search_by_hash(HASH, ["de"], machine_translated=True)
+    client.search_by_title("x", ["de"], machine_translated=True)
+    assert fake.requests[1].url.endswith(f"languages=de&machine_translated=include&moviehash={HASH}")
+    assert fake.requests[2].url.endswith("languages=de&machine_translated=include&query=x")
+
+
 def test_search_without_usable_entry_is_no_hit():
     only_unusable = {**SEARCH, "data": [entry("1003", files=False)]}
     with pytest.raises(NoHitError, match="no subtitle found"):
