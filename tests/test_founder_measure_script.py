@@ -329,8 +329,6 @@ def every_part_but_the_ones_on_hold() -> str:
 
 
 PARTS_ON_HOLD = ("episode-merge-gap-3", "vad-extra-episode")
-# Parts the script has before docs/benchmarks/open-measurements.md describes them (the docs follow in their own change).
-PARTS_NOT_YET_ON_THE_PAGE = ("overlord-separation",)
 
 # Every mode the script names a file after, by part, as docs/benchmarks/open-measurements.md describes the runs.
 DEFAULT_FILES = {
@@ -359,7 +357,7 @@ def test_the_part_ids_of_the_script_are_those_of_the_open_measurements_page(tmp_
 
     assert done.returncode == 0, done.stderr
     listed = [line.split("\t")[0] for line in done.stdout.splitlines()]
-    assert sorted(listed) == sorted([*doc_part_ids(), *PARTS_NOT_YET_ON_THE_PAGE])
+    assert sorted(listed) == sorted(doc_part_ids())
     assert len(listed) == len(set(listed))
     assert calls_of(tmp_path, "uv") == []  # --list changes and runs nothing
 
@@ -931,7 +929,7 @@ def test_the_status_and_group_of_every_part_are_those_of_the_overview_table(tmp_
     overview = doc_overview()
 
     assert sorted(overview) == sorted(doc_part_ids())
-    assert {part: row for part, row in listed_parts(tmp_path).items() if part not in PARTS_NOT_YET_ON_THE_PAGE} == overview
+    assert listed_parts(tmp_path) == overview
     assert overview["asr-split-gaps-gpu"] == ("open", "asr")  # an open part of the old backlog is current work again
 
 

@@ -92,6 +92,7 @@ It does not answer:
 - **Runtime.** The seconds are of one shared CPU, with the model on the CPU; the GPU time is another matter.
 - **Memory.** Peak RAM on the CPU is not the peak VRAM of the GPU.
 - **Quality on all clips.** Two short pieces are no sample of the five clips, the 1930s films or a whole episode; the Silero judge may fire on film noise, and nobody listened to the stems.
+- **Modern anime.** Neither piece is modern anime. The four local-only Overlord clips are taken by the separation bench only when named and reported apart ([Human-reference clips in the separation bench](bench.md#human-reference-clips-in-the-separation-bench)); they are not part of the mini set and no worker runs them. Their numbers are the open part [`overlord-separation`](open-measurements.md#overlord-separation).
 
 The numbers to compare with a GPU run come from the founder's measurement script ([open-measurements.md](open-measurements.md)), not from this set.
 
