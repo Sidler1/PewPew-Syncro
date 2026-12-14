@@ -40,12 +40,15 @@ from pewpew_syncro.benchmarks.report_common import (
 )
 from pewpew_syncro.benchmarks.separation_bench import (
     EXCERPT_DIR,
+    HUMAN_EXCERPT_DIR,
+    HUMAN_STEMS_DIR,
     STEM_TABLE_HEADER,
     STEM_TABLE_NOTE,
     STEMS_DIR,
     build_separation_report,
     clear_raw_stems,
     episode_quality,
+    not_ignored_reason,
     render_separation_report,
     separate_clip,
     stem_rows,
@@ -1561,13 +1564,15 @@ def find_clips(
     translate_only: bool = False,
     asr_only: bool = False,
     human_reference: bool = False,
+    human_named: bool = False,
 ) -> tuple[list[ClipInput], dict[str, str]]:
     """Clips with a video and a non-empty ja.srt, and why the others are skipped.
 
     A clip needs de.srt too, unless `asr_only` or it has a `vocalizations.tsv` annotation (then chrF
     is n/a). A clip with `"hearing_impaired_reference": true` has its references cleaned (`reference_clean`). With `use_glossary` a clip's glossary.txt is attached when it exists. With
     `translate_only` the video is not needed.
-    A clip with `"reference_kind": "human"` is found only with `human_reference` (the bench run); other modes skip it.
+    A clip with `"reference_kind": "human"` is found only with `human_reference` (the bench run); other modes skip it,
+    except that `human_named` (the separation bench) also finds one that `only` names.
     A clip with a `ranges_file` is skipped while its range is not set (`local_ranges`).
     """
     found, skipped = [], {}
@@ -1577,7 +1582,7 @@ def find_clips(
             continue
         meta = json.loads(metadata.read_text(encoding="utf-8"))
         human = meta.get("reference_kind") == "human"
-        if human and not human_reference:
+        if human and not (human_reference or (human_named and only)):  # `only` is set and has the name here
             skipped[name] = "human-reference clip: scored only by the normal bench run, not in this mode"
             continue
         if reason := unset_reason(clips_dir, meta, name):
@@ -1652,7 +1657,10 @@ def build_parser() -> argparse.ArgumentParser:
         "decoded with the rescue guards; counted in the report (default: off)",
     )
     chosen = parser.add_mutually_exclusive_group()
-    chosen.add_argument("--clips", nargs="+", metavar="NAME", help="benchmark only these clips")
+    chosen.add_argument(
+        "--clips", nargs="+", metavar="NAME",
+        help="benchmark only these clips; with --separation this is also how a human-reference clip is taken (reported apart)",
+    )
     chosen.add_argument(
         "--episode", type=Path, metavar="FILE",
         help=f"run the whole pipeline on this video instead of the clips and measure it, without references; presets default to {' and '.join(EPISODE_PRESETS)}; with --vad-only only the VAD runs, on the CPU",
@@ -1810,11 +1818,14 @@ def _separation_only(args: argparse.Namespace, config: Config) -> int:
     """Separate every clip with a ja.srt and score the stems; expected errors fail a clip, anything else ends the run."""
     now = datetime.now(timezone.utc)
     results: dict[str, dict[str, Any]] = {}
+    human_results: dict[str, dict[str, Any]] = {}  # clips with human-timed cues, named with --clips, reported apart
     failed: dict[str, str] = {}
     notes: list[str] = []
     crash, name = None, "-"
-    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, asr_only=True)  # only ja.srt is needed
-    excerpt_folder = _result_base(args.output, now).parent / EXCERPT_DIR
+    # only ja.srt is needed; a human-reference clip is taken only when --clips names it
+    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, asr_only=True, human_named=True)
+    result_folder = _result_base(args.output, now).parent
+    excerpt_folder = result_folder / EXCERPT_DIR
     seam = None if args.seam_part_seconds is None else (args.seam_part_seconds, args.seam_overlap_seconds)
     try:
         if not clips:
@@ -1830,21 +1841,33 @@ def _separation_only(args: argparse.Namespace, config: Config) -> int:
             name = clip.name
             print(f"separation: {name}", file=sys.stderr, flush=True)
             try:
-                results[name] = separate_clip(
-                    clip, config, excerpt_folder, seam, excerpt_folder.parent / STEMS_DIR / name, args.inference_batch_size
-                )
+                if clip.human_reference:  # cue scoring only; its audio goes to git-ignored folders of its own
+                    folders = (result_folder / HUMAN_EXCERPT_DIR, result_folder / HUMAN_STEMS_DIR / name)
+                    if reason := not_ignored_reason(*folders):
+                        failed[name] = reason
+                        print(f"Error in {name}: {reason}", file=sys.stderr)
+                        continue
+                    human_results[name] = separate_clip(
+                        clip, config, folders[0], None, folders[1], args.inference_batch_size
+                    )
+                else:
+                    results[name] = separate_clip(
+                        clip, config, excerpt_folder, seam, result_folder / STEMS_DIR / name, args.inference_batch_size
+                    )
             except EXPECTED_ERRORS as err:
                 failed[name] = redact_paths(str(err))
                 print(f"Error in {name}: {err}", file=sys.stderr)
     except (Exception, KeyboardInterrupt):
         crash = Crash("-", name, "separation", redact_paths(traceback.format_exc()))
     system = {k: redact_paths(v) for k, v in collect_system_info(ollama=False).items()}
-    report = build_separation_report(config, results, skipped, failed, now, system, seam, args.inference_batch_size)
+    report = build_separation_report(
+        config, results, skipped, failed, now, system, seam, args.inference_batch_size, human_results
+    )
     if crash:
         report["crash"] = dataclasses.asdict(crash)
     files = _write_results([report], args.output, now, notes)
     print(render_separation_report(report, files, notes, crash), flush=True)
-    return 1 if crash or failed or not results else 0
+    return 1 if crash or failed or not (results or human_results) else 0
 
 
 def main(argv: list[str] | None = None) -> int:

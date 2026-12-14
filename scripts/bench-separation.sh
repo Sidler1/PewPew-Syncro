@@ -142,13 +142,21 @@ else
       only+=("$arg")
     fi
   done
+  # Local-only clips (human-reference clips named with --clips) are not fetched: they are set up by hand and the fetch rejects them.
+  fetchable=()
+  for clip in ${only[@]+"${only[@]}"}; do
+    meta="$(<"benchmarks/clips/$clip/metadata.json")" 2>/dev/null || meta=""
+    [[ "$meta" =~ \"local_only\"[[:space:]]*:[[:space:]]*true ]] || fetchable+=("$clip")
+  done
   fetch_flags=()
-  if [[ "${#only[@]}" -gt 0 ]]; then
-    fetch_flags=(--only "${only[@]}")
+  if [[ "${#fetchable[@]}" -gt 0 ]]; then
+    fetch_flags=(--only "${fetchable[@]}")
   fi
 
   if [[ "${SKIP_FETCH:-}" == "1" ]]; then
     echo "== 3/$steps Public clips: skipped (SKIP_FETCH=1)" >&2
+  elif [[ "${#only[@]}" -gt 0 && "${#fetchable[@]}" -eq 0 ]]; then
+    echo "== 3/$steps Public clips: nothing to fetch (only local-only clips named)" >&2
   else
     echo "== 3/$steps Public clips (benchmarks/media)" >&2
     uv run "${app_flags[@]}" pewpew-syncro-fetch-clips "${fetch_flags[@]}" >&2

@@ -63,7 +63,8 @@ log() { echo "$*" >&2; }
 # status open or done, as in the Status column of the Overview of open-measurements.md (a test keeps them equal). A default
 #        run leaves a done part out (use --only ID to repeat it); a backlog part follows its group, not its status.
 # needs  - (nothing), dbz (the local-only clip), episode (--episode FILE), overlord (the three --overlord-* files and the
-#        time ranges in the ranges file), or several joined by + (dbz+episode: both)
+#        time ranges in the ranges file), overlord-clips (the four Overlord clips are cut in benchmarks/clips/: checked when the
+#        part runs, after overlord-human-reference has cut them), or several joined by + (dbz+episode: both)
 # save   block (the report block, saved as bench_<mode>_<date>.md), block+json (also the --output JSON),
 #        none (a preparation step: pull, fetch)
 # mode   the <mode> of the file name; - for none
@@ -91,6 +92,12 @@ log() { echo "$*" >&2; }
 #        overlord-human-reference: a preparation step (the cut and the offset check, its stdout is kept) and the normal bench over
 #        the four Overlord clips with the default preset. Its block is saved as bench_overlord-human_<date>.md with the offset
 #        lines in front, and the human-reference section with the offset lines as bench_human-reference-baseline_<date>.md.
+#        overlord-separation: two invocations of scripts/bench-separation.sh on the same four named Overlord clips (--clips
+#        overlord-dialogue overlord-fight overlord-quiet overlord-music), BandIt Plus (file bench_separation-overlord_<date>.md) and
+#        --separation-model bandit-v2-multi --inference-batch-size 1 (bench_separation-overlord-bandit-v2_<date>.md). It runs after
+#        overlord-human-reference, which cuts the clips; when a clip is not cut (video or ja.srt missing) or that preparation failed
+#        in this run, the part is skipped with the reason and the script goes on. Results, stems and excerpts stay in the
+#        git-ignored benchmarks/results/; the block holds figures only, no subtitle text.
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
   "separation-clips|separation|done|-|block|separation|-|scripts/bench-separation.sh"
@@ -137,6 +144,8 @@ PART_TABLE=(
   "dub-timing-episode|asr|open|episode|block|dub-timing-episode|-|python -m pewpew_syncro.benchmarks.dub_timing {DE_SRT} --top 10 --output {REPORT} --json {OUT}"
   "overlord-human-reference|asr|open|overlord|none|-|-|python -m pewpew_syncro.benchmarks.overlord_prepare {OVERLORD_EPISODE} {OVERLORD_JA} {OVERLORD_DE}"
   "overlord-human-reference|asr|open|overlord|block|overlord-human|-|pewpew-syncro-bench --clips overlord-dialogue overlord-fight overlord-quiet overlord-music --output {OUT}"
+  "overlord-separation|separation|open|overlord-clips|block|separation-overlord|-|scripts/bench-separation.sh --clips overlord-dialogue overlord-fight overlord-quiet overlord-music"
+  "overlord-separation|separation|open|overlord-clips|block|separation-overlord-bandit-v2|-|scripts/bench-separation.sh --clips overlord-dialogue overlord-fight overlord-quiet overlord-music --separation-model bandit-v2-multi --inference-batch-size 1"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
@@ -509,6 +518,35 @@ check_overlord() { # sets overlord_ok and overlord_reason: every problem, joined
 check_overlord
 [[ "$overlord_ok" == 1 ]] || log "Overlord inputs: $overlord_reason"
 
+overlord_prepare_failed="" # the error line of a failed preparation step of overlord-human-reference in this run
+overlord_clips_reason=""
+check_overlord_clips() { # sets overlord_clips_reason: why the four Overlord clips are not set up, empty when they are
+  local name folder video problems=() had_noglob=0 candidate
+  overlord_clips_reason=""
+  [[ $- == *f* ]] && had_noglob=1
+  set +f
+  for name in $OVERLORD_CLIPS; do
+    folder="benchmarks/clips/$name"
+    video=0
+    for candidate in "$folder"/*.mkv "$folder"/*.mp4 "$folder"/*.webm; do
+      [[ -f "$candidate" ]] && video=1
+    done
+    if [[ "$video" == 0 ]]; then
+      problems+=("$name has no video in $folder")
+    elif [[ ! -s "$folder/ja.srt" ]]; then
+      problems+=("$name has no ja.srt in $folder")
+    fi
+  done
+  [[ "$had_noglob" == 0 ]] || set -f
+  if [[ "${#problems[@]}" -gt 0 ]]; then
+    local joined=""
+    for name in "${problems[@]}"; do joined+="${joined:+; }$name"; done
+    overlord_clips_reason="the Overlord clips are not set up ($joined): the part overlord-human-reference cuts them (--overlord-episode FILE --overlord-ja FILE --overlord-de FILE)"
+  elif [[ -n "$overlord_prepare_failed" ]]; then
+    overlord_clips_reason="the preparation step of overlord-human-reference failed in this run, so the clips may be incomplete: $overlord_prepare_failed"
+  fi
+}
+
 missing_input() { # missing_input ID : prints why the part cannot run (its needs), nothing when its input is there
   local id="$1" line lid needs need
   for line in "${PART_TABLE[@]}"; do
@@ -570,6 +608,10 @@ else
     # already built it; this step names it, so the part does not depend on that, and is a no-op when the build exists.
     log "== Setup (for the part separation-clips-bandit-v2) built clip built-inakura-terraces"
     setup_step fetch-built-clip pewpew-syncro-fetch-clips --only built-inakura-terraces
+  elif selected overlord-separation && { { selected overlord-human-reference && [[ "$overlord_ok" == 1 ]]; } || { check_overlord_clips; [[ -z "$overlord_clips_reason" ]]; }; }; then
+    # the same fetch as above, once: the weights of the second command of overlord-separation (only when its clips are, or will be, cut)
+    log "== Setup (for the part overlord-separation) Bandit v2 multi weights"
+    setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
   fi
 fi
 
@@ -729,6 +771,13 @@ run_part() { # run_part ID
       return
     fi
   fi
+  if [[ "$id" == overlord-separation ]]; then # after overlord-human-reference has cut the clips: not cut is a skip, never a failure
+    check_overlord_clips
+    if [[ -n "$overlord_clips_reason" ]]; then
+      set_result "$id" skipped "$overlord_clips_reason"
+      return
+    fi
+  fi
   for line in "${PART_TABLE[@]}"; do
     IFS='|' read -r lid _ _ needs save mode repeat cmd <<<"$line"
     [[ "$lid" == "$id" ]] || continue
@@ -745,6 +794,7 @@ run_part() { # run_part ID
         part_error="${words[*]}: $run_error"
         first_code="$run_status"
         first_last="$run_error"
+        [[ "$id" != overlord-human-reference ]] || overlord_prepare_failed="$run_error"
       elif [[ "$id" == overlord-human-reference ]]; then
         cp "$run_out" "$out_dir/overlord-prepare.txt" # the offset line per clip, for the block and the baseline
       fi
@@ -774,7 +824,7 @@ run_part() { # run_part ID
         cp "$run_out" "$block_file" # the whole stdout is the markdown table; notes go to stderr
       elif [[ "$id" == dub-timing-episode ]]; then
         cp "${out_file%.json}.md" "$block_file" 2>/dev/null || : >"$block_file" # the report file of --output
-      elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode ]]; then
+      elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode || "$id" == overlord-separation ]]; then
         # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
         local saved_as
         saved_as="$(sed -n 's/^The block is also saved as //p' "$run_out" | head -n 1)"

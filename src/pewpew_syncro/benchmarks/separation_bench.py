@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,13 @@ from pewpew_syncro.tools import check_ffmpeg
 EXCERPT_SECONDS = 20.0  # length of the listening excerpts of --separation
 EXCERPT_DIR = "excerpts"
 STEMS_DIR = "stems"  # the raw music and effects stems of the worker (--stems-dir), next to the result file
+HUMAN_EXCERPT_DIR = "excerpts-human"  # excerpts and raw stems of human-reference clips: folders of their own, never committed
+HUMAN_STEMS_DIR = "stems-human"
+HUMAN_HEADING = "human reference clips (cues timed by people, offset checked; not part of the TOTAL above)"
+HUMAN_NOTE = (
+    "scored on the human-timed cues of the named clips only, apart from the other clips; the same columns as above; "
+    f"audio of these clips: {HUMAN_EXCERPT_DIR}/ and {HUMAN_STEMS_DIR}/ next to the result file (git-ignored, never committed)"
+)
 STEM_KINDS = ("background", "music", "effects")  # the stems that get RMS in cues and leakage
 RAW_STEM_KINDS = ("music", "effects")  # the ones the worker writes with --stems-dir; background is the pipeline's own
 STEM_METRICS = (("rms_in_cues_db", 1), ("leakage", 3))
@@ -56,6 +64,25 @@ SEPARATION_STAT_KEYS = (
     "wall_seconds", "extract_seconds", "model_seconds", "mix_seconds",
     "peak_vram_reserved_gib", "peak_vram_allocated_gib", "peak_rss_gib",
 )
+
+
+def not_ignored_reason(*folders: Path) -> str | None:
+    """Why audio of a human-reference clip must not go to these folders (git does not ignore one), else None.
+
+    Only a definite "not ignored" from `git check-ignore` counts; outside a repository, or without git, nothing can be committed.
+    """
+    for folder in folders:
+        existing = next(path for path in (folder, *folder.parents) if path.is_dir())  # the folder may not exist yet
+        try:
+            done = subprocess.run(
+                ["git", "check-ignore", "-q", "--no-index", str(folder.absolute() / "x.wav")],
+                cwd=existing, capture_output=True, check=False,
+            )
+        except OSError:
+            return None
+        if done.returncode == 1:
+            return f"{folder.name} is not git-ignored: audio of a human-reference clip is not written there; use a result file under benchmarks/results/"
+    return None
 
 
 def excerpt_offset(cues: list[tuple[float, float]], duration: float) -> float:
@@ -475,12 +502,17 @@ def build_separation_report(
     system: dict[str, str],
     seam: tuple[float, float] | None = None,
     batch_size: int | None = None,
+    human_results: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The result of a separation run; the excerpt paths in it are relative to the folder of the result file.
 
     `seam` = (part seconds, overlap seconds) of the comparison run adds its settings; without it no key is added.
     `batch_size` (the worker's `--inference-batch-size`) adds the `inference_batch_size` setting; None adds no key.
+    `human_results` (human-reference clips) are the `human_reference` section, apart from `clips` and `total`; empty adds no key.
     """
+    human = {} if not human_results else {
+        "human_reference": {"note": HUMAN_NOTE, "clips": human_results, "total": separation_total(human_results)}
+    }
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
         "mode": "separation",
@@ -499,6 +531,7 @@ def build_separation_report(
         "system": system,
         "clips": results,
         "total": separation_total(results),
+        **human,
         "skipped": skipped,
         "failed": failed,
     }
@@ -569,6 +602,33 @@ def _seam_lines(report: dict[str, Any]) -> list[str]:
             f"{EXCERPT_DIR}/<clip>.background_seam_max.wav, written only when that seam is not the first"
         ),
         *max_lines,
+    ]
+
+
+def _human_lines(human: dict[str, Any]) -> list[str]:
+    """The human-reference section: its own table (leakage, RMS in cues, loss out of cues, ...) and per-stem table."""
+
+    def cell(value: float | None, digits: int) -> str:
+        return "n/a" if value is None else f"{value:.{digits}f}"
+
+    sections = {**human["clips"], **({"HUMAN TOTAL": human["total"]} if human["total"] else {})}
+    rows = [
+        [
+            name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
+            cell(values.get("mix_speech_in_cues"), 3), cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
+            cell(values["leakage_floor"], 3), cell(values["voice_rms_in_cues_db"], 1), cell(values["wall_seconds"], 1),
+            cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
+        ]
+        for name, values in sections.items()
+    ]
+    header = [
+        "clip", "audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
+        "wall s", "peak VRAM GiB", "peak RSS GiB",
+    ]
+    stem_table = [row for name, values in sections.items() for row in stem_rows(name, values.get("stems"))]
+    return [
+        "", HUMAN_HEADING, human["note"], format_table(header, rows),
+        *(["", format_table(STEM_TABLE_HEADER, stem_table)] if stem_table else []),
     ]
 
 
@@ -644,6 +704,8 @@ def render_separation_report(
         if stem_table:
             lines += ["", "per stem (music and effects are the raw stems before they are added to the background)",
                       format_table(STEM_TABLE_HEADER, stem_table), STEM_TABLE_NOTE]
+    if report.get("human_reference"):
+        lines += _human_lines(report["human_reference"])
     if any("seam" in row for row in report["clips"].values()):
         lines += _seam_lines(report)
     problems = [f"skipped {clip}: {why}" for clip, why in report["skipped"].items()]
