@@ -1,6 +1,163 @@
 # OpenSubtitles
 
-Notes on using the OpenSubtitles.com REST API as a source of existing subtitles. This page records what the official documentation says before anything is built on it. It is research only: no client exists yet.
+An optional command that finds and downloads existing subtitles for a video file from the OpenSubtitles.com REST API. This page describes the command and then records what the official documentation says about the API ([API facts](#api-facts-verified)).
+
+Contents: [What it is and is not](#what-it-is-and-is-not), [Setup](#setup), [The command](#the-command), [Best hit](#best-hit), [Hash search and title fallback](#hash-search-and-title-fallback), [Offset check](#offset-check), [Limits and messages](#limits-and-messages), [Founder check](#founder-check), [Where the command differs from the docs](#where-the-command-differs-from-the-docs), [API facts](#api-facts-verified).
+
+## What it is and is not
+
+- **Strictly optional.** Nothing else in PewPew-Syncro needs it. Without the three environment variables the rest of the tool behaves as before, and the pipeline and the bench never import the package (`tests/test_opensubtitles_optional.py` checks that, and that a run behaves the same with the credentials set).
+- **It only downloads.** The subtitle files are saved and reported. They are **not used in the pipeline yet**: they do not replace the speech recognition, they do not feed the glossary and they are not read by the bench. Using them for any of that is a later decision of the founder.
+- **It never changes a file.** A subtitle that is found to be shifted against the video is reported, never shifted ([Offset check](#offset-check)).
+- **It is a local tool for its own user.** It downloads for the person who runs it, with that person's own OpenSubtitles account, and keeps the file next to the work on that machine. That is inside the terms of use summarised [below](#terms-of-use-for-an-automated-client).
+
+Subtitles on OpenSubtitles are uploaded by users and are **copyrighted**. Downloaded files stay on the local machine: they are git-ignored, never committed, never bundled, never used as training or benchmark data without the rights holders' permission, and never put into an issue, a report or a docs page.
+
+Subtitles provided by <a href="https://opensubtitles.com">OpenSubtitles.com</a>. (The credit that the terms ask of applications on a free key. The command itself prints no credit line, because it shows no subtitle to anybody but its own user.)
+
+## Setup
+
+Three environment variables, set in the shell that runs the command:
+
+| Variable | Content |
+| --- | --- |
+| `OPENSUBTITLES_API_KEY` | The API key of your own OpenSubtitles API consumer |
+| `OPENSUBTITLES_USERNAME` | Your OpenSubtitles.com user name |
+| `OPENSUBTITLES_PASSWORD` | Your OpenSubtitles.com password |
+
+```bash
+export OPENSUBTITLES_API_KEY=...        # your own key, see below
+export OPENSUBTITLES_USERNAME=...
+read -rs OPENSUBTITLES_PASSWORD && export OPENSUBTITLES_PASSWORD   # typed, not echoed, not in the shell history
+```
+
+- **Where to get the key:** register an account on opensubtitles.com, then create an API key there (the docs call it a consumer; see [Getting started](https://opensubtitles.stoplight.io/docs/opensubtitles-api/e3750fd63a100-getting-started), which says the documentation site itself is not the place to register). A free key is enough: each user signs in with their own account, and downloads count against that account's quota ([Limits](#limits)).
+- **Never in the repository.** Do not write the key, the user name or the password into a file the repository tracks (no `.env` that is committed, no script, no docs, no test, no issue or report). Export them in the shell, or keep them in a file outside the repository that you `source`. The command reads them from the environment only, keeps them in memory, and prints none of them: not in the report, not in an error message, not in a log line. The key and the token are sent only to `api.opensubtitles.com` and `vip-api.opensubtitles.com`, never to the download link.
+- Use your own key and account. Do not share them and do not create keys or accounts by script (the terms forbid pooling quota).
+
+## The command
+
+```bash
+uv run pewpew-syncro-fetch-subtitles VIDEO --languages ja,de [--title T --season N --episode N] [--allow-machine-translated] [--output-dir DIR]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `VIDEO` | The video file. It is read only at its head and tail for the hash |
+| `--languages LIST` | Required. Language codes, comma separated, lowercase, for example `ja,de` or `pt-br` |
+| `--title`, `--season`, `--episode` | For the title search. Default: parsed from the file name (`Some.Show.S02E03.1080p.mkv` gives the title `Some Show`, season 2, episode 3; `3x07` is read too; without an episode the title ends at a year or a resolution such as `1080p`) |
+| `--allow-machine-translated` | Also choose machine- or AI-translated subtitles ([Best hit](#best-hit)) |
+| `--output-dir DIR` | Where to save. Default `subtitles/` |
+
+Example, with a made-up file name:
+
+```bash
+uv run pewpew-syncro-fetch-subtitles ~/videos/Some.Show.S02E03.1080p.mkv --languages ja,de
+```
+
+For each language the command prints a few lines starting with `[ja]`, `[de]` (invented values):
+
+```text
+video: Some.Show.S02E03.1080p.mkv, hash: 0000000000030d40
+[de] hash search: 0 hash-matched hit(s), 0 excluded (machine or AI translated)
+[de] title search for 'Some Show' S02E03: 4 hit(s), 2 excluded (machine or AI translated)
+[de] chosen: Some.Show.S02E03.720p (no hash match, not trusted, release 90% like the file name, 5 downloads, rating 0)
+[de] saved: subtitles/Some.Show.S02E03.1080p.de.srt (3 cues)
+[de] offset check: ok, best shift +0.05 s is within 0.3 s (overlap with speech 80% as is, 82% at the best shift)
+[de] quota: 16 download(s) remaining
+2 of 2 language(s) saved
+```
+
+The report holds counts, release names, the saved path with the cue count, the offset verdict and the remaining quota. It never holds subtitle text, the key, the password or the token (`tests/test_opensubtitles_fetch.py` checks this with marker strings).
+
+**Where the files go.** `subtitles/<video file name without extension>.<language>.srt` relative to the directory the command runs in (run it in the repository root). `/subtitles/` is in `.gitignore`. If you choose another `--output-dir` inside the repository, make sure it is ignored too; the command does not check. An existing file of the same name is overwritten. A download is saved only if it is a UTF-8 SRT with at least one cue; anything else (for example an error page) is refused and nothing is written.
+
+**Languages are independent.** Each language is searched and reported on its own. A language that fails (no hit, quota) does not hide the other, and the command goes on. The exit code is that of the first failing language; every language is reported. Exit codes: 0 all saved, 2 bad input, 3 credentials missing, 4 login refused, 5 API key invalid, 6 quota reached, 7 no hit, 8 any other API or network failure.
+
+## Best hit
+
+Per language a search returns several subtitles. The command orders them by these keys; the first key that differs decides:
+
+1. **Hash match** (the subtitle was matched by the file hash).
+2. **Original text** before **AI-translated** before **machine-translated**.
+3. **Trusted uploader**.
+4. **Release name similarity** to the video file name, from 0 to 1, rounded to two decimals.
+5. **More downloads**.
+6. **Higher rating**.
+7. **The lower subtitle id** (the older upload), so a tie never depends on the order of the answer.
+
+`tests/test_opensubtitles_fetch.py::test_best_hit_ranking` has one case per step. The chosen hit is reported with the reasons in the same order (hash match or not, trusted or not, release similarity, downloads, rating).
+
+**Machine and AI translations.** The API marks them with two flags (`machine_translated`, `ai_translated`, see [Quality fields](#quality-fields-for-ranking)). The command treats both as translations that are **excluded by default**: they are counted in the report (`N excluded (machine or AI translated)`) and not chosen. If every hit of a language is a translation, that language fails with "no usable ... subtitle" and the message names the flag. `--allow-machine-translated` accepts them; they still rank last among otherwise equal hits (step 2), and a chosen one is **marked** in the report line, `chosen: MACHINE-TRANSLATED ...` or `chosen: MACHINE-TRANSLATED (AI) ...`. The file name does not carry the mark, so check the report line before you use such a file. Whether a translated subtitle is good enough for anything is not decided by this command.
+
+## Hash search and title fallback
+
+1. **Hash search first.** The command computes the OpenSubtitles file hash of the video (size plus the first and last 64 KiB, see [File hash](#file-hash)) and searches by it. Only hits that the API marks as hash-matched count. A hash hit means the uploader had **exactly this file** (same bytes), so its timing fits the video by construction; no offset check is needed and none is made (`offset check: not needed (hash match)`).
+2. **Title fallback.** Without a hash hit (a re-encoded or re-muxed file, another release, a file of 128 KiB or less that has no hash) the command searches by the title and the season and episode (from the options or the file name). The hits belong to the same work but not necessarily to this file: a different cut, frame rate or intro shifts the cues. That is why the offset check follows. If the file name gives no title and `--title` is missing, the command stops with exit code 2 and says to pass `--title`, `--season` and `--episode`.
+3. Both searches ask for the first result page only.
+
+The report line `hash search: ... hash-matched hit(s)` shows which of the two paths a language took: `title search for ...` follows only when the hash search found nothing usable.
+
+## Offset check
+
+After a title search the downloaded subtitle is compared with the speech of the video: the command runs the Silero VAD on the first audio stream (on the CPU, no GPU), shifts the cue times from -3 s to +3 s in steps of 0.02 s and measures at each step how much of the cue time lies in speech. The shift with the highest share is the estimate. The method, its edge rules and the sign convention are described in [Checking the subtitle offset](../benchmarks/clips.md#checking-the-subtitle-offset); this command uses the same function.
+
+Verdicts in the report line:
+
+| Verdict | Meaning |
+| --- | --- |
+| `ok` | The best shift is within 0.3 s |
+| `WARNING` | The best shift is beyond 0.3 s. It is named and **not applied**: the saved file is the one that was downloaded. Shift it yourself if you decide to |
+| `WEAK` | The estimate is not reliable (low overlap, a flat curve or a shift at the edge of the range). Music and fight scenes make the VAD less reliable. Check by ear |
+| `not done (reason)` | The check could not run, for example `ffmpeg` is missing. The subtitle is still saved |
+
+The shift in the line is the amount to add to the cue times. The command never applies it.
+
+## Limits and messages
+
+Numbers from the docs ([Limits](#limits) in the API facts has the sources): a signed-up user has 20 downloads per 24 hours, a VIP user 1000; searching is not limited by the quota. **Each language of each run costs one download** (the download is counted when the link is requested, also if the file is then refused as not being an SRT). The command always signs in, so it uses your own quota, not the 5 anonymous downloads per IP. The remaining quota and its renewal time are printed after each download.
+
+| Case | What you see | Exit code |
+| --- | --- | --- |
+| Credentials missing | One line on stderr naming each missing variable, for example `missing environment variables: OPENSUBTITLES_USERNAME, OPENSUBTITLES_PASSWORD (set them ...)`. Nothing is sent to the API. The key counts as missing if it is blank | 3 |
+| Login refused | `OpenSubtitles refused the user name or password` (stderr). No retry | 4 |
+| API key invalid | `the API key is missing or not recognised (OPENSUBTITLES_API_KEY)` | 5 |
+| Quota reached | Per language: `[de] FAILED: the download quota is used up; remaining: -1; renewed in 23 hours and 57 minutes (<UTC time>)`. Other languages that were downloaded before stay saved | 6 |
+| No hit | `[de] FAILED: no de subtitle found for 'Some Show' S02E03`, or, when only translations were found, `no usable de subtitle ...: all N hit(s) are machine or AI translated; --allow-machine-translated accepts them` | 7 |
+| Rate limit, server error, network error, expired token, a file that is not an SRT, any other refusal | A short message, no secret; try again later. The command does not retry on its own | 8 |
+| Bad input (no language, malformed language code, missing video file, no title) | One line on stderr | 2 |
+
+Anything printed as `FAILED` comes from the fixed messages of the client; server text is shortened and any secret in it is replaced before it is shown.
+
+## Founder check
+
+**Open (not run).** The command was built and tested against a fake server only; it has not been run with a real key against the real API. One script does the whole check for the founder, on the Overlord episode file, and prints one block to paste back:
+
+```bash
+scripts/founder-opensubtitles-check.sh EPISODE.mkv --languages ja,de
+```
+
+It needs the three environment variables ([Setup](#setup)), runs `uv sync` and the command once, and uses the CPU only. The block between `===== PEWPEW OPENSUBTITLES CHECK =====` and `===== END OPENSUBTITLES CHECK =====` contains:
+
+- the video name, the command and the languages;
+- per language whether it was found by **hash hit** or **title fallback**, and whether it was saved;
+- the report of the command: hits found, hits excluded as machine or AI translated, the chosen subtitle with its release name and flags, the checked offset with its verdict, the remaining quota;
+- the messages of the command (stderr, the last 40 lines) and the exit status with its meaning.
+
+A failing command is shown in the block with its message. The block holds no subtitle text. The values of the key and the password, if one ever showed up, become `<redacted>`, and home, cache and repository path prefixes become `<home>`, `<cache>`, `<data>` and `<repo>`. Script and command with options: `scripts/founder-opensubtitles-check.sh VIDEO [--languages ja,de] [--title T --season N --episode N]`.
+
+**Nothing waits for this check.** No other work, command or measurement depends on it. What the founder's run will show: whether a real hash search hits for the Overlord file, whether the title fallback finds a usable release, and what the offset verdicts are. Until then none of this is known, and this page states no result. The subtitle files stay on the founder's machine ([Overlord clips](../benchmarks/clips.md#overlord-clips-local-only-human-references)).
+
+## Where the command differs from the docs
+
+The facts below in [API facts](#api-facts-verified) were not changed. The built code applies some of them differently from a plain reading, for these reasons:
+
+- **Anonymous downloads are not used.** The docs allow 5 downloads per IP without login on a free key. The command always signs in, so the download counts against the user's own quota, which is what the terms ask for a tool that is not a service.
+- **Machine- and AI-translated are both excluded by default.** The API includes AI-translated uploads by default and excludes machine-translated ones. The command asks the API to include both (`machine_translated=include`) so that it can count what it excludes, and then filters locally. The ranking puts AI-translated before machine-translated, as the docs say AI translations should be much better.
+- **Ranking is local.** The docs advise against server-side ordering (slow, uncached), so the command does not send `order_by` and ranks the first page itself.
+- **No retry and no logout.** The docs say to retry a 5xx after one second and to call `DELETE /logout` when finished. The command does neither: it reports the failure and ends, and the token expires by itself after 24 hours.
+- **File size range.** The hash is refused for files of 131072 bytes or less. The upper limit of 9,000,000,000 bytes is not checked; for a larger file the hash search simply finds nothing and the title fallback takes over.
+- **Error bodies.** The two documented 429 bodies and the two answers for an expired token are mapped by status code and text as the docs advise; the quota error is recognised by its 406 status and the `reset_time` field in the body.
 
 ## API facts (verified)
 
