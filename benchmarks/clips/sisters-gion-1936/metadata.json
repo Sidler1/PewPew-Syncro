@@ -71,5 +71,26 @@
     },
     "licence_of_references": "CC0, released with this repository",
     "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
+  },
+  "distribution": {
+    "file": "clips-dist/sisters-gion-1936/clip.mkv",
+    "size_bytes": 7383293,
+    "sha1": "61ef999aa3e9b0fc0bc04190e61eef358db5d718",
+    "sha256": "a3730fc4195804d89b7f26fca0d0aeae5be5bc98977693994de97097fb456e90",
+    "duration_seconds": 150.067,
+    "audio_pcm_sha256": "88dc54b2099824c4661daa769c0484c60ab58b8636ae11051c0a76281141de8b",
+    "audio_pcm": {
+      "command": "ffmpeg -v error -i clip.mkv -map 0:a:0 -f s16le - | sha256sum",
+      "sample_rate": 48000,
+      "channels": 2,
+      "format": "s16le"
+    },
+    "cut": {
+      "ffmpeg_args": "-ss START -to END -i SOURCE -map 0:v:0 -map 0:a:0 -map_metadata -1 -vf scale=-2:480 -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -f matroska",
+      "container": "matroska",
+      "video": "H.264 480p, crf 23",
+      "audio": "AAC 128k"
+    },
+    "reproducible": "audio and video decode identically on a second cut; the file bytes differ in the first 800 bytes (muxer UIDs)"
   }
 }
