@@ -147,6 +147,10 @@ The reference subtitles of a clip belong in its folder next to the metadata: `be
 
 To run the pipeline on the fetched clips and score it against these references, see [bench.md](bench.md).
 
+## References with hearing-impaired markup
+
+`"hearing_impaired_reference": true` in a clip's `metadata.json` says that `ja.srt` and `de.srt` come from hearing-impaired subtitles. The bench then removes sound hints and speaker names from both files before it scores CER and chrF (`src/pewpew_syncro/benchmarks/reference_clean.py`; its docstring lists the rules): bracket groups at the start of a line such as `（アインズ）`, `[Musik]` or `(lacht)`, lines with a music note, speaker labels such as `AINZ:` or `アインズ：`, and the leading dash of a two-speaker cue. A cue that is empty afterwards is dropped from the reference. Brackets and colons inside a sentence, `「」` and `《》` stay. A missing key means `false`: the references are scored as they are, and a test checks that the cleaner would not change any committed reference of a clip without the key. Known limit: a one-word label such as `Achtung:` at the start of a line is taken for a speaker.
+
 ## Not comparable on CER
 
 `"cer_comparable": false` in a clip's `metadata.json` keeps the clip out of the bench [TOTAL CER](bench.md#cer); its own CER is still measured and marked with `*`. A missing key means `true`.
