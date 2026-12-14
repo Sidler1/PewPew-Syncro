@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One command for the founder's RX 9070 measurements: setup, downloads, every open part, report blocks, summary.
 #
-#   scripts/founder-measure.sh [--episode FILE] [--dbz FILE] [--only ID[,ID]...] [--skip ID[,ID]...]
-#                              [--include-backlog] [--include-hold] [--list]      (run it in the repository root)
+#   scripts/founder-measure.sh [--episode FILE] [--dbz FILE] [--overlord-episode FILE --overlord-ja FILE --overlord-de FILE]
+#                              [--only ID[,ID]...] [--skip ID[,ID]...] [--include-backlog] [--include-hold] [--list]
+#                              (run it in the repository root)
 #
 # A default run runs only the parts that are still open and needed for current work (status open, group not backlog or hold,
 # see docs/benchmarks/open-measurements.md; the list is PART_TABLE below, one place) by calling the existing
@@ -15,6 +16,11 @@
 #   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet (the part
 #                    separation-clips-bandit-v2 needs it: it measures the same six clips as separation-clips, and the built
 #                    clip built-inakura-terraces, which its setup builds with pewpew-syncro-fetch-clips --only)
+#   --overlord-episode FILE, --overlord-ja FILE, --overlord-de FILE   the Overlord episode video and its Japanese and German
+#                    SRT files (the same release; the part overlord-human-reference needs all three and the time ranges of
+#                    benchmarks/clips/overlord-ranges.json). The part cuts the clips (python -m
+#                    pewpew_syncro.benchmarks.overlord_prepare), prints the checked subtitle offset per clip, runs the bench over
+#                    them with the default preset and keeps the block (with the offset lines) and the human-reference baseline.
 #   --only IDS       run only these parts (also a done part, a backlog part or a part that is on hold)
 #   --skip IDS       leave these parts out
 #   --include-backlog  also run the frozen tuning backlog (group backlog), with the Ollama models it needs
@@ -56,7 +62,8 @@ log() { echo "$*" >&2; }
 #        or --only); hold only with --include-hold or --only.
 # status open or done, as in the Status column of the Overview of open-measurements.md (a test keeps them equal). A default
 #        run leaves a done part out (use --only ID to repeat it); a backlog part follows its group, not its status.
-# needs  - (nothing), dbz (the local-only clip), episode (--episode FILE), or several joined by + (dbz+episode: both)
+# needs  - (nothing), dbz (the local-only clip), episode (--episode FILE), overlord (the three --overlord-* files and the
+#        time ranges in the ranges file), or several joined by + (dbz+episode: both)
 # save   block (the report block, saved as bench_<mode>_<date>.md), block+json (also the --output JSON),
 #        none (a preparation step: pull, fetch)
 # mode   the <mode> of the file name; - for none
@@ -81,6 +88,9 @@ log() { echo "$*" >&2; }
 #        left in `<its result stem>-<preset>/<episode name>.de.srt` next to its result JSON, and keeps the markdown report as
 #        bench_dub-timing-episode_<date>.md. With no such file (no episode part ran or succeeded, the file is missing) the part is
 #        skipped with the reason and the script goes on.
+#        overlord-human-reference: a preparation step (the cut and the offset check, its stdout is kept) and the normal bench over
+#        the four Overlord clips with the default preset. Its block is saved as bench_overlord-human_<date>.md with the offset
+#        lines in front, and the human-reference section with the offset lines as bench_human-reference-baseline_<date>.md.
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
   "separation-clips|separation|done|-|block|separation|-|scripts/bench-separation.sh"
@@ -125,20 +135,35 @@ PART_TABLE=(
   "vad-extra-firered-gpu|asr|open|dbz|block|vad-extra-on|-|pewpew-syncro-bench --asr-only --preset best --asr-backend transformers --vad-extra firered --output {OUT}"
   "cue-events-dbz|asr|open|dbz|block|cue-events-dbz|-|pewpew-syncro-cue-events --clips dbz-goku-vs-vegeta"
   "dub-timing-episode|asr|open|episode|block|dub-timing-episode|-|python -m pewpew_syncro.benchmarks.dub_timing {DE_SRT} --top 10 --output {REPORT} --json {OUT}"
+  "overlord-human-reference|asr|open|overlord|none|-|-|python -m pewpew_syncro.benchmarks.overlord_prepare {OVERLORD_EPISODE} {OVERLORD_JA} {OVERLORD_DE}"
+  "overlord-human-reference|asr|open|overlord|block|overlord-human|-|pewpew-syncro-bench --clips overlord-dialogue overlord-fight overlord-quiet overlord-music --output {OUT}"
 )
 
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
 DBZ_FILE="$DBZ_DIR/Vegeta-Vs-Goku.mp4"
 KEPT_DIR="docs/benchmarks"
 
+OVERLORD_CLIPS="overlord-dialogue overlord-fight overlord-quiet overlord-music"
+OVERLORD_RANGES="benchmarks/clips/overlord-ranges.json"
+
 # ---- arguments ------------------------------------------------------------------------------------------------------
 episode=""
 dbz_source=""
+overlord_episode=""
+overlord_ja=""
+overlord_de=""
 only=()
 skip=()
 include_hold=0
 include_backlog=0
 list_only=0
+overlord_set() { # overlord_set OPTION FILE
+  case "$1" in
+    --overlord-episode) overlord_episode="$2" ;;
+    --overlord-ja) overlord_ja="$2" ;;
+    --overlord-de) overlord_de="$2" ;;
+  esac
+}
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --episode)
@@ -161,6 +186,16 @@ while [[ $# -gt 0 ]]; do
       [[ -n "$dbz_source" ]] || fail "--dbz needs the file Vegeta-Vs-Goku.mp4: --dbz FILE"
       shift
       ;;
+    --overlord-episode | --overlord-ja | --overlord-de)
+      [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a file: $1 FILE"
+      overlord_set "$1" "$2"
+      shift 2
+      ;;
+    --overlord-episode=* | --overlord-ja=* | --overlord-de=*)
+      [[ -n "${1#*=}" ]] || fail "${1%%=*} needs a file: ${1%%=*} FILE"
+      overlord_set "${1%%=*}" "${1#*=}"
+      shift
+      ;;
     --only | --skip)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs part ids: $1 ID[,ID]..."
       for item in ${2//,/ }; do
@@ -181,7 +216,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h | --help)
-      echo "usage: scripts/founder-measure.sh [--episode FILE] [--dbz FILE] [--only ID[,ID]...] [--skip ID[,ID]...] [--include-backlog] [--include-hold] [--list]"
+      echo "usage: scripts/founder-measure.sh [--episode FILE] [--dbz FILE] [--overlord-episode FILE --overlord-ja FILE --overlord-de FILE] [--only ID[,ID]...] [--skip ID[,ID]...] [--include-backlog] [--include-hold] [--list]"
       exit 0
       ;;
     *) fail "unknown argument: $1 (see scripts/founder-measure.sh --help)" ;;
@@ -434,6 +469,46 @@ else
 fi
 [[ "$dbz_ok" == 1 ]] || log "dbz clip: $dbz_reason"
 
+# ---- the Overlord inputs (episode, JA and DE subtitles, time ranges in the ranges file) --------------------------------------
+overlord_ok=0
+overlord_reason=""
+check_overlord() { # sets overlord_ok and overlord_reason: every problem, joined by "; "
+  local problems=() what option file flat entry name field missing
+  for what in "episode video|--overlord-episode|$overlord_episode" "JA subtitle file|--overlord-ja|$overlord_ja" "DE subtitle file|--overlord-de|$overlord_de"; do
+    IFS='|' read -r what option file <<<"$what"
+    if [[ -z "$file" ]]; then
+      problems+=("no Overlord $what: run the script again with $option FILE")
+    elif [[ ! -f "$file" ]]; then
+      problems+=("the Overlord $what $file does not exist ($option)")
+    fi
+  done
+  if [[ ! -f "$OVERLORD_RANGES" ]]; then
+    problems+=("$OVERLORD_RANGES is missing")
+  else
+    flat="$(tr -d ' \t\r\n' <"$OVERLORD_RANGES")"
+    for name in $OVERLORD_CLIPS; do
+      entry="$(printf '%s' "$flat" | sed -n "s/.*\"$name\":{\([^}]*\)}.*/\1/p")"
+      missing=""
+      for field in start end; do
+        if [[ "$entry" != *"\"$field\":"* || "$entry" == *"\"$field\":null"* ]]; then missing+="${missing:+ and }$field"; fi
+      done
+      [[ -z "$missing" ]] || problems+=("the range of $name has no $missing in $OVERLORD_RANGES: enter the times there")
+    done
+    if [[ "$flat" != *'"release":"'* ]]; then
+      problems+=("the release name is not set in $OVERLORD_RANGES: enter it there")
+    fi
+  fi
+  if [[ "${#problems[@]}" -eq 0 ]]; then
+    overlord_ok=1
+    return
+  fi
+  for what in "${problems[@]}"; do
+    overlord_reason+="${overlord_reason:+; }$what"
+  done
+}
+check_overlord
+[[ "$overlord_ok" == 1 ]] || log "Overlord inputs: $overlord_reason"
+
 missing_input() { # missing_input ID : prints why the part cannot run (its needs), nothing when its input is there
   local id="$1" line lid needs need
   for line in "${PART_TABLE[@]}"; do
@@ -443,6 +518,7 @@ missing_input() { # missing_input ID : prints why the part cannot run (its needs
       case "$need" in
         dbz) [[ "$dbz_ok" == 1 ]] || { echo "needs the dbz clip: $dbz_reason"; return; } ;;
         episode) [[ -n "$episode" ]] || { echo "needs the episode file: run the script again with --episode FILE"; return; } ;;
+        overlord) [[ "$overlord_ok" == 1 ]] || { echo "needs the Overlord inputs: $overlord_reason"; return; } ;;
       esac
     done
     return
@@ -544,6 +620,9 @@ build_words() { # build_words COMMAND OUTFILE : words of the command in the arra
       "{OUT}") words+=("$2") ;;
       "{EPISODE}") words+=("$episode") ;;
       "{DE_SRT}") words+=("$de_srt") ;;
+      "{OVERLORD_EPISODE}") words+=("$overlord_episode") ;;
+      "{OVERLORD_JA}") words+=("$overlord_ja") ;;
+      "{OVERLORD_DE}") words+=("$overlord_de") ;;
       "{REPORT}") words+=("${2%.json}.md") ;;
       *) words+=("$token") ;;
     esac
@@ -595,9 +674,49 @@ seen_index() { # seen_index KEY : prints the index of the first run of that comm
   done
 }
 
+overlord_block() { # overlord_block BLOCKFILE : puts the offset lines of the prepare step in front of a non-empty block
+  local block="$1" prepared="$out_dir/overlord-prepare.txt"
+  [[ -s "$block" ]] || return 0
+  {
+    echo "Subtitle offset per clip (python -m pewpew_syncro.benchmarks.overlord_prepare; the offset is in $OVERLORD_RANGES):"
+    cat "$prepared"
+    echo
+    cat "$block"
+  } >"$block.with-offsets"
+  mv "$block.with-offsets" "$block"
+}
+write_baseline() { # write_baseline BLOCKFILE BLOCKNAME : writes bench_human-reference-baseline_<date>.md; return 1 and save_note if there is no human section
+  local block="$1" block_name="$2" raw="$out_dir/human-reference-baseline.raw" target changed section
+  section="$(sed -n '/^human reference clips (/,/^===== END REPORT =====$/p' "$block" | sed '$d')"
+  if [[ -z "$section" ]]; then
+    save_note="no human-reference section in the report block (were all Overlord clips skipped?)"
+    return 1
+  fi
+  {
+    echo "# Human-reference baseline $date_stamp"
+    echo
+    echo "Written by scripts/founder-measure.sh (part overlord-human-reference): the default preset on the four Overlord clips, scored against the human Japanese and German subtitles. Episode label, release and the checked offsets: $OVERLORD_RANGES."
+    echo
+    echo "Subtitle offset per clip:"
+    echo
+    sed 's/^/- /' "$out_dir/overlord-prepare.txt"
+    echo
+    echo "Human-reference section of the report block (the whole block: $block_name.md):"
+    echo
+    echo '```'
+    printf '%s\n' "$section"
+    echo '```'
+  } >"$raw"
+  claim_name human-reference-baseline
+  target="$KEPT_DIR/$save_name.md"
+  redact "$raw" >"$target"
+  changed="$(diff "$raw" "$target" | grep -c '^<')"
+  written+=("$target (${changed} lines with a path prefix redacted)")
+}
+
 run_part() { # run_part ID
   local id="$1" line lid needs save mode repeat cmd part_failed=0 reuse_text="" part_error="" runs=0 ok_runs=0 prepared=1 skip_reason=""
-  local first_code="" first_last=""
+  local first_code="" first_last="" block_name="" baseline_name=""
   skip_reason="$(missing_input "$id")"
   if [[ -n "$skip_reason" ]]; then
     set_result "$id" skipped "$skip_reason"
@@ -626,6 +745,8 @@ run_part() { # run_part ID
         part_error="${words[*]}: $run_error"
         first_code="$run_status"
         first_last="$run_error"
+      elif [[ "$id" == overlord-human-reference ]]; then
+        cp "$run_out" "$out_dir/overlord-prepare.txt" # the offset line per clip, for the block and the baseline
       fi
       continue
     fi
@@ -667,6 +788,9 @@ run_part() { # run_part ID
         clips_json="$(sed -n 's/^Result JSON: \(.*result\.json\)$/\1/p' "$run_out" | head -n 1)"
         [[ -z "$clips_json" || ! -f "$clips_json" ]] || sheet_inputs+=("$clips_json")
         [[ -z "$json_file" || ! -f "$json_file" ]] || sheet_inputs+=("$json_file")
+      elif [[ "$id" == overlord-human-reference ]]; then
+        marked_block "$run_out" >"$block_file"
+        overlord_block "$block_file"
       else
         marked_block "$run_out" >"$block_file"
         [[ "$save" == block+json ]] && json_file="$out_file"
@@ -677,6 +801,12 @@ run_part() { # run_part ID
     elif [[ "$run_status" -eq 0 ]]; then
       run_status=1 # exit 0 without a report block is not a measurement
       run_error="$save_note"
+    fi
+    if [[ "$id" == overlord-human-reference ]]; then
+      block_name="$save_name"
+      if [[ "$run_status" -eq 0 ]]; then
+        if write_baseline "$block_file" "$block_name"; then baseline_name="$save_name"; else run_status=1; run_error="$save_note"; fi
+      fi
     fi
     if [[ -z "$seen" ]]; then # a command that ran is remembered; a later part with the same words reuses it
       seen_keys+=("$key")
@@ -705,6 +835,8 @@ run_part() { # run_part ID
     set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)$reuse_text" "$first_code" "$first_last"
   elif [[ "$id" == cue-events-dbz ]]; then
     set_result "$id" ok "1 run, the table is kept as $save_name.md$reuse_text"
+  elif [[ "$id" == overlord-human-reference ]]; then
+    set_result "$id" ok "1 run, the block is kept as $block_name.md, the baseline as $baseline_name.md$reuse_text"
   elif [[ "$id" == dub-timing-episode ]]; then
     set_result "$id" ok "1 run on $de_srt, the report is kept as $save_name.md$reuse_text"
   else
