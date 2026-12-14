@@ -633,6 +633,18 @@ The block shows the preset, then eight aligned tables, each with a `TOTAL` row (
 
 In the `TOTAL` row CER and chrF are computed over the concatenated texts of the clips (CER without those [not comparable](#cer) on it; every other column covers all clips), the timing means are weighted by the matched cues and the maxima are the largest values, the three cause counts and the filter and guard counts are summed, the [ASR counts](#asr-counts) are summed (`n/a` unless every clip has the value), runtime is summed per step, the audio length, the ASR load and decode seconds and the Ollama timings are summed (`unknown` unless every clip has the value), and VRAM and peak RSS are the maximum over the clips.
 
+### Human-reference clips
+
+The four local-only [Overlord clips](clips.md#overlord-clips-local-only-human-references) are scored against human-written Japanese and German subtitles. Only the normal bench run scores them (CER and chrF like any clip); it reports them **apart**:
+
+- The block ends with a separate section headed `human reference clips (CER against the human Japanese subtitles, chrF against the human German subtitles)`: one row per clip with its scene type, CER, chrF and seconds, and a `HUMAN TOTAL` row. The JSON has the same content under the key `human_reference` (`reference`, `note`, `clips`, `total`).
+- **These numbers do not enter the overall figures.** The `TOTAL` rows, the realtime line per preset and every comparison with the baseline are computed from the machine-reference clips only. The human clips are not part of [Baseline Stage 1](presets.md#observation-clips).
+- **The chrF against the human German translation is not comparable with the earlier baseline** (a human translation is freer and cut into other cues than the machine reference). The section carries a note saying so; compare the human clips only with each other.
+- The references of these clips are cleaned of sound hints and speaker names before scoring ([clips.md](clips.md#cleaning-the-references)).
+- **Skipped with a reason.** A clip whose range is not set up in `benchmarks/clips/overlord-ranges.json`, whose video is not in its folder, or whose `ja.srt` or `de.srt` is missing or empty is listed under the skipped clips with that reason (`range of <clip> not set up in benchmarks/clips/overlord-ranges.json: ...`, `video missing: ...`, `ja.srt and de.srt missing or empty ...`) and the run goes on. Without the files, as on every agent machine, no human section appears. The other modes (`--asr-only`, `--separation` and so on) leave these clips out with a reason.
+
+**The human-reference baseline is pending**, see [open-measurements.md#overlord-human-reference](open-measurements.md#overlord-human-reference): CER and chrF per clip and in total, and the checked subtitle offsets, come from one part of [`scripts/founder-measure.sh`](#founder-measurement-script), which keeps the block as `bench_overlord-human_<date>.md` and the baseline as `bench_human-reference-baseline_<date>.md`. No number is quoted here before that run.
+
 ### JSON
 
 | Key | Content |
