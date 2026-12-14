@@ -114,6 +114,11 @@ if [[ " $* " == *" pewpew_syncro.benchmarks.overlord_prepare "* ]]; then
   echo "overlord-quiet: applied offset +0.00 s, best -1.20 s, overlap at applied 10%, at best 75%: WARNING shift beyond 0.3 s, not applied; rerun with --offset overlord-quiet -1.20; offset left unset"
   echo "overlord-music: applied offset +0.00 s, best +0.00 s, overlap at applied 50%, at best 50%: WEAK estimate (low or flat overlap, the VAD is less reliable here), not applied; check by ear; offset +0.00 s written to overlord-ranges.json"
   echo "cut into $PWD/benchmarks/clips"
+  for name in overlord-dialogue overlord-fight overlord-quiet overlord-music; do # the cut: a video and the Japanese subtitles per clip
+    mkdir -p "benchmarks/clips/$name"
+    echo "video" >"benchmarks/clips/$name/clip.mkv"
+    echo "1" >"benchmarks/clips/$name/ja.srt"
+  done
   exit 0
 fi
 if [[ " $* " != *" pewpew_syncro.benchmarks.dub_timing "* ]]; then
@@ -324,6 +329,8 @@ def every_part_but_the_ones_on_hold() -> str:
 
 
 PARTS_ON_HOLD = ("episode-merge-gap-3", "vad-extra-episode")
+# Parts the script has before docs/benchmarks/open-measurements.md describes them (the docs follow in their own change).
+PARTS_NOT_YET_ON_THE_PAGE = ("overlord-separation",)
 
 # Every mode the script names a file after, by part, as docs/benchmarks/open-measurements.md describes the runs.
 DEFAULT_FILES = {
@@ -352,7 +359,7 @@ def test_the_part_ids_of_the_script_are_those_of_the_open_measurements_page(tmp_
 
     assert done.returncode == 0, done.stderr
     listed = [line.split("\t")[0] for line in done.stdout.splitlines()]
-    assert sorted(listed) == sorted(doc_part_ids())
+    assert sorted(listed) == sorted([*doc_part_ids(), *PARTS_NOT_YET_ON_THE_PAGE])
     assert len(listed) == len(set(listed))
     assert calls_of(tmp_path, "uv") == []  # --list changes and runs nothing
 
@@ -924,7 +931,7 @@ def test_the_status_and_group_of_every_part_are_those_of_the_overview_table(tmp_
     overview = doc_overview()
 
     assert sorted(overview) == sorted(doc_part_ids())
-    assert listed_parts(tmp_path) == overview
+    assert {part: row for part, row in listed_parts(tmp_path).items() if part not in PARTS_NOT_YET_ON_THE_PAGE} == overview
     assert overview["asr-split-gaps-gpu"] == ("open", "asr")  # an open part of the old backlog is current work again
 
 
@@ -1856,3 +1863,154 @@ def test_the_open_measurements_page_lists_the_overlord_part_as_open_with_its_inp
     assert "checked subtitle offset" in section and "both open until this run" in section
     assert "bench_human-reference-baseline_<date>.md" in section and "skipped with the exact reason" in section
     assert "- **Status.** open." in section and "- **Docs to update.**" in section and "- **Inputs.**" in section
+
+
+SEPARATION_OVERLORD = "overlord-separation"
+FOUR_CLIPS = "--clips overlord-dialogue overlord-fight overlord-quiet overlord-music"
+OVERLORD_PLUS_CALL = f"separation {FOUR_CLIPS}"
+OVERLORD_V2_CALL = f"separation {FOUR_CLIPS} --separation-model bandit-v2-multi --inference-batch-size 1"
+SUBTITLE_TEXT = "SECRET SUBTITLE LINE"
+
+
+def cut_clips(root: Path, *, video: str = "clip.mkv", without: tuple[str, ...] = ()) -> None:
+    """The four Overlord clips as the prepare step leaves them: a video and a ja.srt per clip (`without` drops a file)."""
+    for name in OVERLORD_CLIPS:
+        folder = root / "benchmarks" / "clips" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / video).write_bytes(b"video")
+        (folder / "ja.srt").write_text(f"1\n00:00:01,000 --> 00:00:02,000\n{SUBTITLE_TEXT}\n", encoding="utf-8")
+        for dropped in without:
+            clip, _, file = dropped.partition("/")
+            if clip == name:
+                (folder / file).unlink()
+
+
+def test_the_overlord_separation_part_is_listed_open_in_the_separation_group_after_the_overlord_part(tmp_path):
+    done = run_script(tmp_path, "--list")
+
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    ids = [line.split("\t")[0] for line in lines]
+    assert f"{SEPARATION_OVERLORD}\tgroup separation\tstatus open\tneeds overlord-clips" in lines
+    assert ids.index(SEPARATION_OVERLORD) > ids.index(OVERLORD_PART)
+
+
+def test_the_overlord_separation_part_runs_both_models_once_on_the_four_named_clips(tmp_path):
+    done = run_script(tmp_path, "--only", SEPARATION_OVERLORD, before=cut_clips)
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "separation") == [OVERLORD_PLUS_CALL, OVERLORD_V2_CALL]  # once each, the clips named
+    assert "--inference-batch-size 1" not in OVERLORD_PLUS_CALL and "--separation-model" not in OVERLORD_PLUS_CALL
+    assert calls_of(tmp_path, "bench") == [] and calls_of(tmp_path, "prepare") == []  # no other run, no cut
+    fetch = [call for call in calls_of(tmp_path, "fetch") if "bandit-v2-multi" in call]
+    assert len(fetch) == 1  # the weights of the second command, once
+    names = kept(tmp_path)
+    assert f"bench_separation-overlord_{DATE}.md" in names and f"bench_separation-overlord-bandit-v2_{DATE}.md" in names
+    assert re.search(rf"^  ok\s+{SEPARATION_OVERLORD}\s.*2 runs", done.stdout, re.MULTILINE)
+    assert calls_of(tmp_path, "ollama") == []  # no translation
+
+
+def test_the_overlord_separation_part_finds_a_clip_video_of_any_kind(tmp_path):
+    done = run_script(tmp_path, "--only", SEPARATION_OVERLORD, before=lambda root: cut_clips(root, video="episode-cut.mp4"))
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "separation") == [OVERLORD_PLUS_CALL, OVERLORD_V2_CALL]
+
+
+def test_the_overlord_separation_part_runs_after_the_overlord_part_cut_the_clips_and_repeats_no_command(tmp_path):
+    done = run_script(tmp_path, "--only", f"{SEPARATION_OVERLORD},{OVERLORD_PART}", *OVERLORD_ARGS)  # the order is the table's
+
+    assert done.returncode == 0, done.stderr
+    calls = [line.split()[0] for line in (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()]
+    bench_calls = [call for call in calls if call in ("prepare", "bench", "separation")]
+    assert bench_calls == ["prepare", "bench", "separation", "separation"]  # the cut first, the two model runs last
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    measuring = [re.sub(r"--output \S+", "--output OUT", line) for line in lines if line.split()[0] in ("prepare", "bench", "separation")]
+    assert len(measuring) == len(set(measuring))  # no command twice
+    assert len([line for line in lines if line.startswith("fetch") and "bandit-v2-multi" in line]) == 1
+    assert all(re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE) for part in (OVERLORD_PART, SEPARATION_OVERLORD))
+
+
+def test_a_default_run_with_the_overlord_files_runs_the_two_model_commands_beside_the_other_separation_parts_without_a_repeat(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", *OVERLORD_ARGS)
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv", OVERLORD_PLUS_CALL, OVERLORD_V2_CALL]
+    assert len(set(calls_of(tmp_path, "separation"))) == 4
+    weights = [call for call in calls_of(tmp_path, "fetch") if "bandit-v2-multi --only-separation" in call]
+    assert len(weights) == 1  # the weights of both Bandit v2 parts are fetched once
+
+
+def test_the_overlord_separation_part_is_skipped_with_the_reason_when_the_clips_are_not_set_up_and_the_rest_runs(tmp_path):
+    done = run_script(tmp_path, "--only", f"{SEPARATION_OVERLORD},batch-spread")
+
+    assert done.returncode == 0, done.stderr  # a skip is not a failure
+    folders = "; ".join(f"{name} has no video in benchmarks/clips/{name}" for name in OVERLORD_CLIPS)
+    reason = (
+        f"the Overlord clips are not set up ({folders}): the part overlord-human-reference cuts them "
+        "(--overlord-episode FILE --overlord-ja FILE --overlord-de FILE)"
+    )
+    assert f"{SEPARATION_OVERLORD} NOT RUN: {reason}" in done.stdout.splitlines()
+    assert calls_of(tmp_path, "separation") == []
+    assert not [call for call in calls_of(tmp_path, "fetch") if "bandit-v2-multi" in call]  # nothing to run, no weights
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)  # the rest of the script runs
+    row = summary_row(summary_file(tmp_path), SEPARATION_OVERLORD)
+    assert row[1] == "skipped" and row[2] == "-" and row[3] == reason
+    assert not [name for name in kept(tmp_path) if "overlord" in name]
+
+
+@pytest.mark.parametrize(
+    ("without", "reason"),
+    [
+        (("overlord-fight/clip.mkv",), "overlord-fight has no video in benchmarks/clips/overlord-fight"),
+        (("overlord-music/ja.srt",), "overlord-music has no ja.srt in benchmarks/clips/overlord-music"),
+    ],
+)
+def test_one_clip_that_is_not_cut_skips_the_part_and_names_it(tmp_path, without, reason):
+    done = run_script(tmp_path, "--only", f"{SEPARATION_OVERLORD},batch-spread", before=lambda root: cut_clips(root, without=without))
+
+    assert done.returncode == 0, done.stderr
+    (line,) = [line for line in done.stdout.splitlines() if line.startswith(f"{SEPARATION_OVERLORD} NOT RUN: ")]
+    assert f"({reason})" in line
+    assert calls_of(tmp_path, "separation") == []
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+
+
+def test_a_failed_cut_of_the_overlord_part_skips_the_two_model_runs_with_that_reason_and_the_script_goes_on(tmp_path):
+    done = run_script(tmp_path, "--only", f"{OVERLORD_PART},{SEPARATION_OVERLORD},batch-spread", *OVERLORD_ARGS, before=cut_clips, FAKE_PREPARE_FAIL="1")
+
+    assert done.returncode == 1  # the failed cut is the failure; the skip adds none
+    error = "overlord-fight: the range ends at 00:25:00, after the end of the episode (1440.0 s)"
+    assert f"{OVERLORD_PART} FAILED (exit 2): {error}" in done.stdout.splitlines()
+    skip = f"{SEPARATION_OVERLORD} NOT RUN: the preparation step of overlord-human-reference failed in this run, so the clips may be incomplete: {error}"
+    assert skip in done.stdout.splitlines()
+    assert calls_of(tmp_path, "separation") == []
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)
+
+
+def test_a_failing_model_run_fails_only_its_own_command_of_the_overlord_separation_part(tmp_path):
+    done = run_script(
+        tmp_path, "--only", SEPARATION_OVERLORD, before=cut_clips, FAKE_SEPARATION_EXIT="1", FAKE_SEPARATION_FAIL_ON="bandit-v2",
+    )
+
+    assert done.returncode == 1
+    assert calls_of(tmp_path, "separation") == [OVERLORD_PLUS_CALL, OVERLORD_V2_CALL]  # the second ran although the first is ok
+    assert f"bench_separation-overlord_{DATE}.md" in kept(tmp_path)
+    assert re.search(rf"^  failed\s+{SEPARATION_OVERLORD}\s.*1 of 2 runs ok", done.stdout, re.MULTILINE)
+
+
+def test_the_overlord_separation_output_has_no_home_path_and_no_subtitle_text(tmp_path):
+    done = run_script(tmp_path, "--only", SEPARATION_OVERLORD, before=cut_clips)
+
+    assert done.returncode == 0, done.stderr
+    printed = done.stdout[done.stdout.index("Paste everything between") :]
+    assert "separation block, home <cache>/w" in printed and "alice" not in printed and "/home/" not in printed
+    for name in kept(tmp_path):
+        text = kept_text(tmp_path, name)
+        assert "alice" not in text and "/home/" not in text, name
+        assert SUBTITLE_TEXT not in text, name
+    assert SUBTITLE_TEXT not in done.stdout + done.stderr
+    # the clips and results stay where git ignores them; the script writes only into docs/benchmarks and benchmarks/results
+    written = {path.relative_to(tmp_path / "repo").parts[:2] for path in (tmp_path / "repo").rglob("*") if path.is_file()}
+    assert ("benchmarks", "results") in written and ("docs", "benchmarks") in written
+    assert not any(parts[0] == "docs" and parts[1] != "benchmarks" for parts in written)
