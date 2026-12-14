@@ -131,6 +131,8 @@ Question: the background stem is `music` plus `effects` ([usage.md](../usage.md#
 
 **Before you run this again:** a worker on the CPU runs the [mini set](separation-mini-set.md) by default and these five windows only on an explicit request ([Rules for worker runs on the CPU](separation-mini-set.md#rules-for-worker-runs-on-the-cpu)).
 
+**Stem cache.** `stem_window` reuses the stems of an unchanged window from the [stem cache](stem-cache.md) unless `--no-stem-cache` is given; a hit has no worker seconds and no memory figure. The seconds and RAM in the tables below are of separated windows, so a run that measures them passes `--no-stem-cache`.
+
 **Commands** (repository root; `uv run` is the project's way and does the same as the environment's own Python that was used here, because `uv` was not on this machine's path; the home and cache prefixes are left out):
 
 ```bash
@@ -208,6 +210,8 @@ Question: does the opt-in `bandit-v2-multi` ([usage.md](../usage.md#voice-separa
 
 **Before you run this again:** all five windows with this model only on an explicit request, the [mini set](separation-mini-set.md) otherwise ([Rules for worker runs on the CPU](separation-mini-set.md#rules-for-worker-runs-on-the-cpu)).
 
+**Stem cache:** add `--no-stem-cache` for a run that measures seconds or RAM; a cache hit has neither ([stem-cache.md](stem-cache.md)).
+
 **Command** (same options as section 6 except the model; the five clips in one call, the paths are relative to the repository):
 
 ```bash
@@ -283,6 +287,8 @@ The five windows took 1728.7 s (BandIt Plus: 1290.8 s), about 1.3 times as long,
 Every memory figure in this subsection is **RAM of the worker process on the CPU** (`peak_rss_gib`, the peak resident set; "current" is the resident set at that moment, read from `/proc/self/statm`). None of them is VRAM, and nothing here was run on the GPU. The question: the table above shows 9.7 to 11.2 GiB of RAM for Bandit v2 against 1.8 GiB for BandIt Plus; what drives it, and can it be lowered?
 
 **Window and commands.** One window of section 8, `sisters-gion-1936`, 44.2 to 74.2 s (12 cues, 23.8 cue s), one part, `--cpu`, the worker of commits `8f91a7b` (reports the memory after the model load and after the first part) and `38a2b70` (the option below). The host is shared, so the seconds are indicative and one run each is no spread.
+
+Memory and seconds are measured, so each of these commands takes `--no-stem-cache` ([stem-cache.md](stem-cache.md)); a cache hit has no memory figure.
 
 ```bash
 python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model bandit-v2-multi \
