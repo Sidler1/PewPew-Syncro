@@ -989,6 +989,19 @@ def test_worker_reports_no_vram_on_the_cpu_and_the_peak_rss_of_its_process(monke
     assert stats["peak_rss_gib"] == 3.0  # ru_maxrss is in KiB: 3 GiB
 
 
+def test_the_current_memory_is_read_from_proc_statm_in_pages(monkeypatch):
+    monkeypatch.setattr(runtime_stats, "open", lambda *args, **kwargs: io.StringIO("9000 262144 10 1 0 5 0\n"), raising=False)
+    monkeypatch.setattr(runtime_stats.resource, "getpagesize", lambda: 4096)
+
+    assert runtime_stats.current_rss_gib() == 1.0  # 262144 pages of 4 KiB
+
+    def unreadable(*args, **kwargs):
+        raise OSError("no /proc")
+
+    monkeypatch.setattr(runtime_stats, "open", unreadable, raising=False)
+    assert runtime_stats.current_rss_gib() is None
+
+
 def test_worker_reports_the_cuda_peaks_in_gib_on_the_gpu(monkeypatch, tmp_path, capsys):
     cuda = types.SimpleNamespace(
         is_available=lambda: True, max_memory_reserved=lambda: int(0.97 * GIB), max_memory_allocated=lambda: int(0.71 * GIB)

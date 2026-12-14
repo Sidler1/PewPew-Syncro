@@ -1,5 +1,7 @@
 """The separation worker's --part-seconds/--overlap-seconds, with a fake separator instead of the model."""
 
+import json
+
 import numpy as np
 import pytest
 import soundfile as sf
@@ -94,3 +96,57 @@ def test_sizes_that_cannot_be_crossfaded_stop_the_worker_with_a_usage_error_befo
     assert stopped.value.code == 2
     assert "longer than twice the overlap" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+# --- process memory after the model load and after the first part ------------------------------------------------
+
+MEMORY_KEYS = {
+    "rss_after_load_peak_gib", "rss_after_load_gib", "rss_after_first_part_peak_gib", "rss_after_first_part_gib",
+}
+
+
+def fake_memory(monkeypatch, peaks, nows):
+    """The worker's two memory readings, each returning the given values in turn."""
+    peaks, nows = iter(peaks), iter(nows)
+    monkeypatch.setattr(separation_worker, "peak_rss_gib", lambda: next(peaks))
+    monkeypatch.setattr(separation_worker, "current_rss_gib", lambda: next(nows))
+
+
+def test_the_stats_line_has_the_memory_after_the_load_and_after_the_first_part_only_once(monkeypatch, tmp_path, capsys):
+    # three parts, but the marks are taken once each; the last peak reading is the final peak_rss_gib
+    fake_memory(monkeypatch, [4.0, 7.5, 9.0], [3.5, 5.25])
+
+    status, _, _ = run_worker(monkeypatch, tmp_path, 5.3, ["--part-seconds", "2", "--overlap-seconds", "0.5"])
+
+    stats = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert status == 0
+    assert stats["rss_after_load_peak_gib"] == 4.0 and stats["rss_after_load_gib"] == 3.5
+    assert stats["rss_after_first_part_peak_gib"] == 7.5 and stats["rss_after_first_part_gib"] == 5.25
+    assert stats["peak_rss_gib"] == 9.0
+
+
+def test_the_current_memory_is_none_when_the_system_does_not_tell(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(separation_worker, "current_rss_gib", lambda: None)
+
+    run_worker(monkeypatch, tmp_path, 3.0)
+
+    stats = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert stats["rss_after_load_gib"] is None and stats["rss_after_first_part_gib"] is None
+    assert stats["rss_after_load_peak_gib"] > 0
+
+
+def test_the_memory_marks_only_add_keys_to_the_stats_line(monkeypatch, tmp_path, capsys):
+    run_worker(monkeypatch, tmp_path, 3.0)
+
+    stats = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert set(stats) == {
+        "wall_seconds", "extract_seconds", "model_seconds", "mix_seconds", "peak_vram_reserved_gib",
+        "peak_vram_allocated_gib", "peak_rss_gib", "seams", *MEMORY_KEYS,
+    }
+
+
+def test_nothing_is_marked_without_a_place_to_put_the_marks():
+    separation_worker.mark_memory(None, "after_load")  # no error, nothing to check
+    marks = {}
+    separation_worker.mark_memory(marks, "after_load")
+    assert set(marks) == {"rss_after_load_peak_gib", "rss_after_load_gib"}

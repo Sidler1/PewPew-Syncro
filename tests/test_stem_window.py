@@ -107,3 +107,17 @@ def test_the_table_names_each_clip_stem_and_window_and_ends_with_the_json_line()
     assert lines[0] == ["clip", "10.0-40.0", "3", "12.5", "speech", "-3.0", "0.250", "0.500"]
     assert lines[2][6] == "n/a"
     assert json.loads(out.strip().splitlines()[-1]) == rows
+
+
+def test_the_memory_marks_of_the_worker_are_kept_only_when_it_reports_them():
+    base = {"wall_seconds": 12.5, "peak_rss_gib": 3.0}
+    marks = {key: 1.5 for key in stem_window.MEMORY_KEYS}
+
+    old = stem_window.worker_figures(base)
+    new = stem_window.worker_figures({**base, **marks, "seams": {}})
+
+    assert old == {"wall_seconds": 12.5, "extract_seconds": None, "model_seconds": None, "mix_seconds": None, "peak_rss_gib": 3.0}
+    assert new == {**old, **marks}
+    assert set(marks) == {
+        "rss_after_load_peak_gib", "rss_after_load_gib", "rss_after_first_part_peak_gib", "rss_after_first_part_gib",
+    }

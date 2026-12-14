@@ -3,7 +3,8 @@
 `python -m pewpew_syncro.separation_worker VIDEO --language ja --ffmpeg EXE --model-dir DIR --voice-out FILE
 --background-out FILE [--cpu] [--separation-model M] [--part-seconds S] [--overlap-seconds S] [--stems-dir DIR]` writes the
 speech stem and the music plus effects stem as WAV files (the track is separated in overlapping parts, see `separate`),
-then prints one JSON line with its runtime and peak memory (`SeparationStats`) as the last line of stdout. The model is
+then prints one JSON line with its runtime and peak memory (`SeparationStats`, plus the process memory after the model
+load and after the first part) as the last line of stdout. The model is
 BandIt Plus unless `--separation-model bandit-v2-multi` asks for Bandit v2 `multi`. With `--stems-dir` the raw `music.wav`
 and `effects.wav` stems are written to DIR as well (the bench uses them); without it nothing else is written or kept.
 """
@@ -27,7 +28,7 @@ import numpy as np
 import soundfile as sf
 
 from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, SEPARATION_MODELS
-from pewpew_syncro.runtime_stats import cuda_peaks_gib, peak_rss_gib
+from pewpew_syncro.runtime_stats import cuda_peaks_gib, current_rss_gib, peak_rss_gib
 from pewpew_syncro.separation import (
     CHECKPOINT,
     CONFIG,
@@ -292,16 +293,26 @@ def fit_stem(stem: Any, frames: int, tolerance: int, name: str, rate: int) -> An
     return np.concatenate([stem, np.zeros((frames - len(stem), stem.shape[1]), dtype=stem.dtype)])
 
 
+def mark_memory(marks: dict[str, float | None] | None, point: str) -> None:
+    """Record the peak and the current resident memory of the process (GiB) as `rss_<point>_peak_gib` and `rss_<point>_gib`."""
+    if marks is not None:
+        peak, now = peak_rss_gib(), current_rss_gib()
+        marks[f"rss_{point}_peak_gib"] = round(peak, 2)
+        marks[f"rss_{point}_gib"] = None if now is None else round(now, 2)
+
+
 def separate(args: argparse.Namespace) -> SeparationStats:
     """Write the voice and the background stem; the stems appear only when both are complete.
 
     The track is extracted once, then separated in parts of `args.part_seconds` (default `PART_SECONDS`) that overlap by
     `args.overlap_seconds` (default `OVERLAP_SECONDS`), so that only one part is in memory; a track that fits in one part is one part. The model is loaded once. Each stem is
     appended to its file as it comes, with a linear crossfade in the overlaps.
-    Returns what the whole call took and the memory peaks of the process (VRAM: None on the CPU).
+    Returns what the whole call took and the memory peaks of the process (VRAM: None on the CPU). When `args.marks` is a dict,
+    the process memory after the model load (`after_load`) and after the first part (`after_first_part`) is added to it.
     """
     began = time.monotonic()
     stems_dir: Path | None = getattr(args, "stems_dir", None)
+    marks: dict[str, float | None] | None = getattr(args, "marks", None)
     torch = None
     if not args.cpu:
         import torch
@@ -323,6 +334,7 @@ def separate(args: argparse.Namespace) -> SeparationStats:
             else load_separator(args.model_dir, args.cpu, args.separation_model)
         )
         with sf.SoundFile(track) as source, load as separator:
+            mark_memory(marks, "after_load")
             rate, channels, total = source.samplerate, source.channels, source.frames
             part, overlap = round(args.part_seconds * rate), round(args.overlap_seconds * rate)
             tolerance = round(frame * rate)
@@ -345,6 +357,8 @@ def separate(args: argparse.Namespace) -> SeparationStats:
                     source.seek(start)
                     audio = source.read(end - start, dtype="float32", always_2d=True)
                     stems = separator.separate(audio.T, sample_rate=rate)
+                    if start == 0:
+                        mark_memory(marks, "after_first_part")
                     reading = time.monotonic()
                     joined = join_stems(stems, args.separation_model)
                     for name, writer in writers.items():
@@ -422,11 +436,12 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as err:
         parser.error(f"--part-seconds/--overlap-seconds: {err}")
     try:
+        args.marks = {}
         stats = separate(args)
     except SeparationError as err:  # the step shows the end of this output; a traceback would only bury the message
         print(err, file=sys.stderr)
         return 1
-    print(json.dumps(asdict(stats)))  # the last line of stdout; the step reads it (separation.read_stats)
+    print(json.dumps({**asdict(stats), **args.marks}))  # the last line of stdout; the step reads it (separation.read_stats)
     return 0
 
 
