@@ -260,14 +260,18 @@ class Client:
     def login_from_env(self, env: Mapping[str, str] | None = None) -> LoginInfo:
         return self.login(*login_from_env(env))
 
-    def search_by_hash(self, moviehash: str, languages: Sequence[str], query: str | None = None) -> list[SubtitleHit]:
-        """Subtitles for a file hash (first page); hits with `hash_match` come first. Raises NoHitError."""
+    def search_by_hash(
+        self, moviehash: str, languages: Sequence[str], query: str | None = None, machine_translated: bool = False
+    ) -> list[SubtitleHit]:
+        """Subtitles for a file hash (first page); hits with `hash_match` come first. Raises NoHitError.
+
+        The API leaves machine-translated uploads out unless `machine_translated` is set."""
         if not _HASH_PATTERN.fullmatch(moviehash):
             raise ValueError("moviehash must be 16 lowercase hex digits")
         params: dict[str, object] = {"moviehash": moviehash, "languages": _languages(languages)}
         if query:
             params["query"] = query
-        return self._search(params, f"hash {moviehash}")
+        return self._search(params, f"hash {moviehash}", machine_translated)
 
     def search_by_title(
         self,
@@ -276,17 +280,20 @@ class Client:
         season: int | None = None,
         episode: int | None = None,
         year: int | None = None,
+        machine_translated: bool = False,
     ) -> list[SubtitleHit]:
         """Subtitles for a title, optionally one episode of a series (first page). Raises NoHitError."""
         params: dict[str, object] = {"query": title, "languages": _languages(languages)}
         for name, value in (("season_number", season), ("episode_number", episode), ("year", year)):
             if value is not None:
                 params[name] = value
-        return self._search(params, f"title {title!r}")
+        return self._search(params, f"title {title!r}", machine_translated)
 
-    def _search(self, params: dict[str, object], what: str) -> list[SubtitleHit]:
+    def _search(self, params: dict[str, object], what: str, machine_translated: bool) -> list[SubtitleHit]:
         if not params["languages"]:
             del params["languages"]
+        if machine_translated:
+            params["machine_translated"] = "include"
         hits = parse_hits(self._json("GET", "subtitles", query=_query(params)))
         if not hits:
             raise NoHitError(f"no subtitle found for {what}")
