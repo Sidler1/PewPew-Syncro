@@ -137,6 +137,11 @@ def stems_worker_args(folder: Path) -> list[str]:
     return ["--stems-dir", str(folder)]
 
 
+def batch_worker_args(batch_size: int | None) -> list[str]:
+    """The worker argument that lowers the inference batch size; nothing when `batch_size` is None."""
+    return [] if batch_size is None else ["--inference-batch-size", str(batch_size)]
+
+
 def clear_raw_stems(folder: Path) -> None:
     """Remove the raw stems of an earlier run, so that a run without them reports 'absent', not old audio."""
     for kind in RAW_STEM_KINDS:
@@ -309,7 +314,7 @@ def _seam_comparison(
 
 def separate_clip(
     clip: ClipInput, config: Config, excerpt_folder: Path, seam: tuple[float, float] | None = None,
-    stems_folder: Path | None = None,
+    stems_folder: Path | None = None, batch_size: int | None = None,
 ) -> dict[str, Any]:
     """Run the separation step on one clip and score the stems against the cues of its ja.srt.
 
@@ -320,7 +325,8 @@ def separate_clip(
     a `seam` block comparing that run with the normal one, and a 20 s excerpt of the parted background at the first seam (and one at
     the seam with the largest background difference, unless that is the first).
     The normal run also writes the raw music and effects stems to `stems_folder` (a scratch folder when None), for the
-    per-stem metrics in the row's `stems`; the parted run does not.
+    per-stem metrics in the row's `stems`; the parted run does not. `batch_size` is the worker's `--inference-batch-size`
+    for both runs (None: the model's config).
     """
     import soundfile
 
@@ -336,7 +342,7 @@ def separate_clip(
         stems_folder = Path(scratch) / STEMS_DIR if stems_folder is None else stems_folder
         stems_folder.mkdir(parents=True, exist_ok=True)
         clear_raw_stems(stems_folder)
-        context = SeparateVoice(stems_worker_args(stems_folder)).run(PipelineContext(clip_config))
+        context = SeparateVoice([*stems_worker_args(stems_folder), *batch_worker_args(batch_size)]).run(PipelineContext(clip_config))
         mix_path = Path(scratch) / "mix.wav"
         extract_track(check_ffmpeg(), clip.video, mix_path, config.source_lang)
         mix, rate = soundfile.read(str(mix_path), dtype="float32", always_2d=True)
@@ -344,7 +350,9 @@ def separate_clip(
         raw = read_raw_stems(stems_folder, rate)
         if seam:
             parted_config = dataclasses.replace(clip_config, output_dir=Path(scratch) / "parted")
-            parted_step = SeparateVoice(["--part-seconds", f"{seam[0]:g}", "--overlap-seconds", f"{seam[1]:g}"])
+            parted_step = SeparateVoice(
+                ["--part-seconds", f"{seam[0]:g}", "--overlap-seconds", f"{seam[1]:g}", *batch_worker_args(batch_size)]
+            )
             parted_context = parted_step.run(PipelineContext(parted_config))
             parted, parted_voice = read_stem(parted_context, rate, "background"), read_stem(parted_context, rate, "voice")
             parted_stats = dataclasses.asdict(parted_context.separation_stats) if parted_context.separation_stats else {}
@@ -466,10 +474,12 @@ def build_separation_report(
     timestamp: datetime,
     system: dict[str, str],
     seam: tuple[float, float] | None = None,
+    batch_size: int | None = None,
 ) -> dict[str, Any]:
     """The result of a separation run; the excerpt paths in it are relative to the folder of the result file.
 
     `seam` = (part seconds, overlap seconds) of the comparison run adds its settings; without it no key is added.
+    `batch_size` (the worker's `--inference-batch-size`) adds the `inference_batch_size` setting; None adds no key.
     """
     return {
         "timestamp": timestamp.isoformat(timespec="seconds"),
@@ -477,6 +487,7 @@ def build_separation_report(
         "settings": {
             "separation_extra": config.separation_extra or detect_extra(),
             **({} if config.separation_model == DEFAULT_SEPARATION_MODEL else {"separation_model": config.separation_model}),
+            **({} if batch_size is None else {"inference_batch_size": batch_size}),
             "language": config.source_lang,
             "part_seconds": PART_SECONDS,
             "overlap_seconds": OVERLAP_SECONDS,

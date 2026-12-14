@@ -121,3 +121,18 @@ def test_the_memory_marks_of_the_worker_are_kept_only_when_it_reports_them():
     assert set(marks) == {
         "rss_after_load_peak_gib", "rss_after_load_gib", "rss_after_first_part_peak_gib", "rss_after_first_part_gib",
     }
+
+
+def test_the_inference_batch_size_is_added_to_the_workers_command_only_when_given():
+    unset = stem_window.worker_command(Path("py"), Path("w.wav"), "ffmpeg", Path("m"), Path("o"), "bandit-v2-multi")
+    lowered = stem_window.worker_command(Path("py"), Path("w.wav"), "ffmpeg", Path("m"), Path("o"), "bandit-v2-multi", 2)
+
+    assert "--inference-batch-size" not in unset
+    assert lowered == [*unset, "--inference-batch-size", "2"]
+
+
+def test_a_batch_size_that_is_not_a_positive_whole_number_is_refused(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        stem_window.main(["--out", "o", "--inference-batch-size", "0"])
+
+    assert stopped.value.code == 2 and "--inference-batch-size" in capsys.readouterr().err

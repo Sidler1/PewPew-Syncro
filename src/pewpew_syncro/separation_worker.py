@@ -1,12 +1,14 @@
 """Worker of the voice separation; runs in the separation environment (see separation.py), never in the app's one.
 
 `python -m pewpew_syncro.separation_worker VIDEO --language ja --ffmpeg EXE --model-dir DIR --voice-out FILE
---background-out FILE [--cpu] [--separation-model M] [--part-seconds S] [--overlap-seconds S] [--stems-dir DIR]` writes the
+--background-out FILE [--cpu] [--separation-model M] [--part-seconds S] [--overlap-seconds S] [--stems-dir DIR] [--inference-batch-size N]` writes the
 speech stem and the music plus effects stem as WAV files (the track is separated in overlapping parts, see `separate`),
 then prints one JSON line with its runtime and peak memory (`SeparationStats`, plus the process memory after the model
 load and after the first part) as the last line of stdout. The model is
 BandIt Plus unless `--separation-model bandit-v2-multi` asks for Bandit v2 `multi`. With `--stems-dir` the raw `music.wav`
 and `effects.wav` stems are written to DIR as well (the bench uses them); without it nothing else is written or kept.
+`--inference-batch-size N` lowers the number of chunks the model runs at once (less memory, more time); unset, the model's
+config is used as it is.
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ DEFAULT_FRAME_SECONDS = 1 / 24
 V2_RATE = 48000
 # The names of the stems each model returns: speech is the voice, music plus effects the background.
 STEM_NAMES = {DEFAULT_SEPARATION_MODEL: ("speech", "music", "effects"), V2_MODEL: ("speech", "music", "sfx")}
+_BATCH_SIZE = re.compile(r"^(\s+batch_size:\s*)\d+(\s*(?:#.*)?\n?)$")
 _VIDEO_FPS = re.compile(r"^ *Stream #0:\d+.*?: Video: .*?, (\d+(?:\.\d+)?) fps", re.MULTILINE)
 
 
@@ -175,19 +178,57 @@ class ResampledSeparator:
         }
 
 
-def load_separator(model_dir: Path, cpu: bool, model: str = DEFAULT_SEPARATION_MODEL) -> Any:
+def batch_size_value(text: str) -> int:
+    """A positive integer from the command line; anything else is an argparse error with a clear message."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be a whole number of at least 1, not {text!r}")
+    return value
+
+
+def config_with_batch_size(config_text: str, batch_size: int) -> str:
+    """The text of a model config with `inference.batch_size` set to `batch_size`; every other line stays as it is."""
+    lines = config_text.splitlines(keepends=True)
+    inside = False
+    for number, line in enumerate(lines):
+        if line.strip() and not line[0].isspace() and not line.lstrip().startswith("#"):
+            inside = line.split("#")[0].strip() == "inference:"
+        elif inside and (found := _BATCH_SIZE.match(line)):
+            lines[number] = f"{found[1]}{batch_size}{found[2]}"
+            return "".join(lines)
+    raise SeparationError(fail_message(
+        "The model config has no `inference.batch_size` to lower.",
+        "delete the model folder and fetch the weights again with `pewpew-syncro-fetch-models`.",
+    ))
+
+
+def load_separator(
+    model_dir: Path, cpu: bool, model: str = DEFAULT_SEPARATION_MODEL, batch_size: int | None = None
+) -> Any:
     """The model, loaded once for all parts; a context manager whose `separate(audio, sample_rate=)` returns the
     stems named in `STEM_NAMES[model]` as (channels, samples) arrays at the rate of `audio`. The only place that touches
-    msst's API."""
+    msst's API.
+
+    With `batch_size` the model reads a copy of its config (in a temporary folder, gone after the load) whose
+    `inference.batch_size` is that many chunks per forward pass; the config on disk is never edited.
+    """
     from msst import Separator
 
     device = {"force_cpu": True} if cpu else {"device_ids": 0}
-    if model == V2_MODEL:
-        separator = Separator(
-            config_path=model_dir / V2_CONFIG, checkpoint_path=model_only_checkpoint(model_dir), model_type="bandit_v2", **device
-        )
-        return ResampledSeparator(separator, V2_RATE)
-    return Separator(config_path=model_dir / CONFIG, checkpoint_path=model_dir / CHECKPOINT, model_type="bandit", **device)
+    config = model_dir / (V2_CONFIG if model == V2_MODEL else CONFIG)
+    checkpoint = model_only_checkpoint(model_dir) if model == V2_MODEL else model_dir / CHECKPOINT
+    model_type = "bandit_v2" if model == V2_MODEL else "bandit"
+    if batch_size is None:
+        separator = Separator(config_path=config, checkpoint_path=checkpoint, model_type=model_type, **device)
+    else:
+        with tempfile.TemporaryDirectory() as scratch:  # msst reads the config while it loads, so the copy is not needed after
+            lowered = Path(scratch, config.name)
+            lowered.write_text(config_with_batch_size(config.read_text(encoding="utf-8"), batch_size), encoding="utf-8")
+            separator = Separator(config_path=lowered, checkpoint_path=checkpoint, model_type=model_type, **device)
+    return ResampledSeparator(separator, V2_RATE) if model == V2_MODEL else separator
 
 
 def join_stems(stems: dict[str, Any], model: str) -> dict[str, Any]:
@@ -313,6 +354,7 @@ def separate(args: argparse.Namespace) -> SeparationStats:
     began = time.monotonic()
     stems_dir: Path | None = getattr(args, "stems_dir", None)
     marks: dict[str, float | None] | None = getattr(args, "marks", None)
+    batch_size: int | None = getattr(args, "inference_batch_size", None)
     torch = None
     if not args.cpu:
         import torch
@@ -332,7 +374,7 @@ def separate(args: argparse.Namespace) -> SeparationStats:
         load = (
             load_separator(args.model_dir, args.cpu) if args.separation_model == DEFAULT_SEPARATION_MODEL
             else load_separator(args.model_dir, args.cpu, args.separation_model)
-        )
+        ) if batch_size is None else load_separator(args.model_dir, args.cpu, args.separation_model, batch_size)
         with sf.SoundFile(track) as source, load as separator:
             mark_memory(marks, "after_load")
             rate, channels, total = source.samplerate, source.channels, source.frames
@@ -424,6 +466,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--overlap-seconds", type=float, default=OVERLAP_SECONDS,
         help=f"overlap of consecutive parts, crossfaded (default {OVERLAP_SECONDS:g}); the step never sets it",
+    )
+    parser.add_argument(
+        "--inference-batch-size", type=batch_size_value, default=None, metavar="N",
+        help="chunks the model runs at once (its config sets 8 for bandit-v2-multi, 1 for BandIt Plus): fewer use less memory "
+        "and more time; the stems stay the same up to rounding. Default: the model's config; the step never sets it",
     )
     parser.add_argument(
         "--stems-dir", type=Path, default=None,
