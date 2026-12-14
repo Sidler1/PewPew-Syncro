@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -13,8 +14,9 @@ import soundfile as sf
 from pewpew_syncro import separation, voice_check
 from pewpew_syncro.benchmarks import separation_metrics
 from pewpew_syncro.config import Config
+from pewpew_syncro.pipeline import default_pipeline
 from pewpew_syncro.separation import SeparateVoice
-from pewpew_syncro.steps.base import PipelineContext, SeparationStats
+from pewpew_syncro.steps.base import PipelineContext, Segment, SeparationStats
 
 RATE = 8000
 SECONDS = 6
@@ -208,6 +210,62 @@ def test_the_step_without_cues_has_no_value(monkeypatch, tmp_path):
     _, result = run_step(monkeypatch, tmp_path, 0.001, cues=None)
 
     assert result.separation_stats.voice_rms_in_cues_db is None and result.separation_stats.voice_warning is None
+
+
+class FakeStep:
+    """Stands in for a heavy step: `change` returns the fields of the context to replace."""
+
+    def __init__(self, name, change):
+        self.name = name
+        self.change = change
+
+    def run(self, context):
+        return replace(context, **self.change(context))
+
+
+def test_the_real_step_list_writes_this_runs_cues_before_the_check_reads_them(monkeypatch, tmp_path, caplog):
+    config = Config(input_video=tmp_path / "ep.mkv", output_dir=tmp_path / "out", separate_voice=True)
+    config.output_dir.mkdir()
+    # A source SRT left by an earlier run: its cue (4-5 s) lies where this run's voice stem is silent.
+    config.source_srt_path.write_text("1\n00:00:04,000 --> 00:00:05,000\nstale\n", encoding="utf-8")
+    mix = mix_signal()
+    voice = np.zeros_like(mix)
+    voice[RATE // 2:3 * RATE] = mix[RATE // 2:3 * RATE]  # the voice of this run: 0.5-3 s, around its one line (1-2 s)
+
+    def extract(context):
+        write(config.audio_path, mix)
+        return {"audio_path": config.audio_path}
+
+    fakes = {
+        "extract_audio": FakeStep("extract_audio", extract),
+        "transcribe": FakeStep("transcribe", lambda context: {"segments": [Segment(1.0, 2.0, "this run")]}),
+        "translate": FakeStep("translate", lambda context: {"translated_segments": [Segment(1.0, 2.0, "dieser Lauf")]}),
+        "mux_subtitles": FakeStep("mux_subtitles", lambda context: {}),
+        "add_background_track": FakeStep("add_background_track", lambda context: {}),
+    }
+    pipeline = default_pipeline(config)
+    pipeline.checks, pipeline.detectors = [], []
+    names = [step.name for step in pipeline.steps]
+    assert names.index("write_source_srt") < names.index("separate_voice")  # the cues are written first
+    pipeline.steps = [fakes.get(step.name, step) for step in pipeline.steps]
+
+    monkeypatch.setattr(separation, "ensure_models", lambda: tmp_path)
+    monkeypatch.setattr(separation, "check_ffmpeg", lambda: "ffmpeg")
+
+    def worker(command, **kwargs):
+        write(config.voice_path, voice)
+        write(config.background_path, mix - voice)
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps({"wall_seconds": 2.5}) + "\n", stderr="")
+
+    monkeypatch.setattr(separation.subprocess, "run", worker)
+
+    with caplog.at_level(logging.WARNING, logger="pewpew_syncro.separation"):
+        result = pipeline.run(PipelineContext(config))
+
+    assert "this run" in config.source_srt_path.read_text(encoding="utf-8")
+    assert result.separation_stats.voice_rms_in_cues_db == pytest.approx(0.0, abs=1e-6)  # this run's cue, not the stale one
+    assert result.separation_stats.voice_warning is None
+    assert WARNING not in caplog.text
 
 
 # --- the function shared with the bench ----------------------------------------------------------------------------
