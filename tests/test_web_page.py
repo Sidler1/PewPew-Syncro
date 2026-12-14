@@ -48,9 +48,8 @@ def test_the_page_shows_the_voice_warning_of_a_done_job_only_when_the_job_carrie
     done_card = re.search(r'if \(job\.status === "done"\) \{(.*?)\n  \}', script, re.DOTALL).group(1)
     assert (
         'if (job.separation && job.separation.voice_warning) '
-        'card.append(element("div", "warnbox", job.separation.voice_warning))'
+        'card.append(element("div", "errbox", `Warning: ${job.separation.voice_warning}`))'
     ) in done_card
-    assert ".warnbox {" in _page()
 
 
 def test_the_page_shows_the_separation_error_of_a_done_job_as_text_instead_of_the_stems():
