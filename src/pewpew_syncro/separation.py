@@ -274,6 +274,35 @@ def format_stats(stats: SeparationStats) -> str:
     )
 
 
+def check_voice_stem(context: PipelineContext, stats: SeparationStats | None) -> None:
+    """Measure the voice stem inside the source cues and warn when it is near silent; never raises.
+
+    The value and the warning text go into `stats` (when there are any); nothing else changes. No cues, or a check
+    that fails for any reason, gives no value and no warning.
+    """
+    try:
+        from pewpew_syncro import voice_check
+        from pewpew_syncro.benchmarks.metrics import parse_srt
+
+        config = context.config
+        if context.audio_path is None or not config.source_srt_path.is_file():
+            return
+        text = config.source_srt_path.read_text(encoding="utf-8")
+        cues = [(cue.start, cue.end) for cue in parse_srt(text)]
+        value = voice_check.voice_rms_of_files(config.voice_path, context.audio_path, cues) if cues else None
+    except Exception as err:  # noqa: BLE001 - the check must never fail the job
+        log.info("Could not check the voice stem (%s).", err)
+        return
+    if value is None:
+        return
+    warn = voice_check.is_near_silent(value)
+    if warn:
+        log.warning("%s (voice stem %.1f dB of the original inside the cues).", voice_check.VOICE_WARNING, value)
+    if stats is not None:
+        stats.voice_rms_in_cues_db = value
+        stats.voice_warning = voice_check.VOICE_WARNING if warn else None
+
+
 class SeparateVoice:
     """Write the voice and the background of the source-language audio track next to the subtitles.
 
@@ -317,4 +346,5 @@ class SeparateVoice:
         stats = read_stats(result.stdout)
         if stats is not None:
             log.info("Voice separation: %s", format_stats(stats))
+        check_voice_stem(context, stats)
         return replace(context, artifacts=artifacts, separation_stats=stats)
