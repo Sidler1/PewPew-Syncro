@@ -77,6 +77,8 @@ It downloads the four sources (5 MB, checked by size, SHA-1 and SHA-256) into th
 | `benchmarks/clips/built-inakura-terraces/reference-speech.wav` | True speech, 16-bit PCM, 44.1 kHz stereo, same length as the mix, sample 0 is sample 0 of the mix |
 | `benchmarks/clips/built-inakura-terraces/reference-background.wav` | True background (music and effects), same format |
 
+This clip is the first part of the [mini set](separation-mini-set.md) of the voice separation on the CPU (with one 30 s window of `sisters-gion-1936`).
+
 Both WAV files are git-ignored like the media. `metadata.json`, `ja.srt` and the recipe are committed. The command checks that the clip file holds exactly speech + background (the integer samples add up with no difference) and that the speech-to-background ratio equals the value in `metadata.json` within 0.05 dB. A second run is skipped without any network access; a changed `build` section rebuilds.
 
 Sources (all on Wikimedia Commons; the files, URLs, checksums and used ranges are in `build.sources`):
