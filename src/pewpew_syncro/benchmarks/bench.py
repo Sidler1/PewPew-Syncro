@@ -26,6 +26,7 @@ from typing import Any
 from pewpew_syncro import skip
 from pewpew_syncro.benchmarks.fetch import BENCHMARKS_DIR, CLIPS_DIR, DEFAULT_DEST
 from pewpew_syncro.benchmarks.metrics import cer, chrf, parse_srt, timing_deviation
+from pewpew_syncro.benchmarks.reference_clean import clean_cues
 from pewpew_syncro.benchmarks.report_common import (
     BLOCK_END,
     BLOCK_START,
@@ -1499,7 +1500,7 @@ def find_clips(
     """Clips with a video and a non-empty ja.srt, and why the others are skipped.
 
     A clip needs de.srt too, unless `asr_only` or it has a `vocalizations.tsv` annotation (then chrF
-    is n/a). With `use_glossary` a clip's glossary.txt is attached when it exists. With
+    is n/a). A clip with `"hearing_impaired_reference": true` has its references cleaned (`reference_clean`). With `use_glossary` a clip's glossary.txt is attached when it exists. With
     `translate_only` the video is not needed.
     """
     found, skipped = [], {}
@@ -1508,10 +1509,13 @@ def find_clips(
         if only and name not in only:
             continue
         video = _clip_video(metadata.parent, media_dir)
+        meta = json.loads(metadata.read_text(encoding="utf-8"))
         refs = {}
         for lang in ("ja", "de"):
             path = metadata.parent / f"{lang}.srt"
             refs[lang] = parse_srt(path.read_text(encoding="utf-8")) if path.is_file() else []
+            if meta.get("hearing_impaired_reference"):  # sound hints and speaker names are not speech
+                refs[lang] = clean_cues(refs[lang])
         annotation_path = metadata.parent / ANNOTATION_NAME
         annotation = parse_annotation(annotation_path.read_text(encoding="utf-8")) if annotation_path.is_file() else []
         needed = ("ja",) if annotation or asr_only else ("ja", "de")
@@ -1522,7 +1526,6 @@ def find_clips(
             skipped[name] = f"{' and '.join(missing)} missing or empty"
         else:
             glossary = metadata.parent / GLOSSARY_NAME
-            meta = json.loads(metadata.read_text(encoding="utf-8"))
             stems = {
                 kind: metadata.parent / file for kind, file in (meta.get("references") or {}).items()
                 if kind in ("speech", "background")
