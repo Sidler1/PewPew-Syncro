@@ -443,7 +443,7 @@ To upload videos in a browser instead, run `uv run --extra rocm pewpew-syncro-we
 
 ## Benchmark clips
 
-To fetch the licensed Japanese test clips, run `uv run --extra rocm pewpew-syncro-fetch-clips`; see [benchmarks/clips.md](benchmarks/clips.md). To measure quality, runtime and VRAM of the pipeline on them, run `uv run --extra rocm pewpew-syncro-bench`; see [benchmarks/bench.md](benchmarks/bench.md).
+To fetch the licensed Japanese test clips, run `uv run --extra rocm pewpew-syncro-fetch-clips` (it copies the five ready-cut clips from the checkout in under a second, no film download); see [benchmarks/clips.md](benchmarks/clips.md). To measure quality, runtime and VRAM of the pipeline on them, run `uv run --extra rocm pewpew-syncro-bench`; see [benchmarks/bench.md](benchmarks/bench.md).
 
 ## Licenses
 

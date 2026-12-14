@@ -130,7 +130,7 @@ if [[ "$episode_only" == 1 ]]; then
   echo "Clip bench skipped (--episode-only): this block holds the episode run only; the clip bench and its seam comparison did not run." >"$block"
   seam_flags=()
 else
-  # With --clips NAME ... only those clips are fetched, else all (about 3.4 GB of sources on the first run).
+  # With --clips NAME ... only those clips are fetched, else all (copied from clips-dist/ in under a second; no film is downloaded).
   only=()
   collecting=0
   for arg in ${clip_args[@]+"${clip_args[@]}"}; do
