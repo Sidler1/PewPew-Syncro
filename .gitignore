@@ -24,3 +24,5 @@ benchmarks/clips/*/reference-*.wav
 # Overlord clips (copyrighted video and subtitles, kept on the founder's machine): only metadata.json of their folders is committed
 benchmarks/clips/overlord-*/*
 !benchmarks/clips/overlord-*/metadata.json
+# Subtitles downloaded from OpenSubtitles (copyrighted, see docs/features/opensubtitles.md)
+/subtitles/
