@@ -1,0 +1,2 @@
+# Ready-cut clips (docs/benchmarks/clips.md): binary, no text conversion, no LFS
+clips-dist/**/*.mkv binary

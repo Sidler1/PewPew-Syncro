@@ -91,5 +91,26 @@
     },
     "licence_of_references": "CC0, released with this repository",
     "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
+  },
+  "distribution": {
+    "file": "clips-dist/humanity-balloons-1937/clip.mkv",
+    "size_bytes": 10589669,
+    "sha1": "59f70918e72d1daa755e0e2ae53e2333ffe0819b",
+    "sha256": "d8e6256081b99998f4144ec66079588d44a3fb097e8bad0d465880ecdae07bf6",
+    "duration_seconds": 150.023,
+    "audio_pcm_sha256": "8e74f3c7b944e544af8fc1e5b7905fc3beee604390e7b723db0aa32f1c3d9fe2",
+    "audio_pcm": {
+      "command": "ffmpeg -v error -i clip.mkv -map 0:a:0 -f s16le - | sha256sum",
+      "sample_rate": 44100,
+      "channels": 2,
+      "format": "s16le"
+    },
+    "cut": {
+      "ffmpeg_args": "-ss START -to END -i SOURCE -map 0:v:0 -map 0:a:0 -map_metadata -1 -vf scale=-2:480 -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -f matroska",
+      "container": "matroska",
+      "video": "H.264 480p, crf 23",
+      "audio": "AAC 128k"
+    },
+    "reproducible": "audio and video decode identically on a second cut; the file bytes differ in the first 800 bytes (muxer UIDs)"
   }
 }

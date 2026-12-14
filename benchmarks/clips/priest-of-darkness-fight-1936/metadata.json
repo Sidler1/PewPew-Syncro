@@ -111,5 +111,26 @@
     },
     "licence_of_references": "CC0, released with this repository",
     "status": "ja.srt and vocalizations.tsv: machine-made drafts, unchecked (see ja and annotation)"
+  },
+  "distribution": {
+    "file": "clips-dist/priest-of-darkness-fight-1936/clip.mkv",
+    "size_bytes": 8892026,
+    "sha1": "ee780998fa30a4c88adfde936e6aa13011c0b1f0",
+    "sha256": "02771867adbbe611e5818c0667e5f0742431401eeb22e30b3b2a6f2486632548",
+    "duration_seconds": 150.025,
+    "audio_pcm_sha256": "b3695a84aaa457197cfaa547e29eea32de89aa95b0196e5cdb23bc5f129127e2",
+    "audio_pcm": {
+      "command": "ffmpeg -v error -i clip.mkv -map 0:a:0 -f s16le - | sha256sum",
+      "sample_rate": 44100,
+      "channels": 2,
+      "format": "s16le"
+    },
+    "cut": {
+      "ffmpeg_args": "-ss START -to END -i SOURCE -map 0:v:0 -map 0:a:0 -map_metadata -1 -vf scale=-2:480 -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -f matroska",
+      "container": "matroska",
+      "video": "H.264 480p, crf 23",
+      "audio": "AAC 128k"
+    },
+    "reproducible": "audio and video decode identically on a second cut; the file bytes differ in the first 800 bytes (muxer UIDs)"
   }
 }
