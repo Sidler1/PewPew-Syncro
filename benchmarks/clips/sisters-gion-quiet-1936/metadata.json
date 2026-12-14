@@ -109,5 +109,26 @@
     },
     "licence_of_references": "CC0, released with this repository",
     "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
+  },
+  "distribution": {
+    "file": "clips-dist/sisters-gion-quiet-1936/clip.mkv",
+    "size_bytes": 6046591,
+    "sha1": "d5269288c0a7b53460c082916b11d6be4266b914",
+    "sha256": "3a681f5ec8fbe2e1416c70da46c6b18159bc0c7dc003bff3ef47539b88794c8d",
+    "duration_seconds": 150.067,
+    "audio_pcm_sha256": "fe15109c05848ddb7187ef241f4873ce529ea32eff7e5b225a04cecd2ca642b3",
+    "audio_pcm": {
+      "command": "ffmpeg -v error -i clip.mkv -map 0:a:0 -f s16le - | sha256sum",
+      "sample_rate": 48000,
+      "channels": 2,
+      "format": "s16le"
+    },
+    "cut": {
+      "ffmpeg_args": "-ss START -to END -i SOURCE -map 0:v:0 -map 0:a:0 -map_metadata -1 -vf scale=-2:480 -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -f matroska",
+      "container": "matroska",
+      "video": "H.264 480p, crf 23",
+      "audio": "AAC 128k"
+    },
+    "reproducible": "audio and video decode identically on a second cut; the file bytes differ in the first 800 bytes (muxer UIDs)"
   }
 }

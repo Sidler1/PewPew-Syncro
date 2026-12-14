@@ -81,5 +81,26 @@
     },
     "licence_of_references": "CC0, released with this repository",
     "status": "ja.srt: machine-reconciled draft (see ja); de.srt: machine-translated from it (see de)"
+  },
+  "distribution": {
+    "file": "clips-dist/mr-thank-you-1936/clip.mkv",
+    "size_bytes": 10373102,
+    "sha1": "395d5b33552462e70f38768d99b3151df6efff98",
+    "sha256": "ebd88a9b9bd40b087b8b7090f1897cd0401857c99ca0a66e311fef39541e043a",
+    "duration_seconds": 150.067,
+    "audio_pcm_sha256": "2559b2c972b34675e503f4848871d36656e83e53637a0a05f1e028606037bb29",
+    "audio_pcm": {
+      "command": "ffmpeg -v error -i clip.mkv -map 0:a:0 -f s16le - | sha256sum",
+      "sample_rate": 48000,
+      "channels": 2,
+      "format": "s16le"
+    },
+    "cut": {
+      "ffmpeg_args": "-ss START -to END -i SOURCE -map 0:v:0 -map 0:a:0 -map_metadata -1 -vf scale=-2:480 -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -f matroska",
+      "container": "matroska",
+      "video": "H.264 480p, crf 23",
+      "audio": "AAC 128k"
+    },
+    "reproducible": "audio and video decode identically on a second cut; the file bytes differ in the first 800 bytes (muxer UIDs)"
   }
 }
