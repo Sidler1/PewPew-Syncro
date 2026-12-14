@@ -18,7 +18,7 @@ Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-
 | Failures | Separation: the episode part is missing; the cause is not in the files. Same run, outside separation: `split-on-run1` and `split-on-run2` crashed (section 4; fixed since commit `9d6884e`) |
 | Listening verdict | **Pending** (section 5) |
 | Which stem holds the speech (CPU, 30 s windows, 5 public clips) | On 4 of 5 clips the `effects` stem, not `speech`, holds most of the speech the Silero judge hears in the cues; only `mr-thank-you-1936` has it in `speech` ([section 6](#6-per-stem-check-on-30-s-windows-cpu)). The stem names are not swapped, so this is the model's behaviour on 1930s audio and the starting point for the Bandit v2 comparison ([section 7](#7-finding-speech-is-not-separated-on-1930s-audio)) |
-| Bandit v2 `multi` per stem (CPU, same 30 s windows) | Silero judge, one window per clip: v2 moves the speech into `speech` clearly on `sisters-gion-1936` (0.747 against 0.312 of BandIt Plus) and partly on `humanity-balloons-1937` (0.556 against 0.467); not on `sisters-gion-quiet-1936` (0.081) and `priest-of-darkness-fight-1936` (0.030, unchanged). 339 to 355 s per window, 9.7 to 11.2 GiB peak RAM ([section 8](#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu)). Nobody listened; no GPU value |
+| Bandit v2 `multi` per stem (CPU, same 30 s windows) | Silero judge, one window per clip: v2 moves the speech into `speech` clearly on `sisters-gion-1936` (0.747 against 0.312 of BandIt Plus) and partly on `humanity-balloons-1937` (0.556 against 0.467); not on `sisters-gion-quiet-1936` (0.081) and `priest-of-darkness-fight-1936` (0.030, unchanged). 339 to 355 s per window, 9.7 to 11.2 GiB peak RAM on the CPU ([section 8](#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu)). The RAM peak comes from inference (8 chunks per forward pass in the pinned config), not from the load; the opt-in `--inference-batch-size` lowers it to 6.1 GiB (4) and 2.2 GiB (1) with the same stems up to rounding ([memory peak](#memory-peak-of-bandit-v2-multi-ram-on-the-cpu)). Nobody listened; no GPU value, the VRAM against the 8 GB bar is an expectation only |
 
 ## 1. Stability: runtime, peak VRAM, peak RAM
 
@@ -259,7 +259,7 @@ The windows, stems and worker logs are in the git-ignored `benchmarks/results/` 
 | sisters-gion-1936 | 342.5 | 342.3 | 9.78 | 259.8 | 1.76 |
 | sisters-gion-quiet-1936 | 338.6 | 338.4 | 9.78 | 257.3 | 1.79 |
 
-The five windows took 1728.7 s (BandIt Plus: 1290.8 s), about 1.3 times as long, 339 to 355 s per 30 s window (about 11.5 times slower than real time). The peak RAM is 9.7 to 11.2 GiB, about 5.4 to 6.3 times that of BandIt Plus. The model load took about 8 s. A run on a busier or quieter host will differ.
+The five windows took 1728.7 s (BandIt Plus: 1290.8 s), about 1.3 times as long, 339 to 355 s per 30 s window (about 11.5 times slower than real time). The peak RAM is 9.7 to 11.2 GiB, about 5.4 to 6.3 times that of BandIt Plus. Where it comes from and how to lower it: [memory peak](#memory-peak-of-bandit-v2-multi-ram-on-the-cpu). The model load took about 8 s. A run on a busier or quieter host will differ.
 
 **Verdict on the four clips where BandIt Plus fails.** Silero share of the `speech` stem against the mix share, Bandit v2 next to BandIt Plus:
 
@@ -273,3 +273,59 @@ The five windows took 1728.7 s (BandIt Plus: 1290.8 s), about 1.3 times as long,
 `mr-thank-you-1936`, where BandIt Plus already works, stays as it was: `speech` 0.795 (97 % of the mix's 0.822) against 0.786, and `music` and `effects` have none. So on these windows Bandit v2 moves the speech into `speech` on 1 of the 4 failing clips clearly (`sisters-gion-1936`) and on 1 partly (`humanity-balloons-1937`), and does not on the other two (`sisters-gion-quiet-1936`, `priest-of-darkness-fight-1936`).
 
 **Limits.** Silero is the judge and may also fire on the noise of 1930s films; the shares are not audible speech and nobody listened to the stems. One 30 s window per clip (3 to 12 cues, 13 to 24 cue seconds; `priest-of-darkness-fight-1936` has 13.2 s of cues and a mix share of only 0.122, so 0.030 is about 0.4 s), one run each, on the CPU only; no GPU value, no full clip, no seam, no voice leakage of the joined background (`music` plus `sfx`) and no reference-based value is part of it. The runtime and RAM are of one shared CPU host. This section states these numbers only: it does not change the default model and proposes no switch. The values to compare with the GPU run of the part [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2) are the voice leakage per clip and the peak VRAM.
+
+### Memory peak of Bandit v2 multi (RAM on the CPU)
+
+Every memory figure in this subsection is **RAM of the worker process on the CPU** (`peak_rss_gib`, the peak resident set; "current" is the resident set at that moment, read from `/proc/self/statm`). None of them is VRAM, and nothing here was run on the GPU. The question: the table above shows 9.7 to 11.2 GiB of RAM for Bandit v2 against 1.8 GiB for BandIt Plus; what drives it, and can it be lowered?
+
+**Window and commands.** One window of section 8, `sisters-gion-1936`, 44.2 to 74.2 s (12 cues, 23.8 cue s), one part, `--cpu`, the worker of commits `8f91a7b` (reports the memory after the model load and after the first part) and `38a2b70` (the option below). The host is shared, so the seconds are indicative and one run each is no spread.
+
+```bash
+python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model bandit-v2-multi \
+  --out benchmarks/results/<run>                              # the pinned config: 8 chunks per forward pass
+python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --separation-model bandit-v2-multi \
+  --inference-batch-size 1 --out benchmarks/results/<run>    # or 4
+python -m pewpew_syncro.benchmarks.stem_window --clips sisters-gion-1936 --out benchmarks/results/<run>   # BandIt Plus
+```
+
+**Kept output** (the whole standard output of each run, unchanged; it holds no local path, the standard error with the torch warning is not kept): [BandIt Plus](bench_stem-window-plus_20261214.md), [Bandit v2, pinned config](bench_stem-window-v2-batch8_20261214.md), [Bandit v2, pinned config, run that converted the checkpoint](bench_stem-window-v2-batch8-convert_20261214.md), [Bandit v2, batch 4](bench_stem-window-v2-batch4_20261214.md), [Bandit v2, batch 1](bench_stem-window-v2-batch1_20261214.md). The stems of these runs are in the git-ignored `benchmarks/results/` and are not committed, so the stem differences below can be recomputed only by running the commands again.
+
+**Where the peak comes from: inference, not the load or the checkpoint conversion.**
+
+| Run (RAM, CPU) | After the model load: peak / current (GiB) | After the first part: peak / current (GiB) | Final peak (GiB) | Wall (s) |
+| --- | --- | --- | --- | --- |
+| BandIt Plus | 0.78 / 0.75 | 1.75 / 1.01 | 1.75 | 258.5 |
+| Bandit v2 multi, run that converts the training checkpoint (model-only file deleted first) | 0.76 / 0.75 | 11.10 / 0.89 | 11.10 | 292.7 |
+| Bandit v2 multi, converted file already there | 0.77 / 0.72 | 9.76 / 0.93 | 9.76 | 273.8 |
+
+- The load takes about 7 s and peaks at 0.76 to 0.78 GiB for all three runs, the conversion from the 446.7 MB training checkpoint included: it adds no measurable peak. The worker reads that file only to write the 148.9 MB model-only file and then loads the model-only file; nothing keeps the training checkpoint afterwards.
+- The whole Bandit v2 peak appears while the first (only) part is separated, 9.76 to 11.10 GiB, and the resident set falls back to 0.89 to 0.93 GiB afterwards. It is transient activation memory, not memory the worker keeps.
+- The two Bandit v2 runs differ by 1.3 GiB although only the conversion differs, and the converting run took 19 s longer; this is run-to-run spread, not an effect of the conversion.
+
+**What the pinned configs set** (the cached config files that `pewpew-syncro-fetch-models` verifies by SHA-256, `config_dnr_bandit_v2_mus64.yaml` and `config_dnr_bandit_bsrnn_multi_mus64.yaml`):
+
+| | Bandit v2 multi | BandIt Plus |
+| --- | --- | --- |
+| `inference.batch_size` | 8 chunks per forward pass | 1 chunk |
+| `audio.chunk_size` | 384000 samples = 8 s at 48 kHz | 264600 samples = 6 s at 44.1 kHz |
+| `inference.num_overlap` | 4, so the chunks start every `chunk_size / 4` = 96000 samples = 2 s | 4, every 66150 samples = 1.5 s |
+| `inference.dim_t` | 256, not used by the generic path | 256, not used |
+| Parameters | 62.95 M (fp32) | 37.03 M |
+| Chunks for this 30 s window | 21, in 3 forward passes of up to 8 | about 26, in 26 forward passes |
+
+How msst 0.1.0 uses them (`utils/model_utils.py` of the installed package, read in the project's own `.venv-separation`): it takes `chunk_size` from `audio`, the step is `chunk_size // num_overlap`, and the mix is reflect-padded by `chunk_size - step` on both sides. It collects `inference.batch_size` chunks of `chunk_size` samples (2 channels), stacks them and runs the model once per stack, adds the output into a result and a counter array of the whole part ((stems, 2, samples) float32, about 48 MB each for this window) and clears the stack. So at most `batch_size` chunks are inside the model at once, and the memory of a forward pass grows with `batch_size`. `load_separator` passes no batch or chunk setting, so the pinned values are used.
+
+**The fix: an opt-in `--inference-batch-size N` (a positive whole number of chunks per forward pass).** It exists on the separation worker, on `python -m pewpew_syncro.benchmarks.stem_window`, on `pewpew-syncro-bench --separation` and, as a pass-through to the clip bench, on `scripts/bench-separation.sh`. When it is given, msst reads a temporary copy of the model's config whose `inference.batch_size` is N (the copy is deleted after the load); the pinned config file and msst are not edited. Unset, nothing changes: the same files and arguments as before, the default stays BandIt Plus, and `bandit-v2-multi` stays opt-in. The web interface and the pipeline step do not set it, so a pipeline run of `bandit-v2-multi` still uses the 8 chunks of the config. There is no load fix, because the load is not the driver.
+
+| Bandit v2 multi, same window (RAM, CPU) | After the load: peak (GiB) | After the first part = final peak (GiB) | Wall (s) | Largest sample difference to the 8-chunk stems (speech / music / effects) | SNR against them in dB (speech / music / effects) |
+| --- | --- | --- | --- | --- | --- |
+| 8 chunks, the pinned config | 0.76 to 0.77 | 9.76 to 11.10 | 273.8 to 292.7 | – | – |
+| 4 chunks (half) | 0.77 | **6.09** | 259.5 | 1.8e-7 / 1.6e-7 / 9.7e-8 | 130.4 / 129.0 / 126.5 |
+| 1 chunk | 0.77 | **2.20** | 309.5 | 1.2e-7 / 1.1e-7 / 4.5e-8 | 132.2 / 130.8 / 130.7 |
+
+- **Peak RAM:** from 9.8 to 11.1 GiB down to 6.1 GiB with 4 chunks and 2.2 GiB with 1 chunk, which is about 1.4 GiB above the 0.77 GiB after the load.
+- **Wall time:** 4 chunks took 259.5 s, inside the 274 to 293 s of the pinned run, so no slowdown can be read from it. 1 chunk took 309.5 s, about 6 to 13 % more. An earlier diagnostic with a hand-edited copy of the config (1 chunk, not kept) took 393 s on the same shared host at another time, so these seconds carry a spread of that size; treat them as indicative.
+- **Stems:** the speech, music and effects stems are equal to the 8-chunk stems up to float32 rounding (largest sample difference 4.5e-8 to 1.8e-7, SNR 126 to 132 dB; different batch shapes round differently, so they are not bit-identical). The Silero shares and RMS of the three stems are the same as in the table above (0.747, 0.300, 0.050). The comparison is against the stems of the pinned run kept in the git-ignored results folder, not against committed files.
+- **BandIt Plus** was not run again with the option. Its code path is unchanged when the option is unset (a test checks that msst gets the same arguments and the pinned config path), and its config already has 1 chunk, so 1.75 GiB stays what it is.
+
+**Expected VRAM risk against the 8 GB bar (an expectation to check, not a result).** The only GPU memory figure is BandIt Plus: 0.97 GiB VRAM reserved (0.71 GiB allocated) on the RX 9070 ([section 1](#1-stability-runtime-peak-vram-peak-ram)), against 1.76 to 1.80 GiB RAM on the CPU, a ratio of about 0.55. Applied to Bandit v2 as a rough scale, its 9.7 to 11.2 GiB of RAM with 8 chunks would be about 5.3 to 6.2 GiB of VRAM, below 8 GB but with little room left on a card that also holds a display or other work, and with 1 chunk (2.2 GiB) about 1.2 GiB. The ratio need not hold: the 0.75 GiB of RAM after the load is mostly the Python process and the torch libraries, which is not VRAM, and that part is most of BandIt Plus's 1.75 GiB but a small part of Bandit v2's 10; the CPU's allocator and its transient buffers differ from the GPU's caching allocator, which reports the memory it reserved, not what a pass needs; and the GPU kernels may use other algorithms and workspaces than the CPU ones. The ratio of one model with a peak of 1.75 GiB therefore says little about one with a peak of 10 GiB. The peak VRAM with 8 chunks, and whether it fits in 8 GB, is **not measured** and stays open in [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2), which now runs the model with `--inference-batch-size 1` (see there what that run shows and what it leaves open).
