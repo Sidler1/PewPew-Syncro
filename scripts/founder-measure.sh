@@ -70,7 +70,8 @@ log() { echo "$*" >&2; }
 #        file, {DE_SRT} the episode's de.srt and {REPORT} the markdown report file (<mode>.md next to {OUT}), both only for
 #        dub-timing-episode. separation-clips, separation-clips-bandit-v2 and separation-episode are three invocations of
 #        scripts/bench-separation.sh, each with its own status and files: the clips one without --episode, the same
-#        clips with --separation-model bandit-v2-multi (file bench_separation-bandit-v2_<date>.md), the episode one
+#        clips with --separation-model bandit-v2-multi --inference-batch-size 1 (the chunk count of BandIt Plus, the lowest memory; stems
+#        equal to ~1e-7; file bench_separation-bandit-v2_<date>.md), the episode one
 #        with --episode-only (no clip bench). cue-events-dbz runs pewpew-syncro-cue-events (CPU only, no ASR, no Ollama): its
 #        stdout is the markdown table itself (no report markers), kept whole as bench_cue-events-dbz_<date>.md; the script
 #        hides the GPUs from it (CUDA_VISIBLE_DEVICES and HIP_VISIBLE_DEVICES empty), and with an empty app extra (cpu) it
@@ -83,7 +84,7 @@ log() { echo "$*" >&2; }
 # ---------------------------------------------------------------------------------------------------------------------
 PART_TABLE=(
   "separation-clips|separation|done|-|block|separation|-|scripts/bench-separation.sh"
-  "separation-clips-bandit-v2|separation|open|dbz|block|separation-bandit-v2|-|scripts/bench-separation.sh --separation-model bandit-v2-multi"
+  "separation-clips-bandit-v2|separation|open|dbz|block|separation-bandit-v2|-|scripts/bench-separation.sh --separation-model bandit-v2-multi --inference-batch-size 1"
   "separation-episode|separation|open|episode|block+json|separation-episode|-|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
   "regression-baseline|regression|done|dbz|block|fast_best|-|pewpew-syncro-bench --preset fast best --output {OUT}"
   "vad-on-off-gpu|backlog|done|dbz|none|-|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
