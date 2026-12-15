@@ -30,6 +30,7 @@ class ClipInput:
     references: dict[str, Path] = field(default_factory=dict)  # true stems (`speech`, `background`) of the separation bench
     human_reference: bool = False  # references made by people: reported apart from the machine-reference clips
     scene: str | None = None  # scene type of a human-reference clip
+    annotation_error: str | None = None  # why the clip's vocalizations.tsv could not be read (only when find_clips is lenient)
 
 
 @dataclass
