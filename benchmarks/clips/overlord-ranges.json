@@ -1,26 +1,26 @@
 {
-  "episode": null,
-  "release": null,
+  "episode": "S01 E01",
+  "release": "Proxer-JP-DE-Sub",
   "clips": {
     "overlord-dialogue": {
-      "start": null,
-      "end": null,
-      "offset": null
+      "start": "10:08",
+      "end": "10:41",
+      "offset": 0.0
     },
     "overlord-fight": {
-      "start": null,
-      "end": null,
-      "offset": null
+      "start": "18:30",
+      "end": "19:00",
+      "offset": 0.36
     },
     "overlord-quiet": {
-      "start": null,
-      "end": null,
-      "offset": null
+      "start": "15:50",
+      "end": "16:22",
+      "offset": 0.0
     },
     "overlord-music": {
-      "start": null,
-      "end": null,
-      "offset": null
+      "start": "02:00",
+      "end": "02:45",
+      "offset": 0.0
     }
   }
 }
