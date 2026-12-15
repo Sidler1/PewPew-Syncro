@@ -1516,12 +1516,15 @@ def test_the_open_measurements_page_lists_the_cue_events_part_with_its_command_i
     assert "- **Status.** open." in section and "- **Docs to update.**" in section
 
 
-def test_the_vocalizations_page_says_the_dbz_number_comes_from_the_cue_events_part_and_is_open():
+def test_the_vocalizations_page_says_the_dbz_number_comes_from_the_cue_events_part_and_names_its_kept_block():
+    """The founder run of 2026-12-15 answered the part, so the page names the part and the kept block, not "stays open"."""
     text = (ROOT / "docs" / "benchmarks" / "vocalizations.md").read_text(encoding="utf-8")
     section = text[text.index("### `dbz-goku-vs-vegeta`") :]
     section = section[: section.index("\n### ", 1)]
 
-    assert CUE_PART in section and "open-measurements.md#cue-events-dbz" in section and "stays open until" in section
+    assert CUE_PART in section and "open-measurements.md#cue-events-dbz" in section
+    assert "Answered by the founder run" in section and "bench_cue-events-dbz_20261215.md" in section
+    assert "stays open until" not in section
 
 
 DUB_PART = "dub-timing-episode"
