@@ -8,15 +8,15 @@ Lost cue: an annotated cue that overlaps none of the windows Silero's default se
 
 | cue | text | kind | events (mix) | events (stem) | Silero max p |
 | --- | --- | --- | --- | --- | --- |
-| 3 | ああああ | vocalization | speech+singing+music | n/a | 0.00 |
-| 4 | ん？ | vocalization | none | n/a | 0.03 |
-| 5 | どうしたカカロット！そんな程度じゃないだろ！ | speech | speech+music | n/a | 0.40 |
-| 16 | ああああ | vocalization | singing+music | n/a | 0.00 |
-| 17 | ああああ | vocalization | speech+music | n/a | 0.01 |
-| 18 | ああああ | vocalization | speech+singing+music | n/a | 0.04 |
-| 19 | バカ！ | speech | singing+music | n/a | 0.00 |
-| 20 | ああああ | vocalization | music | n/a | 0.15 |
-| 21 | えっ | speech | music | n/a | 0.45 |
+| 3 | (text omitted) | vocalization | speech+singing+music | n/a | 0.00 |
+| 4 | (text omitted) | vocalization | none | n/a | 0.03 |
+| 5 | (text omitted) | speech | speech+music | n/a | 0.40 |
+| 16 | (text omitted) | vocalization | singing+music | n/a | 0.00 |
+| 17 | (text omitted) | vocalization | speech+music | n/a | 0.01 |
+| 18 | (text omitted) | vocalization | speech+singing+music | n/a | 0.04 |
+| 19 | (text omitted) | speech | singing+music | n/a | 0.00 |
+| 20 | (text omitted) | vocalization | music | n/a | 0.15 |
+| 21 | (text omitted) | speech | music | n/a | 0.45 |
 
 ## Summary
 
