@@ -357,6 +357,173 @@ def test_a_clip_without_a_stem_file_gets_a_note_and_stays_n_a(tmp_path, monkeypa
     assert any("no voice stem" in note and "stem column stays n/a" in note for note in notes)
 
 
+class KeyedVad:
+    """Answers by the first sample of the audio (1 = the mix, 2 = the stem): `answers` maps it to (windows, probabilities)."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def analyze(self, audio):
+        key = round(float(audio[0]) * 32768)
+        self.calls.append(key)
+        return self.answers[key]
+
+
+def recovery_clip():
+    """Six cues: 1 found on the mix; 2 and 4 and 6 lost and recovered on the stem; 3 and 5 lost and not recovered."""
+    lines = [
+        line(1, 0.0, 1.0), line(2, 2.0, 3.0), line(3, 4.0, 5.0),
+        line(4, 6.0, 6.5, "vocalization", "ああ"), line(5, 7.0, 8.0, "vocalization", "ああ"),
+        line(6, 9.0, 9.5, "vocalization", "ああ"),
+    ]
+    mix_probabilities = [0.1] * 300
+    stem_probabilities = [0.0] * 300
+    stem_probabilities[70] = 0.8  # cue 2 spans chunks 62 to 93
+    stem_probabilities[130] = 0.3  # cue 3: chunks 125 to 156
+    stem_probabilities[190] = 0.6  # cue 4: chunks 187 to 202
+    stem_probabilities[225] = 0.1  # cue 5: chunks 218 to 249
+    stem_probabilities[290] = 0.9  # cue 6: chunks 281 to 296
+    vad = KeyedVad({
+        1: ([(0.0, 1.0)], mix_probabilities),
+        2: ([(2.5, 3.5), (6.0, 6.5), (9.0, 9.5)], stem_probabilities),
+    })
+    return lines, vad, FakeEvents({1: {}, 2: {}})
+
+
+def test_a_lost_cue_gets_the_vad_probability_and_window_result_on_the_stem_with_the_rule_of_the_mix():
+    lines, vad, events = recovery_clip()
+
+    result = cue_events.analyse_clip("fight", lines, MIX, vad, events, STEM)
+
+    assert vad.calls == [1, 2]  # the stem goes through the same VAD as the mix
+    assert [(row.cue_id, row.stem_silero_max, row.stem_found) for row in result.rows] == [
+        (2, 0.8, True), (3, 0.3, False), (4, 0.6, True), (5, 0.1, False), (6, 0.9, True),
+    ]  # cue 1 is found on the mix and is not a row
+
+
+def test_without_a_stem_the_vad_runs_once_and_the_stem_values_are_none():
+    lines, vad, events = recovery_clip()
+
+    result = cue_events.analyse_clip("fight", lines, MIX, vad, events)
+
+    assert vad.calls == [1]
+    assert {(row.stem_silero_max, row.stem_found) for row in result.rows} == {(None, None)}
+
+
+def test_the_recovery_counts_the_cues_lost_on_the_mix_and_found_on_the_stem_per_kind():
+    lines, vad, events = recovery_clip()
+    result = cue_events.analyse_clip("fight", lines, MIX, vad, events, STEM)
+
+    assert cue_events.recovery([result]) == {"speech": (2, 1), "vocalization": (3, 2)}
+
+
+def test_the_report_with_a_stem_adds_the_stem_columns_and_one_recovery_line_per_kind():
+    lines, vad, events = recovery_clip()
+    result = cue_events.analyse_clip("fight", lines, MIX, vad, events, STEM)
+
+    report = cue_events.render([result], stems=True)
+
+    assert "| cue | text | kind | events (mix) | events (stem) | Silero max p | Silero max p (stem) | window found (stem) |" in report
+    assert "| 2 | こんにちは | speech | none | none | 0.10 | 0.80 | yes |" in report
+    assert "| 3 | こんにちは | speech | none | none | 0.10 | 0.30 | no |" in report
+    assert "| 5 | ああ | vocalization | none | none | 0.10 | 0.10 | no |" in report
+    assert "\nlost on the mix / recovered on the stem (speech): 2 / 1\n" in report
+    assert "\nlost on the mix / recovered on the stem (vocalization): 3 / 2\n" in report
+    assert "\n| 1 | " not in report  # the found cue is not listed
+
+
+def test_a_kind_without_lost_cues_shows_zero_of_zero():
+    result = cue_events.analyse_clip(
+        "fight", [line(1, 2.0, 3.0), line(2, 5.0, 6.0)], MIX,
+        KeyedVad({1: ([], [0.1] * 300), 2: ([(2.0, 3.0)], [0.9] * 300)}), FakeEvents({1: {}, 2: {}}), STEM,
+    )
+
+    report = cue_events.render([result], stems=True)
+
+    assert "\nlost on the mix / recovered on the stem (speech): 2 / 1\n" in report
+    assert "\nlost on the mix / recovered on the stem (vocalization): 0 / 0\n" in report
+
+
+NO_STEM_REPORT = """# Cue events
+
+Lost cue: an annotated cue that overlaps none of the windows Silero's default settings give the ASR. Events are \
+FireRedVAD's labels (speech, singing, music; `none` = none covers at least 50% of the cue); `n/a` = no stem. \
+Silero max p: the largest speech probability of any 32 ms chunk in the cue on the mix.
+
+## fight
+
+2 of 3 annotated cues are lost.
+
+| cue | text | kind | events (mix) | events (stem) | Silero max p |
+| --- | --- | --- | --- | --- | --- |
+| 1 | x | speech | speech | n/a | 0.10 |
+| 2 | y | vocalization | none | n/a | n/a |
+
+## Summary
+
+| kind | lost | mix: speech | mix: other | stem: speech | stem: other |
+| --- | --- | --- | --- | --- | --- |
+| speech | 1 | 1 | 0 | 0 | 0 |
+| vocalization | 1 | 0 | 1 | 0 | 0 |
+
+`speech` = FireRedVAD's speech label covers the cue (among others); `other` = it does not. Stem counts cover only the \
+clips that have a stem.
+
+Note: a note
+"""
+
+
+def test_without_stems_the_report_is_exactly_the_one_without_the_stem_additions():
+    result = ClipResult("fight", 3, [
+        CueRow(1, "x", "speech", ("speech",), None, 0.1),
+        CueRow(2, "y", "vocalization", (), None, None),
+    ])
+
+    assert cue_events.render([result], ["a note"]) == NO_STEM_REPORT
+
+
+def test_with_stems_requested_a_clip_without_a_stem_shows_n_a_and_is_not_counted():
+    result = ClipResult("fight", 3, [CueRow(1, "x", "speech", ("speech",), None, 0.1)])
+
+    report = cue_events.render([result], ["fight: no voice stem"], stems=True)
+
+    assert "| 1 | x | speech | speech | n/a | 0.10 | n/a | n/a |" in report
+    assert "\nlost on the mix / recovered on the stem (speech): 0 / 0\n" in report
+    assert "Note: fight: no voice stem" in report
+
+
+def test_the_run_gives_na_and_a_visible_reason_for_a_clip_whose_stem_is_missing(tmp_path, monkeypatch):
+    clips, media = make_clips(tmp_path)
+    fake_extraction(monkeypatch)
+    vad = KeyedVad({1: ([], [0.2] * 200)})
+
+    results, notes = cue_events.run(
+        clips, media, tmp_path / "stems", ["fight"], vad, lambda: FakeEvents({1: {}}), tmp_path / "work"
+    )
+    report = cue_events.render(results, notes, stems=True)
+
+    assert [(row.stem_silero_max, row.stem_found) for row in results[0].rows] == [(None, None), (None, None)]
+    assert vad.calls == [1]
+    assert "| 1 | はい | speech | none | n/a | 0.20 | n/a | n/a |" in report
+    assert "Note: fight: no voice stem <stems>/fight.voice.wav; the stem column stays n/a, as do" in report
+
+
+def test_the_run_puts_the_voice_stem_through_the_vad(tmp_path, monkeypatch):
+    clips, media = make_clips(tmp_path)
+    fake_extraction(monkeypatch)
+    write_wav(tmp_path / "stems" / f"fight{cue_events.STEM_SUFFIX}", np.zeros(SECOND, dtype=np.int16))
+    vad = KeyedVad({1: ([], [0.2] * 200), 2: ([(0.0, 1.0)], [0.7] * 200)})
+
+    results, _ = cue_events.run(
+        clips, media, tmp_path / "stems", ["fight"], vad, lambda: FakeEvents({1: {}, 2: {}}), tmp_path / "work"
+    )
+
+    assert vad.calls == [1, 2]
+    assert [(row.cue_id, row.stem_silero_max, row.stem_found) for row in results[0].rows] == [
+        (1, 0.7, True), (2, 0.7, False),
+    ]
+
+
 def test_the_run_stops_before_any_work_when_the_event_model_cannot_be_made(tmp_path, monkeypatch):
     clips, media = make_clips(tmp_path)
     fake_extraction(monkeypatch)
