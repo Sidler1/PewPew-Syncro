@@ -11,7 +11,9 @@ from pewpew_syncro.benchmarks.listening_sheet import (
     ABSENT,
     NO_PART,
     NO_ROWS,
+    add_missing,
     main,
+    plan_episode_reuse,
     plan_reuse,
     redact,
     rows_of,
@@ -376,3 +378,159 @@ def test_the_reused_path_is_redacted(tmp_path):
 
     assert "alice" not in reuse.line and reuse.line.startswith("reused, not run again: <cache>/separation/")
     assert "alice" not in sheet.read_text(encoding="utf-8")
+
+
+def episode_result(
+    folder: Path, name: str = "ep1", model: str | None = None, video: str | None = "ep1.mkv", audio: float | None = 1422.1,
+    seams: tuple[int, ...] = (1, 2),
+) -> Path:
+    """An `episode.json` as the bench writes it (file name, audio seconds, model) with empty seam excerpt files."""
+    (folder / "excerpts").mkdir(parents=True, exist_ok=True)
+    for number in seams:
+        (folder / "excerpts" / f"{name}.background_seam{number}.wav").write_bytes(b"")
+    section = {"separation_quality": dict(METRICS), **({} if audio is None else {"audio_seconds": audio})}
+    report = {
+        "mode": "episode", "settings": {} if model is None else {"separation_model": model}, "clips": {name: section},
+        **({} if video is None else {"episode": video}),
+    }
+    path = folder / "episode.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    return path
+
+
+def test_the_same_episode_of_two_models_is_paired_per_seam_and_a_seam_only_one_has_gets_a_missing_row(tmp_path):
+    plus = rows_of(episode_result(tmp_path / "plus", seams=(1,)))
+    v2 = rows_of(episode_result(tmp_path / "v2", model="bandit-v2-multi", seams=(1, 2, 3)))
+
+    rows = sort_rows(add_missing([*plus, *v2]))
+
+    assert [(row.kind, row.model, row.missing) for row in rows] == [
+        ("seam 1", "bandit-plus", False),
+        ("seam 1", "bandit-v2-multi", False),
+        ("seam 2", "bandit-plus", True),
+        ("seam 2", "bandit-v2-multi", False),
+        ("seam 3", "bandit-plus", True),
+        ("seam 3", "bandit-v2-multi", False),
+    ]
+    assert all(row.path == "" and row.voice_leakage is None for row in rows if row.missing)
+
+
+def test_one_model_alone_gets_no_missing_row_whichever_model_it_is(tmp_path):
+    for model in (None, "bandit-v2-multi"):
+        rows = rows_of(episode_result(tmp_path / str(model), model=model))
+
+        assert add_missing(rows) == rows
+
+
+def test_episodes_with_another_file_name_or_audio_length_are_not_paired_and_get_no_missing_rows(tmp_path):
+    plus = rows_of(episode_result(tmp_path / "plus", seams=(1, 2)))
+    other_length = rows_of(episode_result(tmp_path / "len", model="bandit-v2-multi", audio=900.0, seams=(1,)))
+    other_name = rows_of(episode_result(tmp_path / "name", model="bandit-v2-multi", video="other.mkv", seams=(1,)))
+    unknown_length = rows_of(episode_result(tmp_path / "unknown", model="bandit-v2-multi", audio=None, seams=(1,)))
+
+    for different in (other_length, other_name, unknown_length):
+        assert not any(row.missing for row in add_missing([*plus, *different]))
+    # the same name and rounded length is the same episode, a missing video key falls back to the clip name
+    assert plus[0].episode == "ep1.mkv|1422"
+    assert rows_of(episode_result(tmp_path / "old", video=None))[0].episode == "ep1|1422"
+
+
+def test_a_clip_row_is_never_a_candidate_for_a_missing_row(tmp_path):
+    clip = rows_of(clip_json(tmp_path / "clip", model="bandit-v2-multi"))
+    episode = rows_of(episode_result(tmp_path / "ep"))
+
+    assert add_missing([*clip, *episode]) == [*clip, *episode]
+
+
+def test_the_sheet_marks_the_missing_excerpt_and_counts_only_real_excerpts(tmp_path):
+    plus = episode_result(tmp_path / "plus", seams=(1,))
+    v2 = episode_result(tmp_path / "v2", model="bandit-v2-multi", seams=(1, 2))
+
+    sheet, count, state, notes = write_sheet([plus, v2], tmp_path / "out", "20261231", env={}, cwd=str(tmp_path))
+
+    assert sheet is not None and count == 3 and "(3 rows)" in state and notes == []
+    lines = [line for line in sheet.read_text(encoding="utf-8").splitlines() if line.startswith("| ep1 ")]
+    assert [line.split(" | ")[1:3] for line in lines] == [
+        ["bandit-plus", "seam 1"], ["bandit-v2-multi", "seam 1"], ["bandit-plus", "seam 2"], ["bandit-v2-multi", "seam 2"],
+    ]
+    assert "missing: this model's run has no such excerpt | absent | absent | absent |  |  |  |" in lines[2]
+
+
+def test_a_broken_or_partial_episode_file_is_noted_and_the_other_models_rows_stay(tmp_path):
+    good = episode_result(tmp_path / "good", model="bandit-v2-multi", seams=(1,))
+    broken = tmp_path / "broken" / "episode.json"
+    broken.parent.mkdir()
+    broken.write_text('{"mode": "episode", "clips": ', encoding="utf-8")
+    partial = tmp_path / "partial" / "episode.json"
+    partial.parent.mkdir()
+    partial.write_text(json.dumps({"mode": "episode", "episode": 7, "clips": {"ep1": {"audio_seconds": "x"}, "bad": 3}}), encoding="utf-8")
+
+    sheet, count, _state, notes = write_sheet([broken, partial, good], tmp_path / "out", "20261231", env={}, cwd=str(tmp_path))
+
+    assert sheet is not None and count == 1
+    assert len(notes) == 1 and "broken" in notes[0]  # only the unreadable one is named; the partial one just has no excerpts
+
+
+def _earlier(root: Path, stamp: str, **kwargs) -> Path:
+    return episode_result(root / stamp, **kwargs)
+
+
+def test_the_newest_earlier_default_episode_run_of_the_same_episode_with_excerpts_is_reused(tmp_path):
+    root = tmp_path / "separation"
+    _earlier(root, "20261201T080000Z")
+    newest = _earlier(root, "20261205T080000Z")
+    _earlier(root, "20261206T080000Z", audio=900.0)  # newer, another episode
+    _earlier(root, "20261207T080000Z", video="other.mkv")  # newer, another episode name
+    _earlier(root, "20261208T080000Z", model="bandit-v2-multi")  # newer, another model
+    _earlier(root, "20261209T080000Z", seams=())  # newer, no excerpt files on disk
+    current = episode_result(root / "20261210T080000Z", model="bandit-v2-multi")
+
+    reuse = plan_episode_reuse([current], root, env={}, cwd="/nowhere")
+
+    assert reuse.file == newest
+    assert reuse.line is not None and reuse.line.startswith("reused, not run again: ") and f"{newest.as_posix()}" in reuse.line
+
+
+def test_no_episode_reuse_is_planned_when_the_default_model_ran_or_no_episode_ran(tmp_path):
+    root = tmp_path / "separation"
+    _earlier(root, "20261201T080000Z")
+    default = episode_result(root / "20261210T080000Z")
+    other = episode_result(root / "20261211T080000Z", model="bandit-v2-multi")
+
+    assert plan_episode_reuse([default], root).file is None and plan_episode_reuse([default], root).line is None
+    assert plan_episode_reuse([default, other], root).line is None
+    assert plan_episode_reuse([clip_json(tmp_path / "clip", model="bandit-v2-multi")], root).line is None  # no episode run: no episode reuse
+    assert plan_episode_reuse([], root).line is None
+
+
+def test_an_earlier_run_that_is_unusable_gives_a_note_and_no_file(tmp_path):
+    root = tmp_path / "separation"
+    broken = root / "20261201T080000Z" / "episode.json"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("{", encoding="utf-8")
+    _earlier(root, "20261202T080000Z", audio=900.0)
+    _earlier(root, "20261203T080000Z", seams=())
+    current = episode_result(root / "20261210T080000Z", model="bandit-v2-multi")
+
+    reuse = plan_episode_reuse([current], root, env={}, cwd="/nowhere")
+
+    assert reuse.file is None
+    assert reuse.line == (
+        f"note: no earlier default-model run of the same episode with excerpts under {root.as_posix()}, "
+        "so the sheet has no bandit-plus episode rows"
+    )
+
+
+def test_the_main_function_writes_the_paired_sheet_with_the_reused_episode_run_and_prints_its_line(tmp_path, capsys):
+    root = tmp_path / "separation"
+    reused = _earlier(root, "20261205T080000Z", seams=(1, 2))
+    current = episode_result(root / "20261210T080000Z", model="bandit-v2-multi", seams=(1,))
+
+    code = main([str(current), "--out-dir", str(tmp_path / "out"), "--date", "20261231", "--reuse-from", str(root)])
+
+    out = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert out[0].endswith("(3 rows)") and out[1].startswith("reused, not run again: ") and reused.as_posix() in out[1]
+    text = (tmp_path / "out" / "listening-sheet_20261231.md").read_text(encoding="utf-8")
+    assert "episode rows were not measured in this run" in text
+    assert text.count("missing: this model's run has no such excerpt") == 1
