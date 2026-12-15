@@ -407,6 +407,7 @@ QUALITY_RATE = 1000
 QUALITY_SECONDS = 30
 QUALITY_LABEL = "cues: own ASR transcript, not a reference"
 QUALITY_METRICS = ("voice_leakage", "mix_speech_in_cues", "leakage_floor", "rms_ratio_db", "voice_rms_in_cues_db", "music_effects_loss_db")
+SPLIT_LOSS_COLUMNS = ("loss_speech_free_db", "loss_speech_free_seconds", "loss_speech_db", "loss_speech_seconds")
 
 
 def quality_mix(seconds=QUALITY_SECONDS):
@@ -577,8 +578,9 @@ def test_the_block_and_the_json_of_a_separated_episode_have_the_five_metrics_wit
     assert "lines the VAD dropped count as outside the cues" in out
     rows = [line.split() for line in out.splitlines()]
     header = next(i for i, row in enumerate(rows) if row[:3] == ["clip", "cues", "cue"])
-    assert rows[header][4:] == list(QUALITY_METRICS)
-    assert rows[header + 1] == ["ep01", "1", "3.0", "0.333", "0.333", "0.000", "-20.0", "-6.0", "-120.0"]
+    # the split-loss columns follow the five metrics: 7 s outside the cue, all speech-free (the fake finds speech at 1-2 s, in the cue)
+    assert rows[header][4:] == [*QUALITY_METRICS, *SPLIT_LOSS_COLUMNS]
+    assert rows[header + 1] == ["ep01", "1", "3.0", "0.333", "0.333", "0.000", "-20.0", "-6.0", "-120.0", "-120.0", "7.0", "n/a", "0.0"]
 
 
 def test_an_episode_whose_stems_cannot_be_judged_is_reported_as_not_computed_and_still_succeeds(separated, capsys, monkeypatch):
