@@ -17,6 +17,7 @@ from pewpew_syncro.steps.base import Segment
 ANNOTATION_NAME = "vocalizations.tsv"
 COLUMNS = ("start_s", "end_s", "kind", "text")
 KINDS = (vocalization.SPEECH, vocalization.VOCALIZATION)
+MATCH_TOLERANCE_S = 0.05  # a vocalizations.tsv row and its ja.srt cue have the same times, up to rounding
 
 
 @dataclass(frozen=True)

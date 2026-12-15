@@ -9,7 +9,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import subprocess
+import sys
 import tempfile
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,11 +26,17 @@ from pewpew_syncro.benchmarks.report_common import (
     display_path,
     format_table,
 )
+from pewpew_syncro.benchmarks.vocal import (
+    ANNOTATION_NAME,
+    KINDS,
+    MATCH_TOLERANCE_S,
+    Annotated,
+)
 from pewpew_syncro.config import DEFAULT_SEPARATION_MODEL, Config
 from pewpew_syncro.separation import SeparateVoice, SeparationError, detect_extra
 from pewpew_syncro.separation_seams import seam_positions
 from pewpew_syncro.separation_worker import OVERLAP_SECONDS, PART_SECONDS, extract_track
-from pewpew_syncro.steps.base import PipelineContext
+from pewpew_syncro.steps.base import PipelineContext, Segment
 from pewpew_syncro.tools import check_ffmpeg
 
 EXCERPT_SECONDS = 20.0  # length of the listening excerpts of --separation
@@ -44,6 +52,14 @@ HUMAN_NOTE = (
 STEM_KINDS = ("background", "music", "effects")  # the stems that get RMS in cues and leakage
 RAW_STEM_KINDS = ("music", "effects")  # the ones the worker writes with --stems-dir; background is the pipeline's own
 STEM_METRICS = (("rms_in_cues_db", 1), ("leakage", 3))
+# Per cue kind (speech, vocalization) of a clip with a vocalizations.tsv: JSON key and the table's columns (key, digits).
+CUE_KIND_KEY = "by_cue_kind"
+CUE_KIND_METRICS = (("cues", 0), ("rms_ratio_db", 1), ("voice_rms_in_cues_db", 1), ("voice_leakage", 3))
+CUE_KIND_HEADER = ["clip", "cue kind", "cues", "RMS in cues dB", "voice_dB", "leakage"]
+CUE_KIND_NOTE = (
+    f"per cue kind: the cues of the clip's {ANNOTATION_NAME} split by label; cues = merged cues of that kind, RMS in cues, "
+    "voice_dB and leakage as above but on those cues only (n/a = no cue of that kind)"
+)
 ABSENT = "absent"  # the value of a stem metric when the stem was not written (older run, or no separate stems)
 SEAM_WINDOW_S = 2.5  # the background of the two runs is compared this far either side of each seam
 SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db", "leakage_floor", "voice_rms_in_cues_db")
@@ -109,14 +125,17 @@ def write_excerpts(folder: Path, name: str, offset: float, rate: int, stems: dic
 
 
 def _stem_metrics(
-    background: Any, voice: Any, mix: Any, rate: int, cues: list[tuple[float, float]], duration: float
+    background: Any, voice: Any, mix: Any, rate: int, cues: list[tuple[float, float]], duration: float,
+    spans: list[tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     """The metrics of one pair of stems; leakage and its floor on the whole background stem, one VAD run for both.
 
     `leakage_floor` is the same judge outside the cues, `voice_rms_in_cues_db` the voice stem against the mix inside them.
+    `spans` are the background's VAD speech spans when the caller already has them.
     """
     outside = separation_metrics.complement_intervals(cues, duration)
-    spans = separation_metrics.silero_speech_spans(background, rate)
+    if spans is None:
+        spans = separation_metrics.silero_speech_spans(background, rate)
 
     def judge(signal: Any, sample_rate: int) -> list[tuple[float, float]]:
         return spans
@@ -128,6 +147,44 @@ def _stem_metrics(
         "leakage_floor": separation_metrics.leakage_floor(background, rate, cues, vad=judge),
         "voice_rms_in_cues_db": separation_metrics.voice_rms_in_cues_db(voice, mix, rate, cues),
     }
+
+
+def split_cues_by_kind(annotation: Sequence[Annotated], cues: Sequence[Segment]) -> dict[str, list[tuple[float, float]]]:
+    """The time spans of the clip's cues per label of its annotation (row n labels cue n).
+
+    Raises ValueError when the annotation and the cues differ in number or in times.
+    """
+    if len(annotation) != len(cues):
+        raise ValueError(f"it has {len(annotation)} rows but ja.srt has {len(cues)} cues")
+    for number, (row, cue) in enumerate(zip(annotation, cues, strict=True), 1):
+        if abs(row.start - cue.start) > MATCH_TOLERANCE_S or abs(row.end - cue.end) > MATCH_TOLERANCE_S:
+            raise ValueError(f"row {number} has other times than cue {number} of ja.srt")
+    return {
+        kind: [(cue.start, cue.end) for row, cue in zip(annotation, cues, strict=True) if row.kind == kind] for kind in KINDS
+    }
+
+
+def metrics_by_cue_kind(
+    kind_cues: dict[str, list[tuple[float, float]]], background: Any, voice: Any, mix: Any, rate: int, duration: float,
+    spans: list[tuple[float, float]],
+) -> dict[str, dict[str, Any]]:
+    """Per kind the cue count and seconds, background RMS against the mix, voice RMS against the mix and leakage.
+
+    The metrics are those of the whole clip, called with the cues of the kind; `spans` are the background's VAD speech
+    spans from the one VAD run of the clip. A kind without cues has count 0 and None values.
+    """
+    judge = _spans_judge(spans)
+    result = {}
+    for kind, spans_of_kind in kind_cues.items():
+        cues = separation_metrics.merge_intervals(spans_of_kind, duration)
+        result[kind] = {
+            "cues": len(cues),
+            "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
+            "rms_ratio_db": separation_metrics.rms_ratio_db(background, mix, rate, cues),
+            "voice_rms_in_cues_db": separation_metrics.voice_rms_in_cues_db(voice, mix, rate, cues),
+            "voice_leakage": separation_metrics.voice_leakage(background, rate, cues, vad=judge),
+        }
+    return result
 
 
 def _read_reference(path: Path | None, rate: int) -> Any:
@@ -357,6 +414,15 @@ def separate_clip(
     """
     import soundfile
 
+    kind_cues = None
+    if clip.annotation_error:
+        print(f"{ANNOTATION_NAME} of {clip.name} not used, no per-kind rows: {clip.annotation_error}", file=sys.stderr)
+    elif clip.annotation:
+        try:
+            kind_cues = split_cues_by_kind(clip.annotation, clip.ja)
+        except ValueError as err:
+            print(f"{ANNOTATION_NAME} of {clip.name} not used, no per-kind rows: {err}", file=sys.stderr)
+
     def read_stem(context: PipelineContext, rate: int, kind: str) -> Any:
         stem, stem_rate = soundfile.read(str(context.artifacts[kind]), dtype="float32", always_2d=True)
         if stem_rate != rate:
@@ -387,7 +453,8 @@ def separate_clip(
     cues = separation_metrics.merge_intervals(((cue.start, cue.end) for cue in clip.ja), duration)
     offset = excerpt_offset(cues, duration)
     stats = dataclasses.asdict(context.separation_stats) if context.separation_stats else {}
-    metrics = _stem_metrics(background, voice, mix, rate, cues, duration)
+    spans = None if kind_cues is None else separation_metrics.silero_speech_spans(background, rate)
+    metrics = _stem_metrics(background, voice, mix, rate, cues, duration, spans)
     row = {
         "audio_seconds": round(duration, 3),
         "cues": len(cues),
@@ -396,6 +463,7 @@ def separate_clip(
         **metrics,
         **reference_metrics(clip.references, voice, background, rate),
         "stems": per_stem_metrics(metrics, raw, mix, rate, cues),
+        **({} if kind_cues is None else {CUE_KIND_KEY: metrics_by_cue_kind(kind_cues, background, voice, mix, rate, duration, spans)}),
         **{key: stats.get(key) for key in SEPARATION_STAT_KEYS},
         "excerpt_start_s": round(offset, 3),
         "excerpts": write_excerpts(excerpt_folder, clip.name, offset, rate, {"mix": mix, "background": background}),
@@ -470,6 +538,14 @@ STEM_TABLE_NOTE = (
     "per stem: RMS in cues = the stem relative to the mix inside the cues in dB, leakage = the same judge on the stem; "
     "background = music + effects; absent = the stem was not written (older run, or a model without separate stems)"
 )
+
+
+def cue_kind_rows(label: str, by_kind: dict[str, Any] | None) -> list[list[str]]:
+    """The table rows (clip, cue kind, cues, RMS in cues dB, voice_dB, leakage) of one clip; none without `by_cue_kind`."""
+    return [
+        [label, kind, *("n/a" if values.get(key) is None else f"{values[key]:.{digits}f}" for key, digits in CUE_KIND_METRICS)]
+        for kind, values in (by_kind or {}).items()
+    ]
 
 
 def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -626,9 +702,11 @@ def _human_lines(human: dict[str, Any]) -> list[str]:
         "wall s", "peak VRAM GiB", "peak RSS GiB",
     ]
     stem_table = [row for name, values in sections.items() for row in stem_rows(name, values.get("stems"))]
+    kind_table = [row for name, values in sections.items() for row in cue_kind_rows(name, values.get(CUE_KIND_KEY))]
     return [
         "", HUMAN_HEADING, human["note"], format_table(header, rows),
         *(["", format_table(STEM_TABLE_HEADER, stem_table)] if stem_table else []),
+        *(["", format_table(CUE_KIND_HEADER, kind_table), CUE_KIND_NOTE] if kind_table else []),
     ]
 
 
@@ -704,6 +782,9 @@ def render_separation_report(
         if stem_table:
             lines += ["", "per stem (music and effects are the raw stems before they are added to the background)",
                       format_table(STEM_TABLE_HEADER, stem_table), STEM_TABLE_NOTE]
+        kind_table = [row for name, values in sections.items() for row in cue_kind_rows(name, values.get(CUE_KIND_KEY))]
+        if kind_table:
+            lines += ["", format_table(CUE_KIND_HEADER, kind_table), CUE_KIND_NOTE]
     if report.get("human_reference"):
         lines += _human_lines(report["human_reference"])
     if any("seam" in row for row in report["clips"].values()):
