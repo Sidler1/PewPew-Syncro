@@ -1566,6 +1566,7 @@ def find_clips(
     asr_only: bool = False,
     human_reference: bool = False,
     human_named: bool = False,
+    lenient_annotation: bool = False,
 ) -> tuple[list[ClipInput], dict[str, str]]:
     """Clips with a video and a non-empty ja.srt, and why the others are skipped.
 
@@ -1575,6 +1576,8 @@ def find_clips(
     A clip with `"reference_kind": "human"` is found only with `human_reference` (the bench run); other modes skip it,
     except that `human_named` (the separation bench) also finds one that `only` names.
     A clip with a `ranges_file` is skipped while its range is not set (`local_ranges`).
+    With `lenient_annotation` an unreadable `vocalizations.tsv` does not stop the run: the clip has no annotation and the
+    reason in `annotation_error`.
     """
     found, skipped = [], {}
     for metadata in sorted(clips_dir.glob("*/metadata.json")):
@@ -1597,7 +1600,14 @@ def find_clips(
             if meta.get("hearing_impaired_reference"):  # sound hints and speaker names are not speech
                 refs[lang] = clean_cues(refs[lang])
         annotation_path = metadata.parent / ANNOTATION_NAME
-        annotation = parse_annotation(annotation_path.read_text(encoding="utf-8")) if annotation_path.is_file() else []
+        annotation, annotation_error = [], None
+        if annotation_path.is_file():
+            try:
+                annotation = parse_annotation(annotation_path.read_text(encoding="utf-8"))
+            except (ValueError, TypeError) as err:  # TypeError: a row with fewer columns than the header
+                if not lenient_annotation:
+                    raise
+                annotation_error = str(err)
         needed = ("ja",) if annotation or asr_only else ("ja", "de")
         if not translate_only and not video.is_file():
             if meta.get("ranges_file"):  # local only: nothing to fetch
@@ -1618,6 +1628,7 @@ def find_clips(
                 ClipInput(
                     name, video, refs["ja"], refs["de"], glossary if use_glossary and glossary.is_file() else None,
                     annotation, meta.get("cer_comparable", True), stems, human, meta.get("scene_type") if human else None,
+                    annotation_error,
                 )
             )
     return found, skipped
@@ -1824,7 +1835,7 @@ def _separation_only(args: argparse.Namespace, config: Config) -> int:
     notes: list[str] = []
     crash, name = None, "-"
     # only ja.srt is needed; a human-reference clip is taken only when --clips names it
-    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, asr_only=True, human_named=True)
+    clips, skipped = find_clips(CLIPS_DIR, args.media, args.clips, asr_only=True, human_named=True, lenient_annotation=True)
     result_folder = _result_base(args.output, now).parent
     excerpt_folder = result_folder / EXCERPT_DIR
     seam = None if args.seam_part_seconds is None else (args.seam_part_seconds, args.seam_overlap_seconds)

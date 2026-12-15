@@ -26,7 +26,11 @@ from pewpew_syncro.benchmarks.fetch import (
     digests,
 )
 from pewpew_syncro.benchmarks.metrics import parse_srt
-from pewpew_syncro.benchmarks.vocal import ANNOTATION_NAME, parse_annotation
+from pewpew_syncro.benchmarks.vocal import (
+    ANNOTATION_NAME,
+    MATCH_TOLERANCE_S,
+    parse_annotation,
+)
 from pewpew_syncro.steps.ffmpeg import (
     audio_streams,
     probe_listing,
@@ -39,7 +43,6 @@ REPO_ROOT = BENCHMARKS_DIR.parent
 DEFAULT_OUTPUT = BENCHMARKS_DIR / "results" / "check-lines"
 PAD_SECONDS = 1.0
 SOURCE_LANGUAGE = "ja"
-MATCH_TOLERANCE_S = 0.05  # a vocalizations.tsv row and its ja.srt cue have the same times, up to rounding
 COLUMNS = (
     "clip", "cue_id", "start", "end", "label", "text", "excerpt_mix", "excerpt_voice", "heard", "text_ok",
 )
