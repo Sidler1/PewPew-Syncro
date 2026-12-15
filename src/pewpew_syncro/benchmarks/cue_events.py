@@ -93,6 +93,8 @@ class CueRow:
     mix: tuple[str, ...]
     stem: tuple[str, ...] | None
     silero_max: float | None
+    stem_silero_max: float | None = None  # as `silero_max`, on the voice stem; None without a stem
+    stem_found: bool | None = None  # a decode window overlaps the cue on the voice stem; None without a stem
 
 
 @dataclass
@@ -241,12 +243,15 @@ def analyse_clip(
         return result
     mix_events = events.label(mix)
     stem_events = None if stem is None else events.label(stem)
+    stem_windows, stem_probabilities = ([], []) if stem is None else vad.analyze(stem.astype("float32") / 32768)
     for line in lost:
         result.rows.append(CueRow(
             line.cue_id, line.text, line.label,
             event_labels(mix_events, line.start, line.end),
             None if stem_events is None else event_labels(stem_events, line.start, line.end),
             max_probability(probabilities, line.start, line.end),
+            None if stem is None else max_probability(stem_probabilities, line.start, line.end),
+            None if stem is None else not lost_cues([line], stem_windows),
         ))
     return result
 
@@ -270,6 +275,23 @@ def summarize(results: Sequence[ClipResult]) -> dict[str, dict[str, int]]:
     return summary
 
 
+def recovery(results: Sequence[ClipResult]) -> dict[str, tuple[int, int | None]]:
+    """Per kind: (cues lost on the mix, of those the cues whose window is found on the voice stem).
+
+    When some lost cues of the kind have a stem result, only those cues count. When lost cues exist but none has one,
+    the recovered count is None (not measured). A kind without lost cues gives (0, 0).
+    """
+    summary: dict[str, tuple[int, int | None]] = {}
+    for kind in (vocalization.SPEECH, vocalization.VOCALIZATION):
+        rows = [row for result in results for row in result.rows if row.kind == kind]
+        measured = [row for row in rows if row.stem_found is not None]
+        if measured:
+            summary[kind] = (len(measured), sum(bool(row.stem_found) for row in measured))
+        else:
+            summary[kind] = (len(rows), None if rows else 0)
+    return summary
+
+
 def _labels(labels: tuple[str, ...] | None) -> str:
     if labels is None:
         return "n/a"
@@ -280,8 +302,12 @@ def _cell(text: str) -> str:
     return re.sub(r"\s+", " ", text).replace("|", "\\|").strip()
 
 
-def render(results: Sequence[ClipResult], notes: Sequence[str] = ()) -> str:
-    """The markdown report: one table of lost cues per clip, then the summary."""
+def render(results: Sequence[ClipResult], notes: Sequence[str] = (), stems: bool = False) -> str:
+    """The markdown report: one table of lost cues per clip, then the summary.
+
+    With `stems` (a stems folder was given) each table gets the voice-stem Silero and window columns, and the summary
+    one recovery line per kind; a clip without a stem shows `n/a` there.
+    """
     out = [
         "# Cue events",
         "",
@@ -298,13 +324,22 @@ def render(results: Sequence[ClipResult], notes: Sequence[str] = ()) -> str:
         out.append(f"{len(result.rows)} of {result.cues} annotated cues are lost.")
         out.append("")
         if result.rows:
-            out.append("| cue | text | kind | events (mix) | events (stem) | Silero max p |")
-            out.append("| --- | --- | --- | --- | --- | --- |")
+            head = "| cue | text | kind | events (mix) | events (stem) | Silero max p |"
+            rule = "| --- | --- | --- | --- | --- | --- |"
+            if stems:
+                head += " Silero max p (stem) | window found (stem) |"
+                rule += " --- | --- |"
+            out += [head, rule]
             for row in result.rows:
                 probability = "n/a" if row.silero_max is None else f"{row.silero_max:.2f}"
-                out.append(
+                cells = (
                     f"| {row.cue_id} | {_cell(row.text)} | {row.kind} | {_labels(row.mix)} | {_labels(row.stem)} | {probability} |"
                 )
+                if stems:
+                    stem_probability = "n/a" if row.stem_found is None or row.stem_silero_max is None else f"{row.stem_silero_max:.2f}"
+                    found = "n/a" if row.stem_found is None else "yes" if row.stem_found else "no"
+                    cells += f" {stem_probability} | {found} |"
+                out.append(cells)
             out.append("")
     out += [
         "## Summary",
@@ -320,6 +355,17 @@ def render(results: Sequence[ClipResult], notes: Sequence[str] = ()) -> str:
     out.append("")
     out.append("`speech` = FireRedVAD's speech label covers the cue (among others); `other` = it does not. "
                "Stem counts cover only the clips that have a stem.")
+    if stems:
+        out.append("")
+        out += [
+            f"lost on the mix / recovered on the stem ({kind}): {lost} / {'n/a' if found is None else found}"
+            for kind, (lost, found) in recovery(results).items()
+        ]
+        out += ["", (
+            "Recovered: lost on the mix and a decode window overlaps the cue on the voice stem (same VAD settings). "
+            "Clips without a stem are not counted; their stem values are `n/a`. When no lost cue of a kind has a stem "
+            "result, the first number counts the cues lost on the mix and the recovery is `n/a` (not measured)."
+        )]
     out += ["", *(f"Note: {note}" for note in notes)] if notes else []
     return "\n".join(out) + "\n"
 
@@ -380,7 +426,8 @@ def run(
                 extract_16k(ffmpeg, stem_path, stem_wav)
                 stem = read_samples(stem_wav)
             elif stem_path is not None:
-                notes.append(f"{folder.name}: no voice stem <stems>/{stem_path.name}; the stem column stays n/a")
+                notes.append(f"{folder.name}: no voice stem <stems>/{stem_path.name}; the stem column stays n/a, "
+                             "as do the stem Silero and window columns")
             results.append(analyse_clip(folder.name, read_lines(folder), read_samples(mix_wav), vad, events, stem))
         except (ToolError, OSError, ValueError) as err:
             notes.append(f"{folder.name}: failed, {err}")
@@ -396,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clips", nargs="+", metavar="NAME", help="only these clips")
     parser.add_argument(
         "--stems", type=Path, metavar="DIR",
-        help=f"folder with a voice stem `<clip>{STEM_SUFFIX}` per clip, for the stem column (default: none)",
+        help=f"folder with a voice stem `<clip>{STEM_SUFFIX}` per clip, for the stem columns and the recovery lines (default: none)",
     )
     parser.add_argument("--output", type=Path, metavar="FILE", help="also write the markdown report to this file")
     args = parser.parse_args(argv)
@@ -415,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
     if not results:
         print("No clip was analysed: no report written.", file=sys.stderr)
         return 1
-    report = render(results, notes)
+    report = render(results, notes, stems=args.stems is not None)
     print(report, end="")
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
