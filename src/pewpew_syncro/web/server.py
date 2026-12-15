@@ -17,7 +17,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from pewpew_syncro import skip
-from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
+from pewpew_syncro.config import (
+    DEFAULT_PRESET,
+    DEFAULT_SEPARATION_MODEL,
+    PRESETS,
+    SEPARATION_MODELS,
+    Config,
+)
 from pewpew_syncro.library import Library
 from pewpew_syncro.separation import SeparationError
 from pewpew_syncro.steps.translate import LANGUAGE_NAMES
@@ -338,6 +344,7 @@ class Handler(BaseHTTPRequestHandler):
         preset = query.get("preset", [DEFAULT_PRESET])[0]
         series = query.get("series", [""])[0]
         separate = query.get("separate_voice", ["false"])[0].lower()
+        separation_model = query.get("separation_model", [DEFAULT_SEPARATION_MODEL])[0]
         length = self.headers.get("Content-Length", "")
         try:
             ranges = {name: _manual_range(query, name) for name in ("opening", "ending")}
@@ -357,6 +364,10 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, "Unknown series; choose one from the list.")
         elif separate not in _BOOLEANS:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid separate_voice; use true or false.")
+        elif separation_model not in SEPARATION_MODELS:
+            self._error(
+                HTTPStatus.BAD_REQUEST, f"Invalid separation_model; use one of: {', '.join(SEPARATION_MODELS)}."
+            )
         elif not length.isdigit() or int(length) == 0:
             self._error(HTTPStatus.LENGTH_REQUIRED, "Send the video as the request body.")
         else:
@@ -365,6 +376,7 @@ class Handler(BaseHTTPRequestHandler):
                     filename, source, target, _Body(self.rfile, int(length)), glossary, preset,
                     int(series) if series else None,
                     ranges["opening"], ranges["ending"], _BOOLEANS[separate],
+                    separation_model,
                 )
             except SeparationError as err:
                 # The check ran before the upload was read: the message names the install command.
