@@ -58,6 +58,7 @@ done
 if [[ -n "$episode" ]]; then
   echo "EPISODE BLOCK mode: episode"
   echo "step table: separate_voice worker 1.0 s peak VRAM 1.0 GiB"
+  [[ -z "$FAKE_EPISODE_BLOCK" ]] || printf '%s\\n' "$FAKE_EPISODE_BLOCK" # a report block the test gives, e.g. a crashed one
   stem="$(basename "$episode")"
   stem="${stem%.*}"
   [[ -z "$FAKE_EPISODE_JSON" ]] || printf '%s' "$FAKE_EPISODE_JSON" >"$output" # the result JSON, when the test gives one
@@ -458,3 +459,62 @@ def test_the_script_is_valid_bash_and_passes_shellcheck_when_it_is_installed():
         pytest.skip("shellcheck is not installed")
     done = subprocess.run([shellcheck, str(SCRIPT)], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stdout
+
+
+CRASHED_EPISODE_BLOCK = """===== PEWPEW BENCH REPORT =====
+status: CRASHED
+
+CRASH in preset best, clip episode, step separate_voice; results above are partial.
+Traceback (most recent call last):
+KeyError: 'a'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+ModuleNotFoundError: No module named 'torch'
+
+result JSON (one line per preset):
+{"crash":{"step":"separate_voice"}}
+===== END REPORT ====="""
+CRASH_CAUSE = "CRASH in preset best, clip episode, step separate_voice: ModuleNotFoundError: No module named 'torch'"
+
+
+def test_a_crashed_episode_run_puts_its_cause_in_the_error_message_and_keeps_the_exit_status(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_EPISODE_EXIT="1", FAKE_EPISODE_BLOCK=CRASHED_EPISODE_BLOCK)
+
+    assert done.returncode == 1
+    assert (
+        f"Error: the episode run exited with 1 (a step failed or the run crashed): {CRASH_CAUSE}; the clip results are complete"
+        in done.stderr.splitlines()
+    )
+    assert "The episode run exited with 1: a step failed or the run crashed; see the block above." in done.stdout
+
+
+def test_a_crashed_episode_only_run_names_its_cause_without_the_clip_note(tmp_path):
+    done = run_script(
+        tmp_path, "--episode-only", "--episode", "episode.mkv", FAKE_EPISODE_EXIT="3", FAKE_EPISODE_BLOCK=CRASHED_EPISODE_BLOCK
+    )
+
+    assert done.returncode == 3
+    assert f"Error: the episode run exited with 3 (a step failed or the run crashed): {CRASH_CAUSE}" in done.stderr.splitlines()
+
+
+def test_a_failing_episode_run_without_a_crashed_report_keeps_the_present_message(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_EPISODE_EXIT="1")
+
+    assert done.returncode == 1
+    assert (
+        "Error: the episode run exited with 1 (a step failed or the run crashed); the clip results are complete"
+        in done.stderr.splitlines()
+    )
+
+
+def test_a_report_that_is_not_crashed_adds_no_cause_to_a_failing_episode_run(tmp_path):
+    block = CRASHED_EPISODE_BLOCK.replace("status: CRASHED", "status: completed with failed clips")
+    done = run_script(tmp_path, "--episode", "episode.mkv", FAKE_EPISODE_EXIT="1", FAKE_EPISODE_BLOCK=block)
+
+    assert done.returncode == 1
+    assert (
+        "Error: the episode run exited with 1 (a step failed or the run crashed); the clip results are complete"
+        in done.stderr.splitlines()
+    )
