@@ -19,6 +19,14 @@ no `separation_model` setting, or `bandit-plus`. "Newest" is by the run folder n
 results, or one with a timestamp not before the earliest of theirs, is never picked, and neither is a run of another model.
 Metrics that run did not record show as `absent`.
 
+Episode pairing: the rows of an episode result are identified by the episode file name of its JSON (`episode`; the
+clip name when it is absent) and the audio length of the extracted track in whole seconds (`audio_seconds`; none when it is
+absent). Results with the same identity are one episode: their seam excerpts stand side by side per seam number (the same
+seam number is the same time, the parts are cut by the same defaults), and a seam that only one model has gets a row for the
+other model that says `missing`. Results of other episodes are never paired. With only one model nothing is added. When the
+given results hold the episode with a non-default model only, `--reuse-from` also adds the newest earlier default-model
+`episode.json` of the same episode (same identity, excerpt files present; same timestamp rule as for the clips).
+
 Standard output is one line: `listening sheet: PATH (N rows)`, or, when nothing was written,
 `no separation part ran, no listening sheet` (no result file given) or `no separation excerpts in the given result files, no
 listening sheet`. With `--reuse-from` a second line follows when a reuse was needed: `reused, not run again: PATH ...`, or
@@ -64,6 +72,8 @@ class Row:
     voice_leakage: float | None
     leakage_floor: float | None
     voice_db: float | None
+    episode: str | None = None  # the identity of an episode row (`episode_identity`); None for a clip row
+    missing: bool = False  # a placeholder: the other model's run has this excerpt, this model's run has not
 
 
 def redact_prefixes(env: Mapping[str, str] | None = None, cwd: str | None = None) -> list[tuple[str, str]]:
@@ -129,7 +139,14 @@ def _clip_rows(folder: Path, model: str, name: str, clip: dict[str, Any]) -> lis
     return rows
 
 
-def _episode_rows(folder: Path, model: str, name: str, clip: dict[str, Any]) -> list[Row]:
+def episode_identity(report: dict[str, Any], name: str, clip: dict[str, Any]) -> str:
+    """What identifies the episode of a result: its file name (the clip name without one) and its audio seconds, if known."""
+    video = report.get("episode")
+    seconds = _number(clip.get("audio_seconds"))
+    return f"{video if isinstance(video, str) and video else name}|{'?' if seconds is None else round(seconds)}"
+
+
+def _episode_rows(folder: Path, model: str, name: str, clip: dict[str, Any], identity: str) -> list[Row]:
     """The seam excerpts that `scripts/bench-separation.sh` cut from the episode's background stem (whole-stem metrics)."""
     metrics = _metrics(clip.get("separation_quality"))
     excerpts = folder / "excerpts"
@@ -138,7 +155,7 @@ def _episode_rows(folder: Path, model: str, name: str, clip: dict[str, Any]) -> 
     for file in found:
         match = _SEAM_FILE.search(file.name)
         if match:
-            rows.append(Row(name, model, f"seam {int(match.group(1))}", file.as_posix(), *metrics))
+            rows.append(Row(name, model, f"seam {int(match.group(1))}", file.as_posix(), *metrics, episode=identity))
     return rows
 
 
@@ -155,8 +172,12 @@ def rows_of(result_file: Path) -> list[Row]:
     if report["mode"] == "separation" and isinstance(human.get("clips"), dict):  # human-reference clips of a separation run: mix and background excerpts too
         clips = {**clips, **human["clips"]}
     model, folder = _model(report), result_file.parent
-    build = _clip_rows if report["mode"] == "separation" else _episode_rows
-    return [row for name, clip in clips.items() if isinstance(clip, dict) for row in build(folder, model, str(name), clip)]
+    if report["mode"] == "separation":
+        return [row for name, clip in clips.items() if isinstance(clip, dict) for row in _clip_rows(folder, model, str(name), clip)]
+    return [
+        row for name, clip in clips.items() if isinstance(clip, dict)
+        for row in _episode_rows(folder, model, str(name), clip, episode_identity(report, str(name), clip))
+    ]
 
 
 @dataclass(frozen=True)
@@ -213,6 +234,74 @@ def plan_reuse(
     return Reuse(best[2], f"reused, not run again: {shown} (newest earlier {DEFAULT_MODEL} clip run by folder timestamp)")
 
 
+def _episode_identities(report: dict[str, Any]) -> set[str]:
+    clips = report.get("clips") if isinstance(report.get("clips"), dict) else {}
+    return {episode_identity(report, str(name), clip) for name, clip in clips.items() if isinstance(clip, dict)}
+
+
+def plan_episode_reuse(
+    results: Iterable[Path], root: Path, env: Mapping[str, str] | None = None, cwd: str | None = None,
+) -> Reuse:
+    """Whether the sheet needs the default model's rows of the same episode from an earlier run, and which file gives them.
+
+    Needed when the results hold an episode run with another model and none with the default model. The pick is the newest
+    `root/<run folder>/episode.json` of the default model by the folder's leading timestamp, from a folder that is not one of
+    the results' and not newer than the earliest of them, for the same episode (`episode_identity`) and with its seam excerpt
+    files on disk. A file that is broken, of another episode or without excerpts is passed over.
+    """
+    files = list(results)
+    reports = [(file, _load(file)) for file in files]
+    episodes = [report for _, report in reports if report and report.get("mode") == "episode"]
+    if not episodes or any(_model(report) == DEFAULT_MODEL for report in episodes):
+        return Reuse(None, None)
+    wanted = set().union(*(_episode_identities(report) for report in episodes))
+    own = {file.parent.resolve() for file in files}
+    stamps = [stamp for file in files if (stamp := _run_stamp(file.parent))]
+    limit = min(stamps) if stamps else None
+    best: tuple[str, str, Path] | None = None
+    for folder in sorted(root.iterdir()) if root.is_dir() else []:
+        stamp = _run_stamp(folder)
+        if stamp is None or folder.resolve() in own or (limit is not None and stamp >= limit):
+            continue
+        candidate = folder / "episode.json"
+        report = _load(candidate)
+        if not report or report.get("mode") != "episode" or _model(report) != DEFAULT_MODEL:
+            continue
+        if not _episode_identities(report) & wanted:
+            continue
+        try:
+            has_excerpts = bool(rows_of(candidate))
+        except ValueError:
+            has_excerpts = False
+        if has_excerpts:
+            best = max(best, (stamp, folder.name, candidate)) if best else (stamp, folder.name, candidate)
+    if best is None:
+        shown = redact(root.as_posix(), env, cwd)
+        return Reuse(None, f"note: no earlier default-model run of the same episode with excerpts under {shown}, so the sheet has no {DEFAULT_MODEL} episode rows")
+    shown = redact(best[2].as_posix(), env, cwd)
+    return Reuse(best[2], f"reused, not run again: {shown} (newest earlier {DEFAULT_MODEL} run of the same episode by folder timestamp)")
+
+
+def add_missing(rows: list[Row]) -> list[Row]:
+    """The rows plus a `missing` placeholder for every episode excerpt that one model has and another has not.
+
+    Only rows of one episode (same identity) are compared, and only when two or more models have rows of it.
+    """
+    models: dict[str, set[str]] = {}
+    have: dict[tuple[str, str, str], set[str]] = {}  # (identity, clip, kind) -> models that have the excerpt
+    for row in rows:
+        if row.episode is not None and not row.missing:
+            models.setdefault(row.episode, set()).add(row.model)
+            have.setdefault((row.episode, row.clip, row.kind), set()).add(row.model)
+    extra = [
+        Row(clip, model, kind, "", None, None, None, episode=identity, missing=True)
+        for (identity, clip, kind), present in have.items()
+        for model in sorted(models[identity] - present)
+        if len(models[identity]) > 1
+    ]
+    return [*rows, *extra]
+
+
 def _kind_key(kind: str) -> tuple[int, int]:
     if kind == "mix":
         return (0, 0)
@@ -226,7 +315,7 @@ def _kind_key(kind: str) -> tuple[int, int]:
 
 def sort_rows(rows: Iterable[Row]) -> list[Row]:
     """By clip, kind (mix, background, seam 1, 2 ..., seam max), then model: models of one excerpt are adjacent."""
-    return sorted(rows, key=lambda row: (row.clip, _kind_key(row.kind), row.model, row.path))
+    return sorted(rows, key=lambda row: (row.clip, _kind_key(row.kind), row.episode or "", row.model, row.path))
 
 
 def _cell(value: str) -> str:
@@ -239,8 +328,10 @@ def _fixed(value: float | None, digits: int) -> str:
 
 def render(
     rows: list[Row], env: Mapping[str, str] | None = None, cwd: str | None = None, reused: Path | None = None,
+    reused_episode: Path | None = None,
 ) -> str:
-    """The markdown of the sheet; every cell is redacted. `reused` is the earlier result file whose rows were added."""
+    """The markdown of the sheet; every cell is redacted. `reused` and `reused_episode` are the earlier result files
+    (the clip run, the episode run) whose rows were added."""
     lines = [
         "# Listening sheet",
         "",
@@ -256,7 +347,9 @@ def render(
         "`voice_leakage` and `leakage_floor` (share of time with speech in the background stem, 0 = none, inside and outside the",
         "cues) and `voice_dB` (voice stem against the mix inside the cues). `absent` = the result file has no value, always for",
         "`mix` rows (the mix is not a stem). `seam` rows of the clips show the metrics of the run in parts, the `seam` rows of an",
-        "episode those of the whole background stem against the episode's own ASR transcript.",
+        "episode those of the whole background stem against the episode's own ASR transcript. When two models have results of the",
+        "same episode, the same seam number is the same time in both: a seam that only one model's run has shows `missing` in the",
+        "excerpt cell of the other model's row (nothing to listen to there).",
         "",
         *(
             [
@@ -267,12 +360,22 @@ def render(
             if reused is not None
             else []
         ),
+        *(
+            [
+                f"The `{DEFAULT_MODEL}` episode rows were not measured in this run: they come from an earlier run of the same episode, `{redact(reused_episode.as_posix(), env, cwd)}`",
+                "(reused, not run again).",
+                "",
+            ]
+            if reused_episode is not None
+            else []
+        ),
         "| " + " | ".join(COLUMNS) + " |",
         "|" + "|".join("---" for _ in COLUMNS) + "|",
     ]
     for row in rows:
+        shown = "missing: this model's run has no such excerpt" if row.missing else f"`{row.path}`"
         cells = (
-            row.clip, row.model, row.kind, f"`{row.path}`", _fixed(row.voice_leakage, 3), _fixed(row.leakage_floor, 3),
+            row.clip, row.model, row.kind, shown, _fixed(row.voice_leakage, 3), _fixed(row.leakage_floor, 3),
             _fixed(row.voice_db, 1),
         )
         lines.append("| " + " | ".join(_cell(redact(cell, env, cwd)) for cell in cells) + " |  |  |  |")
@@ -292,10 +395,13 @@ def claim_path(out_dir: Path, stamp: str) -> Path:
 def write_sheet(
     results: Iterable[Path], out_dir: Path = DEFAULT_OUT_DIR, stamp: str | None = None,
     env: Mapping[str, str] | None = None, cwd: str | None = None, reused: Path | None = None,
+    reused_episode: Path | None = None,
 ) -> tuple[Path | None, int, str, list[str]]:
     """Write the sheet of the result files: (path or None, row count, the one-line state, notes on unusable files).
 
-    `reused` is an earlier result file (`plan_reuse`) whose rows are added to those of the result files.
+    `reused` is an earlier result file (`plan_reuse`) and `reused_episode` an earlier episode result
+    (`plan_episode_reuse`) whose rows are added to those of the result files. The row count is that of the excerpts;
+    the `missing` placeholders are not counted.
     """
     stamp = stamp or date.today().strftime("%Y%m%d")
     files = list(results)
@@ -316,9 +422,15 @@ def write_sheet(
         except ValueError as err:
             notes.append(f"{reused}: {err}")
             reused = None
+    if reused_episode is not None:
+        try:
+            rows.extend(rows_of(reused_episode))
+        except ValueError as err:
+            notes.append(f"{reused_episode}: {err}")
+            reused_episode = None
     out_dir.mkdir(parents=True, exist_ok=True)
     target = claim_path(out_dir, stamp)
-    target.write_text(render(sort_rows(rows), env, cwd, reused), encoding="utf-8")
+    target.write_text(render(sort_rows(add_missing(rows)), env, cwd, reused, reused_episode), encoding="utf-8")
     shown = redact(target.as_posix(), env, cwd)
     return target, len(rows), f"listening sheet: {shown} ({len(rows)} rows)", notes
 
@@ -336,16 +448,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.date is not None and not re.fullmatch(r"\d{8}", args.date):
         parser.error("--date must be YYYYMMDD")
     reuse = plan_reuse(args.results, args.reuse_from) if args.reuse_from is not None else Reuse(None, None)
+    episode_reuse = plan_episode_reuse(args.results, args.reuse_from) if args.reuse_from is not None else Reuse(None, None)
     try:
-        _path, _count, state, notes = write_sheet(args.results, args.out_dir, args.date, reused=reuse.file)
+        _path, _count, state, notes = write_sheet(
+            args.results, args.out_dir, args.date, reused=reuse.file, reused_episode=episode_reuse.file,
+        )
     except OSError as err:
         print(f"error: the listening sheet could not be written: {redact(str(err))}", file=sys.stderr)
         return 1
     for note in notes:
         print(f"note: ignored {redact(note)}", file=sys.stderr)
     print(state)
-    if reuse.line:
-        print(reuse.line)
+    for line in (reuse.line, episode_reuse.line):
+        if line:
+            print(line)
     return 0
 
 

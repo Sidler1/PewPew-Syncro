@@ -168,6 +168,12 @@ unset VIRTUAL_ENV
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 run_dir="benchmarks/results/separation/$stamp"
+# Two runs started in the same second get different folders, so their stems and excerpts never overwrite each other.
+run_number=1
+while [[ -e "$run_dir" ]]; do
+  run_number=$((run_number + 1))
+  run_dir="benchmarks/results/separation/$stamp-$run_number"
+done
 mkdir -p "$run_dir"
 block="$run_dir/report-block.txt"
 

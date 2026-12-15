@@ -102,7 +102,7 @@ def sanitized_path(directory: Path) -> str:
 
 def run_script(
     tmp_path: Path, *args: str, duration: float = 700.0, garbage_stem: bool = False, local_only: tuple[str, ...] = (),
-    **env: str,
+    taken_stamp: str | None = None, **env: str,
 ) -> subprocess.CompletedProcess[str]:
     """Run a copy of the script in a fake repository root; returns the finished process."""
     root = tmp_path / "repo"
@@ -118,6 +118,12 @@ def run_script(
     for name, text in {"uv": FAKE_UV, "pewpew-syncro-bench": FAKE_BENCH, "pewpew-syncro-fetch-clips": FAKE_FETCH}.items():
         (fakes / name).write_text(text, encoding="utf-8")
         (fakes / name).chmod(0o755)
+    if taken_stamp:  # the clock stands still and an earlier run already holds the folder of that second
+        (fakes / "date").write_text(f"#!/usr/bin/env bash\necho {taken_stamp}\n", encoding="utf-8")
+        (fakes / "date").chmod(0o755)
+        earlier = root / "benchmarks" / "results" / "separation" / taken_stamp
+        (earlier / "excerpts").mkdir(parents=True)
+        (earlier / "excerpts" / "episode.background_seam1.wav").write_text("earlier run", encoding="utf-8")
     stem = tmp_path / "fake-stem.wav"
     if garbage_stem:
         stem.write_bytes(b"this is not a wav file")
@@ -304,6 +310,18 @@ def test_with_episode_the_episode_run_has_separate_voice_and_the_same_extra_and_
     assert "step table: separate_voice" in done.stdout
     saved = next(Path(tmp_path / "repo" / "benchmarks" / "results" / "separation").glob("*/report-block.txt"))
     assert "CLIP BLOCK" in saved.read_text(encoding="utf-8") and "EPISODE BLOCK" in saved.read_text(encoding="utf-8")
+
+
+def test_a_run_in_the_same_second_as_an_earlier_one_gets_its_own_folder_and_keeps_the_earlier_excerpts(tmp_path):
+    stamp = "20261231T120000Z"
+    done = run_script(tmp_path, "--episode-only", "--episode", "episode.mkv", taken_stamp=stamp)
+
+    assert done.returncode == 0, done.stderr
+    base = tmp_path / "repo" / "benchmarks" / "results" / "separation"
+    assert sorted(path.name for path in base.iterdir()) == [stamp, f"{stamp}-2"]
+    assert (base / stamp / "excerpts" / "episode.background_seam1.wav").read_text(encoding="utf-8") == "earlier run"
+    assert f"Result JSON: benchmarks/results/separation/{stamp}-2/episode.json" in done.stdout
+    assert (base / f"{stamp}-2" / "excerpts" / "episode.background_seam1.wav").stat().st_size > 0
 
 
 def excerpt_files(tmp_path: Path) -> list[Path]:

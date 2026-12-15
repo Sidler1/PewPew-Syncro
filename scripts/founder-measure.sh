@@ -10,9 +10,10 @@
 # scripts/bench-separation.sh and the existing pewpew-syncro-bench / pewpew-syncro-fetch-* commands. There is no
 # measurement code in this script. It leaves out, and says so, the frozen tuning backlog, the parts on hold and the parts
 # that are done; the Ollama models it pulls are those of the presets the selected parts name.
-#   --episode FILE   the whole episode for separation-episode (and episode-merge-gap-3 and vad-extra-episode, which are on hold). separation-episode
-#                    runs scripts/bench-separation.sh --episode-only --episode FILE: no clip bench, unless separation-clips
-#                    is selected too, which runs once on its own without --episode.
+#   --episode FILE   the whole episode for separation-episode and separation-episode-bandit-v2 (and episode-merge-gap-3 and
+#                    vad-extra-episode, which are on hold). Each runs scripts/bench-separation.sh --episode-only --episode FILE
+#                    (the second with --separation-model bandit-v2-multi --inference-batch-size 1): no clip bench, unless
+#                    separation-clips is selected too, which runs once on its own without --episode.
 #   --dbz FILE       Vegeta-Vs-Goku.mp4, copied to benchmarks/clips/dbz-goku-vs-vegeta/ if it is not there yet (the part
 #                    separation-clips-bandit-v2 needs it: it measures the same six clips as separation-clips, and the built
 #                    clip built-inakura-terraces, which its setup builds with pewpew-syncro-fetch-clips --only)
@@ -43,6 +44,9 @@
 # listening. The summary names it, or says `no separation part ran, no listening sheet`; a helper error is named there and does not
 # fail the script. When this run measured only a non-default separation model on the clips, the newest earlier default-model clip
 # result under benchmarks/results/separation is added to the sheet and named `reused, not run again`; none is a note, not an error.
+# The same holds for the episode: when this run measured the episode with a non-default model only, the newest earlier
+# default-model result of the same episode (same file name and audio length in the JSON, excerpt files present) is added. Where both models
+# have an episode result, their seam excerpts stand side by side per seam; a seam only one model has is listed with the other marked missing.
 # It sets no allocator or other environment tuning. Docs: docs/benchmarks/open-measurements.md, docs/benchmarks/bench.md
 set -uo pipefail
 
@@ -76,11 +80,14 @@ log() { echo "$*" >&2; }
 # command  words split at spaces. A first word pewpew-* or python runs as `uv run [--extra X] ...`, other words run as they
 #        are. {OUT} is the --output file (benchmarks/results/founder-measure/<time>/<mode>.json), {EPISODE} the --episode
 #        file, {DE_SRT} the episode's de.srt and {REPORT} the markdown report file (<mode>.md next to {OUT}), both only for
-#        dub-timing-episode. separation-clips, separation-clips-bandit-v2 and separation-episode are three invocations of
-#        scripts/bench-separation.sh, each with its own status and files: the clips one without --episode, the same
+#        dub-timing-episode. separation-clips, separation-clips-bandit-v2, separation-episode and separation-episode-bandit-v2 are
+#        four invocations of scripts/bench-separation.sh, each with its own status and files: the clips one without --episode, the same
 #        clips with --separation-model bandit-v2-multi --inference-batch-size 1 (the chunk count of BandIt Plus, the lowest memory; stems
 #        equal to ~1e-7; file bench_separation-bandit-v2_<date>.md), the episode one
-#        with --episode-only (no clip bench). cue-events-dbz runs pewpew-syncro-cue-events (CPU only, no ASR, no Ollama): its
+#        with --episode-only (no clip bench), and the same episode run with --separation-model bandit-v2-multi --inference-batch-size 1
+#        (files bench_separation-episode-bandit-v2_<date>.md and .json). The last one does its own whole episode run (ASR included:
+#        the episode run is one bench command, and its stem metrics are judged against the ASR segments of that same run), after
+#        separation-episode; neither depends on the other. cue-events-dbz runs pewpew-syncro-cue-events (CPU only, no ASR, no Ollama): its
 #        stdout is the markdown table itself (no report markers), kept whole as bench_cue-events-dbz_<date>.md; the script
 #        hides the GPUs from it (CUDA_VISIBLE_DEVICES and HIP_VISIBLE_DEVICES empty), and with an empty app extra (cpu) it
 #        adds `--extra cue-events`, the extra that holds fireredvad (the rocm and cuda extras list it already).
@@ -110,6 +117,7 @@ PART_TABLE=(
   "separation-clips|separation|done|-|block|separation|-|scripts/bench-separation.sh"
   "separation-clips-bandit-v2|separation|open|dbz|block|separation-bandit-v2|-|scripts/bench-separation.sh --separation-model bandit-v2-multi --inference-batch-size 1"
   "separation-episode|separation|open|episode|block+json|separation-episode|-|scripts/bench-separation.sh --episode-only --episode {EPISODE}"
+  "separation-episode-bandit-v2|separation|open|episode|block+json|separation-episode-bandit-v2|-|scripts/bench-separation.sh --episode-only --episode {EPISODE} --separation-model bandit-v2-multi --inference-batch-size 1"
   "regression-baseline|regression|done|dbz|block|fast_best|-|pewpew-syncro-bench --preset fast best --output {OUT}"
   "vad-on-off-gpu|backlog|done|dbz|none|-|-|pewpew-syncro-fetch-clips --only priest-of-darkness-fight-1936"
   "vad-on-off-gpu|backlog|done|dbz|block|vad-on|-|pewpew-syncro-bench --preset best --clips dbz-goku-vs-vegeta priest-of-darkness-fight-1936 --output {OUT}"
@@ -727,6 +735,11 @@ else
     log "== Setup (for the part overlord-separation) Bandit v2 multi weights"
     setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
     cue_stem_needed=0 # fetched above, once
+  elif selected separation-episode-bandit-v2 && [[ -z "$(missing_input separation-episode-bandit-v2)" ]]; then
+    # the same fetch, once (the branches above fetch it already when their part runs); a part with no episode file needs none
+    log "== Setup (for the part separation-episode-bandit-v2) Bandit v2 multi weights"
+    setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
+    cue_stem_needed=0 # fetched above, once
   fi
   if [[ "$cue_stem_needed" == 1 ]]; then
     # the stem of the dbz clip is separated by cue-events-dbz itself (one clip, bandit-v2-multi), not by separation-clips-bandit-v2
@@ -948,7 +961,7 @@ run_part() { # run_part ID
         cp "$run_out" "$block_file" # the whole stdout is the markdown table; notes go to stderr
       elif [[ "$id" == dub-timing-episode ]]; then
         cp "${out_file%.json}.md" "$block_file" 2>/dev/null || : >"$block_file" # the report file of --output
-      elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode || "$id" == overlord-separation ]]; then
+      elif [[ "$id" == separation-clips || "$id" == separation-clips-bandit-v2 || "$id" == separation-episode || "$id" == separation-episode-bandit-v2 || "$id" == overlord-separation ]]; then
         # scripts/bench-separation.sh saves its block (the clips, or with --episode-only the episode run) and names it.
         local saved_as
         saved_as="$(sed -n 's/^The block is also saved as //p' "$run_out" | head -n 1)"
