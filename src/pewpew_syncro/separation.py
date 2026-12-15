@@ -312,7 +312,7 @@ class SeparateVoice:
     name = "separate_voice"
 
     def __init__(self, worker_args: Sequence[str] = ()) -> None:
-        """`worker_args` are appended to the worker's command; only the bench sets them (the pipeline never does)."""
+        """`worker_args` are appended to the worker's command; the bench and the web pipeline (for a non-default model) set them."""
         self.worker_args = list(worker_args)
 
     def run(self, context: PipelineContext) -> PipelineContext:
