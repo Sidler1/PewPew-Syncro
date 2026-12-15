@@ -16,11 +16,11 @@ episode those of the whole background stem against the episode's own ASR transcr
 same episode, the same seam number is the same time in both: a seam that only one model's run has shows `missing` in the
 excerpt cell of the other model's row (nothing to listen to there).
 
-| clip or episode | model | kind | excerpt | voice_leakage | leakage_floor | voice_dB | speech audible in background (yes/no) | artefacts 1–5 | seam audible (yes/no) |
-|---|---|---|---|---|---|---|---|---|---|
-| Arifureta S01-E1 EngSub - Prox | bandit-plus | seam 1 | `benchmarks/results/separation/20261215T110218Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam1.wav` | 0.249 | 0.007 | -6.0 |  |  |  |
-| Arifureta S01-E1 EngSub - Prox | bandit-v2-multi | seam 1 | `benchmarks/results/separation/20261215T111332Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam1.wav` | 0.046 | 0.001 | -5.0 |  |  |  |
-| Arifureta S01-E1 EngSub - Prox | bandit-plus | seam 2 | `benchmarks/results/separation/20261215T110218Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam2.wav` | 0.249 | 0.007 | -6.0 |  |  |  |
-| Arifureta S01-E1 EngSub - Prox | bandit-v2-multi | seam 2 | missing: this model's run has no such excerpt | absent | absent | absent |  |  |  |
-| Arifureta S01-E1 EngSub - Prox | bandit-plus | seam 4 | missing: this model's run has no such excerpt | absent | absent | absent |  |  |  |
-| Arifureta S01-E1 EngSub - Prox | bandit-v2-multi | seam 4 | `benchmarks/results/separation/20261215T111332Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam4.wav` | 0.046 | 0.001 | -5.0 |  |  |  |
+| clip or episode                | model           | kind   | excerpt                                                                                                       | voice_leakage | leakage_floor | voice_dB | speech audible in background (yes/no) | artefacts 1–5 | seam audible (yes/no) |
+|--------------------------------|-----------------|--------|---------------------------------------------------------------------------------------------------------------|---------------|---------------|----------|---------------------------------------|---------------|-----------------------|
+| Arifureta S01-E1 EngSub - Prox | bandit-plus     | seam 1 | `benchmarks/results/separation/20261215T110218Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam1.wav` | 0.249         | 0.007         | -6.0     | yes                                   |               |                       |
+| Arifureta S01-E1 EngSub - Prox | bandit-v2-multi | seam 1 | `benchmarks/results/separation/20261215T111332Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam1.wav` | 0.046         | 0.001         | -5.0     | yes                                   |               |                       |
+| Arifureta S01-E1 EngSub - Prox | bandit-plus     | seam 2 | `benchmarks/results/separation/20261215T110218Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam2.wav` | 0.249         | 0.007         | -6.0     | yes (so ziemlich alles)               |               |                       |
+| Arifureta S01-E1 EngSub - Prox | bandit-v2-multi | seam 2 | missing: this model's run has no such excerpt                                                                 | absent        | absent        | absent   |                                       |               |                       |
+| Arifureta S01-E1 EngSub - Prox | bandit-plus     | seam 4 | missing: this model's run has no such excerpt                                                                 | absent        | absent        | absent   |                                       |               |                       |
+| Arifureta S01-E1 EngSub - Prox | bandit-v2-multi | seam 4 | `benchmarks/results/separation/20261215T111332Z/excerpts/Arifureta S01-E1 EngSub - Prox.background_seam4.wav` | 0.046         | 0.001         | -5.0     | no                                    | 1             |                       |
