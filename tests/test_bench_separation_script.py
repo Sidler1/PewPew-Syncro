@@ -205,6 +205,75 @@ def test_an_inference_batch_size_reaches_the_clip_bench_only_when_given(tmp_path
     assert "--inference-batch-size 2" in clip_call and "--clips humanity-balloons-1937" in clip_call
 
 
+def test_an_inference_batch_size_reaches_the_clip_bench_and_the_episode_run_and_is_named_in_the_block(tmp_path):
+    done = run_script(tmp_path, "--inference-batch-size", "1", "--episode", "episode.mkv", "--clips", "humanity-balloons-1937")
+
+    assert done.returncode == 0, done.stderr
+    clip_call, episode_call = calls_of(tmp_path, "bench")
+    assert "--inference-batch-size 1" in clip_call and "--clips humanity-balloons-1937" in clip_call
+    assert "--inference-batch-size 1" in episode_call and "--separate-voice" in episode_call
+    assert "--separation-extra cpu --inference-batch-size 1" in done.stdout  # the "Episode run:" line names it
+
+
+def test_the_equals_form_of_the_inference_batch_size_also_reaches_the_episode_run(tmp_path):
+    done = run_script(tmp_path, "--inference-batch-size=2", "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    clip_call, episode_call = calls_of(tmp_path, "bench")
+    assert "--inference-batch-size=2" in clip_call
+    assert "--inference-batch-size 2" in episode_call
+
+
+def test_with_episode_only_the_model_and_the_batch_size_reach_the_episode_run(tmp_path):
+    done = run_script(
+        tmp_path, "--episode-only", "--episode", "episode.mkv", "--separation-model", "bandit-v2-multi",
+        "--inference-batch-size", "1",
+    )
+
+    assert done.returncode == 0, done.stderr
+    (episode_call,) = calls_of(tmp_path, "bench")  # no clip bench
+    assert "--episode episode.mkv --separate-voice --preset best" in episode_call
+    assert "--separation-model bandit-v2-multi --inference-batch-size 1 --output" in episode_call
+    assert "--separation-extra cpu --separation-model bandit-v2-multi --inference-batch-size 1" in done.stdout
+
+
+def test_with_episode_only_the_equals_forms_and_any_order_reach_the_episode_run(tmp_path):
+    done = run_script(
+        tmp_path, "--inference-batch-size=1", "--episode-only", "--separation-model=bandit-v2-multi", "--episode", "episode.mkv"
+    )
+
+    assert done.returncode == 0, done.stderr
+    (episode_call,) = calls_of(tmp_path, "bench")
+    assert "--separation-model bandit-v2-multi --inference-batch-size 1 --output" in episode_call
+
+
+def test_with_episode_only_and_without_the_options_the_episode_command_is_as_before(tmp_path):
+    done = run_script(tmp_path, "--episode-only", "--episode", "episode.mkv")
+
+    assert done.returncode == 0, done.stderr
+    (episode_call,) = calls_of(tmp_path, "bench")
+    assert "--separation-model" not in episode_call and "--inference-batch-size" not in episode_call
+    assert "--separation-extra cpu --output" in episode_call
+
+
+@pytest.mark.parametrize("flag", ["--separation-model", "--inference-batch-size"])
+def test_an_option_without_a_value_is_refused_before_any_work(tmp_path, flag):
+    done = run_script(tmp_path, "--episode-only", "--episode", "episode.mkv", flag)
+
+    assert done.returncode == 2 and f"{flag} needs" in done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == ""
+
+
+def test_episode_only_still_refuses_other_clip_bench_arguments_next_to_the_two_options(tmp_path):
+    done = run_script(
+        tmp_path, "--episode-only", "--episode", "episode.mkv", "--inference-batch-size", "1", "--clips", "humanity-balloons-1937"
+    )
+
+    assert done.returncode == 2 and "--episode-only runs no clip bench" in done.stderr
+    assert "(got: --clips humanity-balloons-1937)" in done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == ""
+
+
 def test_without_an_inference_batch_size_no_such_option_is_added_anywhere(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv")
 

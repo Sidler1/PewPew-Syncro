@@ -46,6 +46,7 @@ from pewpew_syncro.benchmarks.separation_bench import (
     STEM_TABLE_HEADER,
     STEM_TABLE_NOTE,
     STEMS_DIR,
+    batch_worker_args,
     build_separation_report,
     clear_raw_stems,
     episode_quality,
@@ -512,10 +513,12 @@ def benchmark_episode(
     meter: MeterFactory = vram_meter,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[int, int, str], None] | None = None,
+    inference_batch_size: int | None = None,
 ) -> ClipResult:
     """Run and measure every step of the pipeline on one video; its files are written to `output_dir`.
 
     There are no references, so the reference and hypothesis texts of the result stay empty.
+    With `separate_voice`, `inference_batch_size` is the worker's `--inference-batch-size`; None adds no argument.
     """
     episode_config = dataclasses.replace(config, input_video=video, output_dir=output_dir)
     pipeline = (build_pipeline or default_pipeline)(episode_config)
@@ -525,7 +528,7 @@ def benchmark_episode(
         clear_raw_stems(stems_folder)
         for step in pipeline.steps:
             if isinstance(step, SeparateVoice):
-                step.worker_args += stems_worker_args(stems_folder)
+                step.worker_args += [*batch_worker_args(inference_batch_size), *stems_worker_args(stems_folder)]
     steps: list[StepResult] = []
     measured = [MeasuredStep(step, steps, meter, limit_bytes, clock, clip=video.stem) for step in pipeline.steps]
     context = Pipeline(measured, pipeline.checks, pipeline.detectors).run(PipelineContext(episode_config), progress)
@@ -951,9 +954,15 @@ def build_episode_report(
     backend: dict[str, Any],
     timestamp: datetime,
     system: dict[str, str] | None = None,
+    inference_batch_size: int | None = None,
 ) -> dict[str, Any]:
-    """The report of one preset on one episode; `results` is empty when the episode failed."""
+    """The report of one preset on one episode; `results` is empty when the episode failed.
+
+    `inference_batch_size` (the worker's option) adds the `inference_batch_size` setting; None adds no key.
+    """
     report = build_report(config, limit_gb, [], {}, failed, backend, timestamp, system=system)
+    if inference_batch_size is not None:
+        report["settings"]["inference_batch_size"] = inference_batch_size
     sections = {result.name: episode_section(result) for result in results}
     if config.separate_voice:  # n/a (None) when the worker's figures were unreadable
         for result in results:
@@ -1727,7 +1736,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--inference-batch-size", type=batch_size_value, metavar="N",
-        help="with --separation: chunks the separation model runs at once (less memory, more time; default: the model's config)",
+        help="with --separation, or --episode with --separate-voice: chunks the separation model runs at once "
+        "(less memory, more time; default: the model's config)",
     )
     parser.add_argument("--vram-limit-gb", type=float, default=DEFAULT_VRAM_LIMIT_GB, help="flag steps above this peak VRAM in GiB (default: %(default)s)")
     parser.add_argument("--fail-over-limit", action="store_true", help="exit with 1 when a step is above the VRAM limit or Ollama offloads to the CPU")
@@ -1759,7 +1769,10 @@ def _run(args: argparse.Namespace, runs: list[PresetRun], skipped: dict[str, str
             print(f"{where.preset}: {name}", file=sys.stderr, flush=True)
             try:
                 if args.episode:
-                    result = benchmark_episode(item, run.config, limit_bytes, run.srt_dir, meter=vram_meter, progress=where)
+                    result = benchmark_episode(
+                        item, run.config, limit_bytes, run.srt_dir, meter=vram_meter, progress=where,
+                        inference_batch_size=args.inference_batch_size,
+                    )
                 else:
                     result = benchmark_clip(
                         item, run.config, limit_bytes,
@@ -1910,8 +1923,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--seam-part-seconds and --seam-overlap-seconds need --separation")
     elif (args.separate_voice or args.separation_extra) and not args.episode:
         parser.error("--separate-voice and --separation-extra need --episode (or --separation for --separation-extra)")
-    if args.inference_batch_size is not None and not args.separation:
-        parser.error("--inference-batch-size needs --separation")
+    if args.inference_batch_size is not None and not (args.separation or args.separate_voice):
+        parser.error("--inference-batch-size needs --separation, or --episode with --separate-voice")
     if args.separation_model != DEFAULT_SEPARATION_MODEL and not (args.separation or args.separate_voice):
         parser.error("--separation-model needs --separation, or --episode with --separate-voice")
     if args.episode:
@@ -1992,7 +2005,8 @@ def main(argv: list[str] | None = None) -> int:
     for run in [r for r in runs if r.started] or runs:
         if args.episode:
             report = build_episode_report(
-                args.episode, run.config, args.vram_limit_gb, run.results, run.failed, backend_info(run.config), now, system
+                args.episode, run.config, args.vram_limit_gb, run.results, run.failed, backend_info(run.config), now, system,
+                args.inference_batch_size,
             )
         else:
             report = build_report(
