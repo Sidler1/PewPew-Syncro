@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -68,23 +69,40 @@ def test_the_metadata_has_no_url_no_distribution_data_and_no_copy_of_the_range()
         assert not (ROOT / "clips-dist" / name).exists()
 
 
-def test_the_ranges_are_in_one_committed_file_and_all_open():
+def open_clips_dir(tmp_path: Path) -> Path:
+    """The committed definitions of the four clips with a ranges file of its own in which every value is open (null).
+
+    The committed ranges file holds the founder's real ranges and changes with every measurement, so the tests of the
+    open state never read it.
+    """
+    folder = tmp_path / "open-clips"
+    for name in SCENES:
+        (folder / name).mkdir(parents=True)
+        shutil.copy(CLIPS / name / "metadata.json", folder / name / "metadata.json")
+    ranges = {"episode": None, "release": None, "clips": {name: {"start": None, "end": None, "offset": None} for name in SCENES}}
+    (folder / local_ranges.RANGES_FILE).write_text(json.dumps(ranges), encoding="utf-8")
+    return folder
+
+
+def test_the_ranges_are_in_one_committed_file_with_an_entry_for_each_clip():
+    """Only the shape of the committed file: its values are the founder's and may be open or set."""
     ranges = json.loads((CLIPS / "overlord-ranges.json").read_text(encoding="utf-8"))
-    assert ranges["episode"] is None and ranges["release"] is None
-    assert ranges["clips"] == {name: {"start": None, "end": None, "offset": None} for name in SCENES}
+    assert {"episode", "release", "clips"} <= set(ranges)
+    assert set(ranges["clips"]) == set(SCENES)
+    assert all(set(entry) == {"start", "end", "offset"} for entry in ranges["clips"].values())
     assert git("ls-files", "--error-unmatch", "benchmarks/clips/overlord-ranges.json").returncode == 0
 
 
 @pytest.mark.parametrize("name", SCENES)
-def test_a_clip_with_open_ranges_is_not_set_up_and_says_why(name):
-    reason = local_ranges.unset_reason(CLIPS, meta_of(name), name)
+def test_a_clip_with_open_ranges_is_not_set_up_and_says_why(tmp_path, name):
+    reason = local_ranges.unset_reason(open_clips_dir(tmp_path), meta_of(name), name)
     assert reason == (
         f"range of {name} not set up in benchmarks/clips/overlord-ranges.json: start, end, offset, release not set"
     )
 
 
-def test_the_committed_clips_give_one_skip_line_each_for_the_fetch_command():
-    lines = local_ranges.local_notes(CLIPS)
+def test_the_clips_with_open_ranges_give_one_skip_line_each_for_the_fetch_command(tmp_path):
+    lines = local_ranges.local_notes(open_clips_dir(tmp_path))
     assert [line.split(":")[0] for line in lines] == sorted(SCENES)
     assert all("skipped, range of" in line and "not set up" in line for line in lines)
 
