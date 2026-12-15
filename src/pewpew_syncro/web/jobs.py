@@ -19,7 +19,13 @@ from typing import BinaryIO
 
 from pewpew_syncro import glossary
 from pewpew_syncro.cli import EXPECTED_ERRORS
-from pewpew_syncro.config import DEFAULT_PRESET, PRESETS, Config
+from pewpew_syncro.config import (
+    DEFAULT_PRESET,
+    DEFAULT_SEPARATION_MODEL,
+    PRESETS,
+    SEPARATION_MODELS,
+    Config,
+)
 from pewpew_syncro.library import Library
 from pewpew_syncro.pipeline import Pipeline, default_pipeline
 from pewpew_syncro.separation import SeparateVoiceFailed, check_separation, format_stats
@@ -37,6 +43,15 @@ _STAGING_DIR = "glossaries"
 # A uuid4 hex: job ids (also the job directory names) and glossary upload tokens.
 _HEX_ID = re.compile(r"[0-9a-f]{32}")
 _PATH_FIELDS = ("srt_path", "source_srt_path", "mkv_path", "voice_path", "background_path")
+# Chunks per forward pass of a web job's non-default separation model: the founder's GPU runs used 1
+# (1.30 GiB VRAM); the model's own config would run 8 per pass, a peak never measured.
+WEB_INFERENCE_BATCH_SIZE = 1
+
+
+def web_pipeline(config: Config) -> Pipeline:
+    """`default_pipeline`, with the batch size above for a separation model other than the default one."""
+    lowered = config.separate_voice and config.separation_model != DEFAULT_SEPARATION_MODEL
+    return default_pipeline(config, WEB_INFERENCE_BATCH_SIZE if lowered else None)
 
 
 class JobStatus(StrEnum):
@@ -74,6 +89,8 @@ class Job:
     skip_ranges: list[dict] = field(default_factory=list)
     # Opt-in voice separation: a "separate_voice" step runs last and writes the two stems.
     separate_voice: bool = False
+    # The separation model of the job (one of SEPARATION_MODELS); a stored job without it used the default.
+    separation_model: str = DEFAULT_SEPARATION_MODEL
     voice_path: Path | None = None
     background_path: Path | None = None
     # The separation step's figures, filled when the job is done and the step reported them: the
@@ -98,6 +115,8 @@ class Job:
         if job.id != job_dir.name:
             raise ValueError("The id does not match the directory.")
         job.status = JobStatus(job.status)
+        if job.separation_model not in SEPARATION_MODELS:  # like an unknown status: the job is skipped on load
+            raise ValueError(f"Unknown separation_model '{job.separation_model}'.")
         job.created_at = float(job.created_at)
         # All outputs lie in the job directory, which may have been moved since.
         for key in _PATH_FIELDS:
@@ -144,7 +163,7 @@ class JobQueue:
     def __init__(
         self,
         base_dir: Path = Path("web-jobs"),
-        pipeline_factory: PipelineFactory = default_pipeline,
+        pipeline_factory: PipelineFactory = web_pipeline,
         base_config: Config | None = None,
     ):
         self.base_dir = base_dir
@@ -187,6 +206,7 @@ class JobQueue:
         skip_opening: tuple[float, float] | None = None,
         skip_ending: tuple[float, float] | None = None,
         separate_voice: bool = False,
+        separation_model: str = DEFAULT_SEPARATION_MODEL,
     ) -> Job:
         """Queue a job. ``data`` is copied to the job's input file before the job is queued.
 
@@ -195,10 +215,16 @@ class JobQueue:
         (``base_dir/library.sqlite3``) whose glossary and character register the translation uses.
         ``skip_opening`` and ``skip_ending`` are manual ranges that replace detected ones.
         ``separate_voice`` adds the voice separation step; its environment is checked here, so a missing
-        one raises SeparationError (with the install command) before the job exists.
+        one raises SeparationError (with the install command) before the job exists. ``separation_model``
+        (one of SEPARATION_MODELS) is the model of that step; it is stored with the job either way, and
+        its weights are checked here when ``separate_voice`` is on.
         """
         if preset not in PRESETS:
             raise ValueError(f"Unknown preset '{preset}'; choose one of: {', '.join(PRESETS)}.")
+        if separation_model not in SEPARATION_MODELS:
+            raise ValueError(
+                f"Unknown separation_model '{separation_model}'; choose one of: {', '.join(SEPARATION_MODELS)}."
+            )
         if series_id is not None and all(
             series["id"] != series_id for series in Library(self.base_dir / LIBRARY_NAME).list_series()
         ):
@@ -214,7 +240,7 @@ class JobQueue:
             if not _HEX_ID.fullmatch(glossary_token) or not staged.is_file():
                 raise ValueError("Unknown glossary upload; upload the glossary again.")
         if separate_voice:
-            check_separation(replace(self._base_config, separate_voice=True))
+            check_separation(replace(self._base_config, separate_voice=True, separation_model=separation_model))
         job = Job(
             id=uuid.uuid4().hex,
             filename=name,
@@ -225,6 +251,7 @@ class JobQueue:
             skip_opening=skip_opening,
             skip_ending=skip_ending,
             separate_voice=separate_voice,
+            separation_model=separation_model,
             created_at=time.time(),
         )
         job_dir = self._job_dir(job.id)
@@ -369,6 +396,7 @@ class JobQueue:
             # The model settings of the base config were resolved for its own preset; take the job's.
             preset=job.preset,
             separate_voice=job.separate_voice,
+            separation_model=job.separation_model,
             asr_model=None,
             asr_num_beams=None,
             asr_batch_size=None,

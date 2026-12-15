@@ -90,7 +90,7 @@ class Pipeline:
         return context
 
 
-def default_pipeline(config: Config) -> Pipeline:
+def default_pipeline(config: Config, inference_batch_size: int | None = None) -> Pipeline:
     """Extract audio, transcribe, write the transcript, translate, write the .srt and mux it into an .mkv.
 
     With a series, name and term suggestions are collected right after the translation, while the model is
@@ -99,6 +99,7 @@ def default_pipeline(config: Config) -> Pipeline:
     With `separate_voice`, the voice and background stems follow as the last steps (the background is
     remuxed into the .mkv as an extra track), and the check that the
     separation is installed runs before everything else; ASR and VAD still use the original mix.
+    `inference_batch_size` is passed to the separation worker; unset, the worker gets no such argument.
     """
     suggest = config.series_id is not None
     steps: list[Step] = [ExtractAudio(), Transcribe(), WriteSourceSrt(), Translate(keep_loaded=suggest)]
@@ -112,6 +113,7 @@ def default_pipeline(config: Config) -> Pipeline:
         partial(free_ollama_vram, config.ollama_host, config.translation_model),
     ]
     if config.separate_voice:
-        steps += [SeparateVoice(), AddBackgroundTrack()]
+        worker_args = [] if inference_batch_size is None else ["--inference-batch-size", str(inference_batch_size)]
+        steps += [SeparateVoice(worker_args), AddBackgroundTrack()]
         checks.insert(1, partial(check_separation, config))
     return Pipeline(steps, detectors=[detect_chapters, detect_recurring], checks=checks)
