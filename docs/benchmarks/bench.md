@@ -155,7 +155,7 @@ The model options, `--preset`, `--no-vad`, one value each of the four `--vad-*` 
 
 #### Episode separation metrics
 
-With `--separate-voice` the report also scores the stems with the same five metrics as the [clip bench](#separation-quality) (definitions in [metrics.md](metrics.md#separation-quality)), after the pipeline has finished, on the CPU and outside the measured steps. The block has a table headed `separation quality (cues: own ASR transcript, not a reference; dB values: -120 = floor)` with the columns `clip`, `cues`, `cue s`, `voice_leakage`, `leakage_floor`, `rms_ratio_db`, `voice_rms_in_cues_db` and `music_effects_loss_db`. The JSON has the same values as `clips.<name>.separation_quality` and `total.separation_quality`; the keys are `cues_label`, `vad_note`, `not_computed`, `audio_seconds`, `cues`, `cue_seconds` and the five metrics. Without `--separate-voice` none of this is added.
+With `--separate-voice` the report also scores the stems with the same five metrics as the [clip bench](#separation-quality) (definitions in [metrics.md](metrics.md#separation-quality)), after the pipeline has finished, on the CPU and outside the measured steps. The block has a table headed `separation quality (cues: own ASR transcript, not a reference; dB values: -120 = floor)` with the columns `clip`, `cues`, `cue s`, `voice_leakage`, `leakage_floor`, `rms_ratio_db`, `voice_rms_in_cues_db` and `music_effects_loss_db`, followed by the four columns of the [two split losses](#the-two-split-losses), named by their keys. The JSON has the same values as `clips.<name>.separation_quality` and `total.separation_quality`; the keys are `cues_label`, `vad_note`, `not_computed`, `audio_seconds`, `cues`, `cue_seconds`, the five metrics and the four split-loss keys (`null` when not computed). Without `--separate-voice` none of this is added.
 
 | JSON field | Meaning here |
 | --- | --- |
@@ -164,6 +164,7 @@ With `--separate-voice` the report also scores the stems with the same five metr
 | `rms_ratio_db` | RMS of the background relative to the mix inside the cues; clearly below 0 is better |
 | `voice_rms_in_cues_db` | RMS of the voice stem relative to the mix inside the cues; about 0 means the voice stem holds nearly everything there, towards -120 means it is near silent |
 | `music_effects_loss_db` | Energy of mix minus background relative to the mix outside the cues; -120 is the floor (nothing lost) |
+| `loss_speech_free_db`, `loss_speech_free_seconds`, `loss_speech_db`, `loss_speech_seconds` | The same loss split by the speech Silero finds on the original mix, each side with its seconds; `null` under 1 s of that side ([The two split losses](#the-two-split-losses)) |
 
 **The cues are the pipeline's own ASR transcript, not a reference.** An episode has no `ja.srt`: the cues are the merged segments the ASR step produced in the same run. They are not checked against the dialogue. A line the transcript misses is outside the cues, and a hallucinated line is inside them. The block and the JSON say so in `cues_label`.
 
@@ -329,6 +330,8 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `mix_speech_in_cues` | `mix_speech` | The same judge and settings as `voice_leakage` on the original mix instead of the background stem: the speech Silero hears in the cues before any separation, so the most leakage there could be. Per clip, the same for every model; also in the `separation_quality` of an episode run with `--separate-voice`. `null` (`n/a`) when the cues hold no time |
 | `rms_ratio_db` | `RMS in cues dB` | RMS of the background relative to the mix inside the cues |
 | `music_effects_loss_db` | `loss out of cues dB` | Energy of mix minus background relative to the mix outside the cues; -120 is the floor (nothing lost) |
+| `loss_speech_free_db`, `loss_speech_free_seconds` | `loss out of cues, speech-free dB`, `speech-free s` | The same loss as `loss out of cues dB`, over the out-of-cue time in which Silero finds **no** speech on the original mix, and the seconds of that time. `null` (`n/a`) under 1 s of that time; the seconds are shown anyway. See [The two split losses](#the-two-split-losses) |
+| `loss_speech_db`, `loss_speech_seconds` | `loss out of cues, speech dB`, `speech s` | The same loss over the out-of-cue time in which Silero finds speech on the original mix, and the seconds of that time. `null` (`n/a`) under 1 s of that time; the seconds are shown anyway |
 | `leakage_floor` | `leak_floor` | Share of the time outside the cues in which Silero finds speech in the same background stem, 0 to 1: the judge's false alarms |
 | `voice_rms_in_cues_db` | `voice_dB` | RMS of the voice stem relative to the mix inside the cues in dB (20 log10 of the amplitude ratio) |
 | `stems` | second table `per stem` | Per stem (`background`, `music`, `effects`) the `rms_in_cues_db` (the stem's RMS relative to the mix inside the cues) and the `leakage` (the same judge on that stem). `background` is music plus effects and repeats `rms_ratio_db` and `voice_leakage`; `music` and `effects` are the raw stems the model returned before they are added. A stem that was not written (an older run, a model without separate stems, an unreadable file) has the string `absent` for both values. The TOTAL row is the mean over the clips that have the stem. Also in the `separation_quality` of an episode run with `--separate-voice` (`stems` is `null` there when the metrics were not computed) |
@@ -339,6 +342,17 @@ Each clip is scored with the [separation metrics](metrics.md#separation-quality)
 | `si_sdr_voice_db` | `SI-SDR voice dB` | Scale-invariant SDR of the voice stem against the true speech, see [Reference-based values](#reference-based-values); `null` (`n/a`) without references |
 | `si_sdr_background_db` | `SI-SDR bg dB` | The same for the background stem against the true background; `null` (`n/a`) without references |
 | `speech_in_background_db` | `speech in bg dB` | Speech left in the background stem, relative to the true speech; `null` (`n/a`) without references |
+
+#### The two split losses
+
+`loss out of cues dB` is one number for all the time outside the cues. The two split losses divide that time by where Silero hears speech on the **original mix**, and show each part with its seconds. Full definition: [metrics.md](metrics.md#separation-quality).
+
+- **Judge and seconds.** The judge is Silero on the original mix, run once per clip (once per episode) and shared with `mix_speech`. Out-of-cue time inside its speech spans is the speech side, the rest the speech-free side; the two `s` columns add up to the out-of-cue time.
+- **Minimum and `n/a`.** A side needs at least 1 s for a dB value; below that the value is `null` in the JSON and `n/a` in the table, and its seconds stay.
+- **TOTAL.** Per side, the mean over the clips that have a value for that side (`n/a` clips are left out) and the sum of the seconds of those same clips; with no such clip the value is `n/a` and the seconds 0.00. The table has a note line with this rule. A report of an older run without the keys shows `n/a` in all four columns.
+- **Where.** Four columns after `peak RSS GiB` (before the reference-based columns, if any), in the clip table, the `HUMAN TOTAL` section of [human-reference clips](#human-reference-clips-in-the-separation-bench) and the JSON of every clip, `total` and `human_reference`; dB with one decimal, seconds with two. In an episode run with `--separate-voice` the four JSON keys are also in `separation_quality`, and the [episode table](#episode-separation-metrics) has them as columns named by the keys (one decimal).
+- **The overall value stays.** `music_effects_loss_db` (`loss out of cues dB`) keeps its definition and its value, and so do all other columns and keys; it is not the mean of the two split values.
+- **Limit.** Silero does not hear shouts and may miss voices under music, so speech-free time can still contain voice that no cue covers: a loss there is not proof of a pure music and effects loss. The loss in speech time can include music and effects under the voice. The split does not say which model is better and gives no default.
 
 #### Reference-based values
 
