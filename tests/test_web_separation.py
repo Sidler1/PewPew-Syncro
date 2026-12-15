@@ -379,3 +379,176 @@ def test_the_check_before_any_step_still_fails_the_job(make_queue, separation_re
 
     assert (failed.status, failed.error) == (JobStatus.FAILED, "Voice separation is not installed.")
     assert (failed.srt_path, failed.mkv_path, failed.separation_error) == (None, None, None)
+
+
+# --- the separation model of a job ------------------------------------------------------------------------------------
+
+FETCH_V2 = "uv run pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation"
+
+
+@pytest.fixture
+def v2_weights_missing(monkeypatch, tmp_path):
+    """The real check: the environment is there, the Bandit v2 weights are not (an empty cache)."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(separation, "has_separation_env", lambda: True)
+
+
+def test_a_chosen_model_is_stored_in_the_json_and_checked_and_passed_to_the_pipeline(make_queue, monkeypatch):
+    checked, seen = [], []
+    monkeypatch.setattr(jobs_module, "check_separation", lambda config: checked.append(config.separation_model))
+
+    def factory(config):
+        seen.append(config.separation_model)
+        return Pipeline([Plain()])
+
+    jobs = make_queue(factory)
+
+    done = jobs.wait(
+        jobs.submit("clip.mp4", "ja", "de", separate_voice=True, separation_model="bandit-v2-multi").id, TIMEOUT
+    )
+
+    assert done.separation_model == "bandit-v2-multi"
+    assert done.to_dict()["separation_model"] == "bandit-v2-multi"
+    stored = json.loads((jobs.base_dir / done.id / STATE_NAME).read_text(encoding="utf-8"))
+    assert stored["separation_model"] == "bandit-v2-multi"
+    assert checked == ["bandit-v2-multi"] and seen == ["bandit-v2-multi"]
+
+
+def test_a_job_without_the_model_uses_bandit_plus(make_queue, separation_ready):
+    seen = []
+
+    def factory(config):
+        seen.append(config.separation_model)
+        return Pipeline([Plain()])
+
+    jobs = make_queue(factory)
+
+    done = jobs.wait(jobs.submit("clip.mp4", "ja", "de", separate_voice=True).id, TIMEOUT)
+
+    assert done.to_dict()["separation_model"] == "bandit-plus" and seen == ["bandit-plus"]
+
+
+def test_the_chosen_model_survives_a_new_queue_on_the_same_directory(make_queue, separation_ready):
+    jobs = make_queue(lambda config: Pipeline([Plain()]))
+    done = jobs.wait(jobs.submit("clip.mp4", "ja", "de", separation_model="bandit-v2-multi").id, TIMEOUT)
+    jobs.close()
+
+    assert make_queue(lambda config: Pipeline([Plain()])).get(done.id).separation_model == "bandit-v2-multi"
+
+
+def test_a_stored_job_without_the_model_loads_as_bandit_plus(make_queue):
+    jobs = make_queue(lambda config: Pipeline([Plain()]))
+    done = jobs.wait(jobs.submit("clip.mp4", "ja", "de").id, TIMEOUT)
+    jobs.close()
+    state = jobs.base_dir / done.id / STATE_NAME
+    old = json.loads(state.read_text(encoding="utf-8"))
+    del old["separation_model"]  # saved before the model could be chosen
+    state.write_text(json.dumps(old), encoding="utf-8")
+
+    restored = make_queue(lambda config: Pipeline([Plain()])).get(done.id)
+
+    assert restored.separation_model == "bandit-plus"
+    assert restored.to_dict()["separation_model"] == "bandit-plus"
+
+
+def test_a_stored_job_with_an_unknown_model_is_skipped_like_one_with_an_unknown_status(make_queue, caplog):
+    jobs = make_queue(lambda config: Pipeline([Plain()]))
+    done = jobs.wait(jobs.submit("clip.mp4", "ja", "de").id, TIMEOUT)
+    jobs.close()
+    state = jobs.base_dir / done.id / STATE_NAME
+    old = json.loads(state.read_text(encoding="utf-8"))
+    old["separation_model"] = "demucs"
+    state.write_text(json.dumps(old), encoding="utf-8")
+
+    restored = make_queue(lambda config: Pipeline([Plain()]))
+
+    assert restored.get(done.id) is None
+    assert "Unknown separation_model 'demucs'" in caplog.text
+
+
+@pytest.mark.parametrize("separate", ["", "&separate_voice=true"], ids=["separation off", "separation on"])
+def test_the_api_refuses_an_unknown_model_with_the_allowed_values_and_creates_no_job(
+    make_queue, separation_ready, separate
+):
+    built = []
+    jobs = make_queue(lambda config: built.append(config) or Pipeline([Plain()]))
+    server, url = serve(jobs)
+    try:
+        status, body = post_job(url, f"{separate}&separation_model=demucs")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert status == 400
+    assert "separation_model" in body["error"] and "bandit-plus, bandit-v2-multi" in body["error"]
+    assert jobs.list() == [] and built == [] and not any(path.is_dir() for path in jobs.base_dir.glob("*"))
+
+
+def test_the_queue_refuses_an_unknown_model_and_creates_no_job(make_queue, separation_ready):
+    jobs = make_queue(lambda config: Pipeline([Plain()]))
+
+    with pytest.raises(ValueError, match="bandit-plus, bandit-v2-multi"):
+        jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"), separation_model="demucs")
+
+    assert jobs.list() == [] and list(jobs.base_dir.glob("*")) == []
+
+
+def test_the_api_takes_the_model_and_defaults_to_bandit_plus(make_queue, separation_ready):
+    jobs = make_queue(lambda config: Pipeline([Plain()]))
+    server, url = serve(jobs)
+    try:
+        default = post_job(url)
+        plus = post_job(url, "&separate_voice=true&separation_model=bandit-plus")
+        v2 = post_job(url, "&separate_voice=true&separation_model=bandit-v2-multi")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert [(status, body["separation_model"]) for status, body in (default, plus, v2)] == [
+        (201, "bandit-plus"), (201, "bandit-plus"), (201, "bandit-v2-multi"),
+    ]
+
+
+def test_missing_v2_weights_fail_job_creation_with_the_fetch_command_and_start_nothing(
+    make_queue, v2_weights_missing
+):
+    built = []
+    jobs = make_queue(lambda config: built.append(config) or Pipeline([Plain()]), Config(input_video=Path()))
+    server, url = serve(jobs)
+    try:
+        status, body = post_job(url, "&separate_voice=true&separation_model=bandit-v2-multi")
+    finally:
+        server.shutdown()
+        server.server_close()
+    with pytest.raises(SeparationError) as raised:
+        jobs.submit("clip.mp4", "ja", "de", io.BytesIO(b"video"), separate_voice=True, separation_model="bandit-v2-multi")
+
+    assert status == 409 and f"`{FETCH_V2}`" in body["error"]
+    assert f"`{FETCH_V2}`" in str(raised.value)
+    assert jobs.list() == [] and built == [] and not any(path.is_dir() for path in jobs.base_dir.glob("*"))
+
+
+def test_missing_v2_weights_do_not_matter_with_separation_off(make_queue, v2_weights_missing):
+    jobs = make_queue(lambda config: Pipeline([Plain()]))
+
+    done = jobs.wait(jobs.submit("clip.mp4", "ja", "de", separation_model="bandit-v2-multi").id, TIMEOUT)
+
+    assert done.status == JobStatus.DONE and done.separation_model == "bandit-v2-multi"
+
+
+def test_the_default_factory_builds_the_pipeline_with_batch_size_one_for_bandit_v2_only(
+    tmp_path, monkeypatch, separation_ready
+):
+    built = []
+    monkeypatch.setattr(
+        jobs_module, "default_pipeline",
+        lambda config, batch_size=None: built.append((config.separation_model, batch_size)) or Pipeline([Plain()]),
+    )
+    jobs = JobQueue(tmp_path / "jobs")
+    try:
+        for model, separate in (("bandit-v2-multi", True), ("bandit-plus", True), ("bandit-v2-multi", False)):
+            jobs.wait(jobs.submit("clip.mp4", "ja", "de", separate_voice=separate, separation_model=model).id, TIMEOUT)
+    finally:
+        jobs.close()
+
+    assert built == [("bandit-v2-multi", 1), ("bandit-plus", None), ("bandit-v2-multi", None)]

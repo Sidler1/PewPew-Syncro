@@ -584,6 +584,47 @@ def test_the_pipeline_checks_the_chosen_model_before_the_asr_model():
     assert isinstance(default_pipeline(config), Pipeline)
 
 
+def separation_step(pipeline):
+    return next(step for step in pipeline.steps if step.name == "separate_voice")
+
+
+def test_the_web_pipeline_runs_bandit_v2_with_one_chunk_per_forward_pass(worker_env, monkeypatch, tmp_path):
+    from pewpew_syncro.web.jobs import web_pipeline
+
+    v2_cache(monkeypatch, tmp_path)
+    config = make_config(tmp_path, separation_extra="rocm", separation_model=V2_MODEL, separate_voice=True)
+
+    separation_step(web_pipeline(config)).run(PipelineContext(config))
+
+    call = calls_of(worker_env)[0]
+    assert call[call.index("--inference-batch-size") + 1] == "1"
+    assert call[call.index("--separation-model") + 1] == "bandit-v2-multi"
+
+
+def test_the_web_pipeline_gives_the_bandit_plus_worker_the_arguments_it_always_had(worker_env, monkeypatch, tmp_path):
+    from pewpew_syncro.web.jobs import web_pipeline
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(separation, "ensure_models", lambda: tmp_path / "plus")
+    config = make_config(tmp_path, separation_extra="rocm", separate_voice=True)
+
+    separation_step(web_pipeline(config)).run(PipelineContext(config))
+
+    call = calls_of(worker_env)[0]
+    assert "--inference-batch-size" not in call and "--separation-model" not in call
+
+
+def test_the_default_pipeline_adds_no_batch_size_for_either_model(worker_env, monkeypatch, tmp_path):
+    from pewpew_syncro.pipeline import default_pipeline
+
+    v2_cache(monkeypatch, tmp_path)
+    config = make_config(tmp_path, separation_extra="rocm", separation_model=V2_MODEL, separate_voice=True)
+
+    separation_step(default_pipeline(config)).run(PipelineContext(config))  # as the CLI builds it
+
+    assert "--inference-batch-size" not in calls_of(worker_env)[0]
+
+
 # --- the fetch command ------------------------------------------------------------------------------------------------------
 
 
