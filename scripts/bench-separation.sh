@@ -30,6 +30,43 @@ fail() {
   exit 2
 }
 
+# The same function is in scripts/founder-measure.sh; a test keeps the two copies identical.
+# crash_cause FILE... : the cause of the first crashed bench report in the files, as one line, or nothing. That is the
+# "CRASH in ..." text of the report plus the last exception line of its trace: a line that starts with an optionally dotted
+# name ending in Error or Exception, followed by a colon or nothing. Only lines of that one report count (from the start
+# marker to the end marker); a report without such a line gives the CRASH text alone. Plain bash, no tool of the PATH.
+crash_cause() {
+  local file line text="" exc="" in=0 crashed=0 re='^([A-Za-z_][A-Za-z0-9_.]*)?(Error|Exception)(:|$)'
+  for file in "$@"; do
+    [[ -f "$file" && -r "$file" ]] || continue
+    in=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line%$'\r'}"
+      if [[ "$line" == "===== PEWPEW BENCH REPORT =====" ]]; then
+        in=1 crashed=0 text="" exc=""
+      elif [[ "$in" == 1 && "$line" == "===== END REPORT =====" ]]; then
+        [[ "$crashed" == 1 ]] && break
+        in=0
+      elif [[ "$in" == 1 ]]; then
+        if [[ "$line" == "status: CRASHED" ]]; then
+          crashed=1
+        elif [[ "$line" == "CRASH in "* && -z "$text" ]]; then
+          text="$line" exc="" # an exception line before the CRASH line is not part of its trace
+        elif [[ "$line" =~ $re ]]; then
+          exc="$line"
+        fi
+      fi
+    done <"$file"
+    [[ "$in" == 1 && "$crashed" == 1 ]] && break # a crashed report that ends without its end marker still counts
+    in=0 crashed=0 text="" exc=""
+  done
+  [[ "$crashed" == 1 ]] || return 0
+  text="${text%"; results above are partial."}"
+  [[ "${#text}" -le 120 ]] || text="${text:0:117}..." # the exception name must stay visible after the final length cut
+  printf '%s%s%s\n' "$text" "${text:+${exc:+: }}" "$exc"
+  return 0
+}
+
 [[ -f pyproject.toml && -f scripts/bench-separation.sh ]] || fail "run this script in the repository root: scripts/bench-separation.sh"
 
 # --episode FILE and --episode-only are the script's own options; everything else goes to the clip bench.
@@ -171,6 +208,7 @@ fi
 # The optional episode run: the whole pipeline with the voice separation on one video, its block appended to $block.
 episode_status=0
 episode_error=""
+episode_cause=""
 excerpts=()
 excerpt_notes=()
 excerpt_failed=0
@@ -191,6 +229,8 @@ if [[ -n "$episode" ]]; then
   } >>"$block"
   if [[ "$episode_status" -ne 0 ]]; then
     episode_error="the episode run exited with $episode_status (a step failed or the run crashed)"
+    episode_cause="$(crash_cause "$episode_block")" # the CRASH text and the exception of a crashed report, else nothing
+    [[ -z "$episode_cause" ]] || episode_error="$episode_error: ${episode_cause:0:300}"
     [[ "$episode_only" == 1 ]] || episode_error="$episode_error; the clip results are complete"
   fi
 

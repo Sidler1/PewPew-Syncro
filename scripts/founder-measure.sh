@@ -453,13 +453,56 @@ run_status=0
 run_error=""
 run_out=""
 run_err=""
-error_line() { # error_line STATUS ERRFILE OUTFILE : the last error line of a failed command, redacted, at most 300 chars
+# crash_cause FILE... : the cause of the first crashed bench report in the files, as one line, or nothing. That is the
+# "CRASH in ..." text of the report plus the last exception line of its trace: a line that starts with an optionally dotted
+# name ending in Error or Exception, followed by a colon or nothing. Only lines of that one report count (from the start
+# marker to the end marker); a report without such a line gives the CRASH text alone. Plain bash, no tool of the PATH.
+crash_cause() {
+  local file line text="" exc="" in=0 crashed=0 re='^([A-Za-z_][A-Za-z0-9_.]*)?(Error|Exception)(:|$)'
+  for file in "$@"; do
+    [[ -f "$file" && -r "$file" ]] || continue
+    in=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line%$'\r'}"
+      if [[ "$line" == "===== PEWPEW BENCH REPORT =====" ]]; then
+        in=1 crashed=0 text="" exc=""
+      elif [[ "$in" == 1 && "$line" == "===== END REPORT =====" ]]; then
+        [[ "$crashed" == 1 ]] && break
+        in=0
+      elif [[ "$in" == 1 ]]; then
+        if [[ "$line" == "status: CRASHED" ]]; then
+          crashed=1
+        elif [[ "$line" == "CRASH in "* && -z "$text" ]]; then
+          text="$line" exc="" # an exception line before the CRASH line is not part of its trace
+        elif [[ "$line" =~ $re ]]; then
+          exc="$line"
+        fi
+      fi
+    done <"$file"
+    [[ "$in" == 1 && "$crashed" == 1 ]] && break # a crashed report that ends without its end marker still counts
+    in=0 crashed=0 text="" exc=""
+  done
+  [[ "$crashed" == 1 ]] || return 0
+  text="${text%"; results above are partial."}"
+  [[ "${#text}" -le 120 ]] || text="${text:0:117}..." # the exception name must stay visible after the final length cut
+  printf '%s%s%s\n' "$text" "${text:+${exc:+: }}" "$exc"
+  return 0
+}
+no_progress() { grep -Ev 'peak RSS after|^== ' "$1" 2>/dev/null; } # a file without its progress lines (never an error)
+error_line() { # error_line STATUS ERRFILE OUTFILE : the error line of a failed command, redacted, at most 300 chars
   local line=""
-  line="$(grep -E '^([A-Za-z_.]*(Error|Exception)|Error):' "$2" 2>/dev/null | tail -n 1)"
-  [[ -n "$line" ]] || line="$(grep -i 'error\|exited\|failed\|not found' "$2" 2>/dev/null | tail -n 1)"
-  [[ -n "$line" ]] || line="$(grep -v '^[[:space:]]*$' "$2" 2>/dev/null | tail -n 1)"
-  [[ -n "$line" ]] || line="$(grep -v '^[[:space:]]*$' "$3" 2>/dev/null | tail -n 1)"
-  [[ -n "$line" ]] || line="exit status $1"
+  line="$(crash_cause "$3" "$2")" # a crashed bench report comes first: its CRASH text and the exception of its trace
+  [[ -n "$line" ]] || line="$(no_progress "$2" | grep -E '^([A-Za-z_][A-Za-z0-9_.]*)?(Error|Exception):' | tail -n 1)"
+  [[ -n "$line" ]] || line="$(no_progress "$2" | grep -i 'error\|exited\|failed\|not found' | tail -n 1)"
+  [[ -n "$line" ]] || line="$(no_progress "$2" | grep -v '^[[:space:]]*$' | tail -n 1)"
+  [[ -n "$line" ]] || line="$(no_progress "$3" | grep -v '^[[:space:]]*$' | tail -n 1)"
+  if [[ -z "$line" ]]; then
+    if [[ -n "$(cat "$2" "$3" 2>/dev/null | grep -v '^[[:space:]]*$' | head -n 1)" ]]; then
+      line="no error line found" # the output holds progress lines only
+    else
+      line="exit status $1"
+    fi
+  fi
   printf '%s' "$line" | sed -f "$redact_script" | cut -c1-300
 }
 run_command() { # run_command NAME WORD... : runs one command, logs in $out_dir, sets run_status, run_error, run_out, run_err
