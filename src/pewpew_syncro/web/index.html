@@ -112,6 +112,12 @@
       <label class="check" title="Writes the voice and the background of the audio track as two WAV files. Needs the separation environment; if it is missing, the upload is refused with the install command.">
         <input type="checkbox" id="separate-voice"> Separate voice (optional)
       </label>
+      <label>Separation model
+        <select id="separation-model" disabled>
+          <option value="bandit-plus" selected>BandIt Plus (default)</option>
+          <option value="bandit-v2-multi">Bandit v2 multi (less voice left, experimental)</option>
+        </select>
+      </label>
     </details>
     <button type="submit" id="submit">Upload</button>
   </form>
@@ -185,6 +191,10 @@ function show(text) {
 
 const PRESET_LABELS = { fast: "Fast", best: "Best quality" };
 const presetLabel = (name) => PRESET_LABELS[name] || name;
+
+// A job saved before the model could be chosen has no separation_model and used BandIt Plus.
+const MODEL_LABELS = { "bandit-plus": "BandIt Plus", "bandit-v2-multi": "Bandit v2 multi" };
+const modelLabel = (name) => MODEL_LABELS[name || "bandit-plus"] || name;
 
 async function loadConfig() {
   const config = await (await fetch("/api/config")).json();
@@ -284,7 +294,7 @@ function jobCard(job) {
   const meta = element("div", "meta");
   const ranges = skipped(job);
   meta.append(element("span", "",
-    `${job.source_lang} → ${job.target_lang} · ${presetLabel(job.preset)}${job.separate_voice ? " + voice separation" : ""}` +
+    `${job.source_lang} → ${job.target_lang} · ${presetLabel(job.preset)}${job.separate_voice ? ` + voice separation (${modelLabel(job.separation_model)})` : ""}` +
     (ranges ? ` · skipped ${ranges}` : "")));
   if (job.status === "done" || job.status === "failed") meta.append(button("Delete", () => deleteJob(job)));
   const lane = element("div", "lane");
@@ -338,9 +348,15 @@ async function deleteJob(job) {
   await poll();
 }
 
+// The model can only be chosen while voice separation is ticked.
+function syncSeparationModel() {
+  $("separation-model").disabled = !$("separate-voice").checked;
+}
+
 function finish(message) {
   $("bar").hidden = true;
   $("submit").disabled = false;
+  syncSeparationModel();
   show(message);
 }
 
@@ -365,6 +381,7 @@ function uploadVideo(file, glossaryToken, ranges) {
     preset: $("preset").value, separate_voice: String($("separate-voice").checked),
   });
   for (const [kind, range] of Object.entries(ranges)) if (range) query.set(kind, range);
+  if ($("separate-voice").checked) query.set("separation_model", $("separation-model").value);
   if ($("job-series").value) query.set("series", $("job-series").value);
   if (glossaryToken) query.set("glossary", glossaryToken);
   const xhr = new XMLHttpRequest();
@@ -426,6 +443,12 @@ $("drop").addEventListener("drop", (event) => {
   chooseVideo(event.dataTransfer.files);
 });
 $("file").addEventListener("change", showChosenVideo);
+$("separate-voice").addEventListener("change", syncSeparationModel);
+// The reset event fires before the controls are reset, so the state is read once it is done.
+$("upload").addEventListener("reset", () => setTimeout(syncSeparationModel));
+// Browsers restore form state on load and when the page comes back from the history.
+window.addEventListener("pageshow", syncSeparationModel);
+syncSeparationModel();
 
 $("upload").addEventListener("submit", async (event) => {
   event.preventDefault();
