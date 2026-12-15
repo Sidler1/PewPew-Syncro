@@ -1,0 +1,601 @@
+{
+  "timestamp": "2026-12-15T11:13:33+00:00",
+  "settings": {
+    "source_lang": "ja",
+    "target_lang": "de",
+    "preset": "best",
+    "asr_model": "openai/whisper-large-v3",
+    "asr_num_beams": 1,
+    "asr_batch_size": 4,
+    "translation_model": "qwen3.5:9b",
+    "asr_backend": "transformers",
+    "asr_redecode": false,
+    "asr_split_at_gaps": false,
+    "translation_context": 0,
+    "translation_context_mode": "translated",
+    "vad": true,
+    "vad_threshold": 0.5,
+    "vad_pad_ms": 30,
+    "vad_min_speech_ms": 250,
+    "vad_merge_gap_s": 1.0,
+    "vad_rescue_threshold": null,
+    "vad_extra": null,
+    "ollama_host": "http://localhost:11434",
+    "device": "cuda",
+    "skip_opening": null,
+    "skip_ending": null,
+    "separate_voice": true,
+    "separation_extra": "rocm",
+    "separation_model": "bandit-v2-multi",
+    "asr_device": "cuda",
+    "glossary": false,
+    "translate_only": false,
+    "asr_only": false,
+    "vram_limit_gb": 8.0,
+    "vram_unit": "GiB (2^30 bytes)",
+    "inference_batch_size": 1
+  },
+  "backend": {
+    "torch": "2.15.0+rocm7.14",
+    "torch_hip": "7.14.60850",
+    "torch_cuda": null,
+    "gpu": "AMD Radeon RX 9070",
+    "ollama_model": "qwen3.5:9b",
+    "ollama_host": "http://localhost:11434"
+  },
+  "system": {
+    "commit": "86c5842-dirty",
+    "modified": "docs/benchmarks/listening-sheet_20261215.md",
+    "date": "2026-12-15T12:25:28+01:00",
+    "gpu": "AMD Radeon RX 9070",
+    "vram_total": "15.9 GiB",
+    "torch": "2.15.0+rocm7.14",
+    "torch_hip": "7.14.60850",
+    "torch_cuda": "none",
+    "rocm": "10.2.0",
+    "env": "none",
+    "cpu_model": "Intel(R) Core(TM) i5-14600KF",
+    "cpu_cores": "14 physical / 20 logical",
+    "ram_total": "62.3 GiB",
+    "os": "Linux 7.3.8-1-cachyos",
+    "ollama": "0.40.21"
+  },
+  "clips": {
+    "Arifureta S01-E1 EngSub - Prox": {
+      "asr_filter": {
+        "dropped": 2,
+        "shortened": 1
+      },
+      "asr_guards": {
+        "silence_dropped": 0,
+        "redecoded": 0
+      },
+      "asr_counts": {
+        "vad_windows": 136,
+        "vad_window_seconds": 556.5,
+        "windows_decoded": 136,
+        "generate_attempts": 68,
+        "fallback_windows": 14
+      },
+      "asr_batch_size_used": 4,
+      "asr_load_seconds": 3.82,
+      "asr_decode_seconds": 172.928,
+      "translate": {
+        "batches": 16,
+        "half_retries": 0,
+        "line_fallbacks": 0,
+        "requests": 16
+      },
+      "translate_timing": {
+        "load_seconds": 1.525,
+        "prompt_tokens": 3998,
+        "prompt_seconds": 1.923,
+        "output_tokens": 2709,
+        "output_seconds": 35.213,
+        "output_tokens_per_second": 76.933
+      },
+      "seconds": 675.688,
+      "audio_seconds": 1422.144,
+      "realtime": {
+        "transcribe": 8.224,
+        "translate": 36.53,
+        "total": 2.105
+      },
+      "over_limit": false,
+      "offload": false,
+      "steps": {
+        "extract_audio": {
+          "seconds": 1.14,
+          "vram_bytes": null,
+          "vram_gib": null,
+          "vram_source": null,
+          "vram_allocated_bytes": null,
+          "vram_reserved_bytes": null,
+          "vram_device_used_bytes": null,
+          "over_limit": false,
+          "ollama_size_bytes": null,
+          "ollama_size_vram_bytes": null,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": null
+        },
+        "transcribe": {
+          "seconds": 182.726,
+          "vram_bytes": 6830424064,
+          "vram_gib": 6.361,
+          "vram_source": "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)",
+          "vram_allocated_bytes": 5182927872,
+          "vram_reserved_bytes": 6494879744,
+          "vram_device_used_bytes": 6830424064,
+          "over_limit": false,
+          "ollama_size_bytes": null,
+          "ollama_size_vram_bytes": null,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": 7218.2
+        },
+        "write_source_srt": {
+          "seconds": 0.002,
+          "vram_bytes": null,
+          "vram_gib": null,
+          "vram_source": null,
+          "vram_allocated_bytes": null,
+          "vram_reserved_bytes": null,
+          "vram_device_used_bytes": null,
+          "over_limit": false,
+          "ollama_size_bytes": null,
+          "ollama_size_vram_bytes": null,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": null
+        },
+        "translate": {
+          "seconds": 38.931,
+          "vram_bytes": 5606337412,
+          "vram_gib": 5.221,
+          "vram_source": "ollama /api/ps size_vram (maximum seen while polling during the step)",
+          "vram_allocated_bytes": null,
+          "vram_reserved_bytes": null,
+          "vram_device_used_bytes": null,
+          "over_limit": false,
+          "ollama_size_bytes": 5606337412,
+          "ollama_size_vram_bytes": 5606337412,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": null
+        },
+        "write_srt": {
+          "seconds": 0.008,
+          "vram_bytes": null,
+          "vram_gib": null,
+          "vram_source": null,
+          "vram_allocated_bytes": null,
+          "vram_reserved_bytes": null,
+          "vram_device_used_bytes": null,
+          "over_limit": false,
+          "ollama_size_bytes": null,
+          "ollama_size_vram_bytes": null,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": null
+        },
+        "mux_subtitles": {
+          "seconds": 0.41,
+          "vram_bytes": null,
+          "vram_gib": null,
+          "vram_source": null,
+          "vram_allocated_bytes": null,
+          "vram_reserved_bytes": null,
+          "vram_device_used_bytes": null,
+          "over_limit": false,
+          "ollama_size_bytes": null,
+          "ollama_size_vram_bytes": null,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": null
+        },
+        "separate_voice": {
+          "seconds": 450.302,
+          "vram_bytes": null,
+          "vram_gib": null,
+          "vram_source": null,
+          "vram_allocated_bytes": null,
+          "vram_reserved_bytes": null,
+          "vram_device_used_bytes": null,
+          "over_limit": false,
+          "ollama_size_bytes": null,
+          "ollama_size_vram_bytes": null,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": null
+        },
+        "add_background_track": {
+          "seconds": 2.169,
+          "vram_bytes": null,
+          "vram_gib": null,
+          "vram_source": null,
+          "vram_allocated_bytes": null,
+          "vram_reserved_bytes": null,
+          "vram_device_used_bytes": null,
+          "over_limit": false,
+          "ollama_size_bytes": null,
+          "ollama_size_vram_bytes": null,
+          "cpu_bytes": 0,
+          "cpu_gib": 0.0,
+          "offload": false,
+          "peak_rss_mib": null
+        }
+      },
+      "skip": {
+        "ranges": [],
+        "removed_seconds": 0.0
+      },
+      "separation": {
+        "wall_seconds": 448.52,
+        "extract_seconds": 1.12,
+        "model_seconds": 443.95,
+        "mix_seconds": 2.42,
+        "peak_vram_reserved_gib": 1.3,
+        "peak_vram_allocated_gib": 0.98,
+        "peak_rss_gib": 7.05,
+        "seams": {
+          "voice": [
+            {
+              "seam_s": 297.5,
+              "disagreement_db": -6.75,
+              "max_abs_diff": 6.2e-05
+            },
+            {
+              "seam_s": 592.5,
+              "disagreement_db": -33.76,
+              "max_abs_diff": 0.019433
+            },
+            {
+              "seam_s": 887.5,
+              "disagreement_db": -17.96,
+              "max_abs_diff": 0.095921
+            },
+            {
+              "seam_s": 1182.5,
+              "disagreement_db": -0.08,
+              "max_abs_diff": 0.07324
+            }
+          ],
+          "background": [
+            {
+              "seam_s": 297.5,
+              "disagreement_db": -31.79,
+              "max_abs_diff": 0.037202
+            },
+            {
+              "seam_s": 592.5,
+              "disagreement_db": -24.71,
+              "max_abs_diff": 0.02508
+            },
+            {
+              "seam_s": 887.5,
+              "disagreement_db": -23.18,
+              "max_abs_diff": 0.076493
+            },
+            {
+              "seam_s": 1182.5,
+              "disagreement_db": -22.1,
+              "max_abs_diff": 0.073516
+            }
+          ]
+        },
+        "voice_rms_in_cues_db": -4.538334511978228
+      },
+      "separation_quality": {
+        "cues_label": "cues: own ASR transcript, not a reference",
+        "vad_note": "lines the VAD dropped count as outside the cues, which raises leakage_floor",
+        "not_computed": null,
+        "audio_seconds": 1422.144,
+        "cues": 169,
+        "cue_seconds": 527.64,
+        "mix_speech_in_cues": 0.8163141535895688,
+        "stems": {
+          "background": {
+            "rms_in_cues_db": -2.495112409733588,
+            "leakage": 0.045788795390796264
+          },
+          "music": {
+            "rms_in_cues_db": -6.2550618417626005,
+            "leakage": 0.03517549844590959
+          },
+          "effects": {
+            "rms_in_cues_db": -7.022526837349343,
+            "leakage": 0.02948980365400647
+          }
+        },
+        "voice_leakage": 0.045788795390796264,
+        "rms_ratio_db": -2.495112409733588,
+        "music_effects_loss_db": -19.8226795695132,
+        "leakage_floor": 0.0010508616906159973,
+        "voice_rms_in_cues_db": -5.0381609716873825,
+        "loss_speech_free_db": -19.974408805775536,
+        "loss_speech_db": -13.012753677360323,
+        "loss_speech_free_seconds": 885.724,
+        "loss_speech_seconds": 8.78
+      }
+    }
+  },
+  "total": {
+    "asr_filter": {
+      "dropped": 2,
+      "shortened": 1
+    },
+    "asr_guards": {
+      "silence_dropped": 0,
+      "redecoded": 0
+    },
+    "asr_counts": {
+      "vad_windows": 136,
+      "vad_window_seconds": 556.5,
+      "windows_decoded": 136,
+      "generate_attempts": 68,
+      "fallback_windows": 14
+    },
+    "asr_batch_size_used": 4,
+    "asr_load_seconds": 3.82,
+    "asr_decode_seconds": 172.928,
+    "translate": {
+      "batches": 16,
+      "half_retries": 0,
+      "line_fallbacks": 0,
+      "requests": 16
+    },
+    "translate_timing": {
+      "load_seconds": 1.525,
+      "prompt_tokens": 3998,
+      "prompt_seconds": 1.923,
+      "output_tokens": 2709,
+      "output_seconds": 35.213,
+      "output_tokens_per_second": 76.933
+    },
+    "seconds": 675.688,
+    "audio_seconds": 1422.144,
+    "realtime": {
+      "transcribe": 8.224,
+      "translate": 36.53,
+      "total": 2.105
+    },
+    "over_limit": false,
+    "offload": false,
+    "steps": {
+      "extract_audio": {
+        "seconds": 1.14,
+        "vram_bytes": null,
+        "vram_gib": null,
+        "vram_source": null,
+        "vram_allocated_bytes": null,
+        "vram_reserved_bytes": null,
+        "vram_device_used_bytes": null,
+        "over_limit": false,
+        "ollama_size_bytes": null,
+        "ollama_size_vram_bytes": null,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": null
+      },
+      "transcribe": {
+        "seconds": 182.726,
+        "vram_bytes": 6830424064,
+        "vram_gib": 6.361,
+        "vram_source": "max of torch.cuda.max_memory_reserved and device memory used (mem_get_info, sampled during the step)",
+        "vram_allocated_bytes": 5182927872,
+        "vram_reserved_bytes": 6494879744,
+        "vram_device_used_bytes": 6830424064,
+        "over_limit": false,
+        "ollama_size_bytes": null,
+        "ollama_size_vram_bytes": null,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": 7218.2
+      },
+      "write_source_srt": {
+        "seconds": 0.002,
+        "vram_bytes": null,
+        "vram_gib": null,
+        "vram_source": null,
+        "vram_allocated_bytes": null,
+        "vram_reserved_bytes": null,
+        "vram_device_used_bytes": null,
+        "over_limit": false,
+        "ollama_size_bytes": null,
+        "ollama_size_vram_bytes": null,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": null
+      },
+      "translate": {
+        "seconds": 38.931,
+        "vram_bytes": 5606337412,
+        "vram_gib": 5.221,
+        "vram_source": "ollama /api/ps size_vram (maximum seen while polling during the step)",
+        "vram_allocated_bytes": null,
+        "vram_reserved_bytes": null,
+        "vram_device_used_bytes": null,
+        "over_limit": false,
+        "ollama_size_bytes": 5606337412,
+        "ollama_size_vram_bytes": 5606337412,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": null
+      },
+      "write_srt": {
+        "seconds": 0.008,
+        "vram_bytes": null,
+        "vram_gib": null,
+        "vram_source": null,
+        "vram_allocated_bytes": null,
+        "vram_reserved_bytes": null,
+        "vram_device_used_bytes": null,
+        "over_limit": false,
+        "ollama_size_bytes": null,
+        "ollama_size_vram_bytes": null,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": null
+      },
+      "mux_subtitles": {
+        "seconds": 0.41,
+        "vram_bytes": null,
+        "vram_gib": null,
+        "vram_source": null,
+        "vram_allocated_bytes": null,
+        "vram_reserved_bytes": null,
+        "vram_device_used_bytes": null,
+        "over_limit": false,
+        "ollama_size_bytes": null,
+        "ollama_size_vram_bytes": null,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": null
+      },
+      "separate_voice": {
+        "seconds": 450.302,
+        "vram_bytes": null,
+        "vram_gib": null,
+        "vram_source": null,
+        "vram_allocated_bytes": null,
+        "vram_reserved_bytes": null,
+        "vram_device_used_bytes": null,
+        "over_limit": false,
+        "ollama_size_bytes": null,
+        "ollama_size_vram_bytes": null,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": null
+      },
+      "add_background_track": {
+        "seconds": 2.169,
+        "vram_bytes": null,
+        "vram_gib": null,
+        "vram_source": null,
+        "vram_allocated_bytes": null,
+        "vram_reserved_bytes": null,
+        "vram_device_used_bytes": null,
+        "over_limit": false,
+        "ollama_size_bytes": null,
+        "ollama_size_vram_bytes": null,
+        "cpu_bytes": 0,
+        "cpu_gib": 0.0,
+        "offload": false,
+        "peak_rss_mib": null
+      }
+    },
+    "skip": {
+      "ranges": [],
+      "removed_seconds": 0.0
+    },
+    "separation": {
+      "wall_seconds": 448.52,
+      "extract_seconds": 1.12,
+      "model_seconds": 443.95,
+      "mix_seconds": 2.42,
+      "peak_vram_reserved_gib": 1.3,
+      "peak_vram_allocated_gib": 0.98,
+      "peak_rss_gib": 7.05,
+      "seams": {
+        "voice": [
+          {
+            "seam_s": 297.5,
+            "disagreement_db": -6.75,
+            "max_abs_diff": 6.2e-05
+          },
+          {
+            "seam_s": 592.5,
+            "disagreement_db": -33.76,
+            "max_abs_diff": 0.019433
+          },
+          {
+            "seam_s": 887.5,
+            "disagreement_db": -17.96,
+            "max_abs_diff": 0.095921
+          },
+          {
+            "seam_s": 1182.5,
+            "disagreement_db": -0.08,
+            "max_abs_diff": 0.07324
+          }
+        ],
+        "background": [
+          {
+            "seam_s": 297.5,
+            "disagreement_db": -31.79,
+            "max_abs_diff": 0.037202
+          },
+          {
+            "seam_s": 592.5,
+            "disagreement_db": -24.71,
+            "max_abs_diff": 0.02508
+          },
+          {
+            "seam_s": 887.5,
+            "disagreement_db": -23.18,
+            "max_abs_diff": 0.076493
+          },
+          {
+            "seam_s": 1182.5,
+            "disagreement_db": -22.1,
+            "max_abs_diff": 0.073516
+          }
+        ]
+      },
+      "voice_rms_in_cues_db": -4.538334511978228
+    },
+    "separation_quality": {
+      "cues_label": "cues: own ASR transcript, not a reference",
+      "vad_note": "lines the VAD dropped count as outside the cues, which raises leakage_floor",
+      "not_computed": null,
+      "audio_seconds": 1422.144,
+      "cues": 169,
+      "cue_seconds": 527.64,
+      "mix_speech_in_cues": 0.8163141535895688,
+      "stems": {
+        "background": {
+          "rms_in_cues_db": -2.495112409733588,
+          "leakage": 0.045788795390796264
+        },
+        "music": {
+          "rms_in_cues_db": -6.2550618417626005,
+          "leakage": 0.03517549844590959
+        },
+        "effects": {
+          "rms_in_cues_db": -7.022526837349343,
+          "leakage": 0.02948980365400647
+        }
+      },
+      "voice_leakage": 0.045788795390796264,
+      "rms_ratio_db": -2.495112409733588,
+      "music_effects_loss_db": -19.8226795695132,
+      "leakage_floor": 0.0010508616906159973,
+      "voice_rms_in_cues_db": -5.0381609716873825,
+      "loss_speech_free_db": -19.974408805775536,
+      "loss_speech_db": -13.012753677360323,
+      "loss_speech_free_seconds": 885.724,
+      "loss_speech_seconds": 8.78
+    }
+  },
+  "skipped": {},
+  "failed": {},
+  "over_limit": false,
+  "offload": false,
+  "mode": "episode",
+  "episode": "Arifureta S01-E1 EngSub - Prox.mkv"
+}
