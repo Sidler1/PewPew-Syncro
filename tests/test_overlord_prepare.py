@@ -107,7 +107,9 @@ def env(tmp_path):
     for name in NAMES:
         (clips / name).mkdir(parents=True)
         shutil.copy(ROOT / "benchmarks" / "clips" / name / "metadata.json", clips / name / "metadata.json")
-    shutil.copy(ROOT / "benchmarks" / "clips" / "overlord-ranges.json", clips / "overlord-ranges.json")
+    # Its own ranges file with every value open, not the committed one: that file holds the founder's real ranges.
+    open_ranges = {"episode": None, "release": None, "clips": {name: {"start": None, "end": None, "offset": None} for name in NAMES}}
+    (clips / "overlord-ranges.json").write_text(json.dumps(open_ranges), encoding="utf-8")
     episode = tmp_path / "episode.mkv"
     episode.write_bytes(b"")
     (tmp_path / "ja.srt").write_text(JA, encoding="utf-8")

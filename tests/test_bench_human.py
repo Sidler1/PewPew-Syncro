@@ -282,12 +282,16 @@ def test_a_set_clip_with_a_missing_video_is_skipped_in_the_run_without_a_crash(t
 
 
 def test_the_committed_overlord_clips_run_through_the_bench_as_skipped(tmp_path, monkeypatch, capsys):
-    """The state of the worker environment: the real definitions, ranges null, no files."""
+    """The state of an environment without ranges: the real definitions, a ranges file of its own with every value null."""
     clips, media, _human = folder_with_clips(tmp_path, OPEN)
+    names = []
     for source in (ROOT / "benchmarks" / "clips").glob("overlord-*/metadata.json"):
+        names.append(source.parent.name)
         (clips / source.parent.name).mkdir(exist_ok=True)
         shutil.copy(source, clips / source.parent.name / "metadata.json")
-    shutil.copy(ROOT / "benchmarks" / "clips" / RANGES, clips / RANGES)
+    # Not the committed ranges file: it holds the founder's real ranges and changes with every measurement.
+    open_ranges = {"episode": None, "release": None, "clips": {name: dict(OPEN) for name in names}}
+    (clips / RANGES).write_text(json.dumps(open_ranges), encoding="utf-8")
     code, block = run_main(tmp_path, monkeypatch, capsys, clips, media)
     report = compact_json(block)
     assert code == 0
