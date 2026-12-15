@@ -53,6 +53,11 @@ if [[ -n "$output" ]]; then
   mkdir -p "${output%/*}"
   echo "{\\"result\\": true, \\"cache\\": \\"$HOME/.cache/pewpew/x\\"}" >"$output"
 fi
+if [[ -n "$FAKE_FAIL" && " $* " == *"$FAKE_FAIL"* && ( -n "${FAKE_FAIL_OUT+set}" || -n "${FAKE_FAIL_ERR+set}" ) ]]; then
+  [[ -z "${FAKE_FAIL_OUT+set}" ]] || printf '%s\\n' "$FAKE_FAIL_OUT" # the test's own stdout and stderr of the crashed run
+  [[ -z "${FAKE_FAIL_ERR+set}" ]] || printf '%s\\n' "$FAKE_FAIL_ERR" >&2
+  exit "${FAKE_FAIL_CODE:-1}"
+fi
 if [[ -n "$FAKE_FAIL" && " $* " == *"$FAKE_FAIL"* ]]; then
   echo "===== PEWPEW BENCH REPORT ====="
   echo "status: CRASHED"
@@ -226,7 +231,8 @@ if [[ " $* " == *" --episode "* ]]; then
   echo "  Result JSON: $run_dir/episode.json"
 fi
 if [[ -n "$FAKE_SEPARATION_EXIT" && ( -z "$FAKE_SEPARATION_FAIL_ON" || "$FAKE_SEPARATION_FAIL_ON" == "$mode" ) ]]; then
-  echo "Error: the $mode run exited with 1 (a step failed or the run crashed)" >&2
+  [[ -z "$FAKE_SEPARATION_CRASHED" ]] || printf '%s\\n' "$FAKE_SEPARATION_CRASHED" # the crashed report the real script appends to its block
+  echo "Error: the $mode run exited with 1 (a step failed or the run crashed)${FAKE_SEPARATION_CAUSE:+: $FAKE_SEPARATION_CAUSE}" >&2
   exit "$FAKE_SEPARATION_EXIT"
 fi
 """
@@ -2335,3 +2341,200 @@ def test_the_overlord_separation_output_has_no_home_path_and_no_subtitle_text(tm
     written = {path.relative_to(tmp_path / "repo").parts[:2] for path in (tmp_path / "repo").rglob("*") if path.is_file()}
     assert ("benchmarks", "results") in written and ("docs", "benchmarks") in written
     assert not any(parts[0] == "docs" and parts[1] != "benchmarks" for parts in written)
+
+
+# --- the error cell of a failed part: the cause of a crashed report, never a progress line ---------------------------------
+
+REPORT_START = "===== PEWPEW BENCH REPORT ====="
+REPORT_END = "===== END REPORT ====="
+CRASH_TEXT = "CRASH in preset best, clip built-inakura-terraces, step transcribe"
+PROGRESS = "== Part separation-episode\nbuilt-inakura-terraces: peak RSS after transcribe 840.2 MiB"
+
+
+def crashed_report(*trace: str, crash: str | None = CRASH_TEXT + "; results above are partial.", status: str = "CRASHED") -> str:
+    """A bench report as the bench prints it when it crashes: the CRASH line, then the trace, then the result JSON."""
+    lines = [REPORT_START, f"status: {status}", "commit: abc1234", ""]
+    if crash is not None:
+        lines.append(crash)
+    lines += trace
+    lines += ["", "result JSON (one line per preset):", '{"crash":{"step":"transcribe"}}', REPORT_END]
+    return "\n".join(lines)
+
+
+def failed_row(tmp_path: Path, out: str | None, err: str | None, code: str = "1"):
+    """Run the part vad-on-off-gpu with a fake bench whose second run fails with this stdout and stderr; return (done, row)."""
+    env = {"FAKE_FAIL": "--no-vad", "FAKE_FAIL_CODE": code}
+    if out is not None:
+        env["FAKE_FAIL_OUT"] = out
+    if err is not None:
+        env["FAKE_FAIL_ERR"] = err
+    done = run_script(tmp_path, "--only", "vad-on-off-gpu", **env)
+    assert done.returncode == 1
+    return done, summary_row(summary_file(tmp_path), "vad-on-off-gpu")
+
+
+CHAINED = (
+    "Traceback (most recent call last):",
+    '  File "torch/_dynamo/utils.py", line 3047, in <module>',
+    "AttributeError: module 'triton' has no attribute 'language'",
+    "",
+    "The above exception was the direct cause of the following exception:",
+    "",
+    "Traceback (most recent call last):",
+    '  File "src/pewpew_syncro/steps/asr.py", line 487, in _load_asr',
+    "ModuleNotFoundError: Could not import module 'AutoProcessor'. Are this object's requirements defined correctly?",
+)
+
+
+def test_a_crashed_report_gives_the_crash_text_and_the_last_exception_of_a_chained_trace_not_the_progress(tmp_path):
+    done, row = failed_row(tmp_path, crashed_report(*CHAINED), PROGRESS)
+
+    cell = (
+        "CRASH in preset best, clip built-inakura-terraces, step transcribe: "
+        "ModuleNotFoundError: Could not import module 'AutoProcessor'. Are this object's requirements defined correctly?"
+    )
+    assert row[1] == "failed" and row[2] == "1" and row[4] == cell
+    assert f"vad-on-off-gpu FAILED (exit 1): {cell}" in done.stdout.splitlines()
+    assert "peak RSS" not in summary_file(tmp_path) and "peak RSS" not in "\n".join(
+        line for line in done.stdout.splitlines() if "FAILED" in line
+    )
+
+
+def test_a_dotted_exception_name_is_the_exception_of_the_crash(tmp_path):
+    trace = ("Traceback (most recent call last):", '  File "x.py", line 3, in run', "torch.cuda.OutOfMemoryError: HIP out of memory.")
+    _, row = failed_row(tmp_path, crashed_report(*trace), PROGRESS)
+
+    assert row[4] == f"{CRASH_TEXT}: torch.cuda.OutOfMemoryError: HIP out of memory."
+
+
+def test_the_plain_name_exception_is_found_as_the_last_exception_of_a_crash(tmp_path):
+    trace = ("Traceback (most recent call last):", "KeyError: 'a'", "", "During handling of the above exception, another exception occurred:", "", "Exception: boom")
+    _, row = failed_row(tmp_path, crashed_report(*trace), "")
+
+    assert row[4] == f"{CRASH_TEXT}: Exception: boom"
+
+
+def test_a_name_with_digits_and_a_bare_name_without_a_message_are_exceptions(tmp_path):
+    _, row = failed_row(tmp_path, crashed_report("Traceback (most recent call last):", "pkg.Error2: first", "AssertionError"), None)
+    assert row[4] == f"{CRASH_TEXT}: AssertionError"
+
+
+def test_a_crashed_report_wins_over_an_error_line_on_stderr(tmp_path):
+    trace = ("Traceback (most recent call last):", "ValueError: the real cause")
+    _, row = failed_row(tmp_path, crashed_report(*trace), "Error: the run exited with 1\nRuntimeError: later noise")
+
+    assert row[4] == f"{CRASH_TEXT}: ValueError: the real cause"
+
+
+def test_a_crashed_report_without_an_exception_line_gives_the_crash_text_alone(tmp_path):
+    _, row = failed_row(tmp_path, crashed_report("Traceback (most recent call last):", '  File "x.py", line 3, in run'), PROGRESS)
+
+    assert row[4] == CRASH_TEXT
+
+
+def test_the_first_crashed_report_counts_and_text_outside_it_is_ignored(tmp_path):
+    first = crashed_report("Traceback (most recent call last):", "ValueError: first cause")
+    second = crashed_report(
+        "Traceback (most recent call last):", "ImportError: second cause", crash="CRASH in preset fast, clip other, step vad; results above are partial."
+    )
+    ok = crashed_report("Traceback (most recent call last):", "OkError: not crashed", status="ok")
+    out = f"RuntimeError: before the block\n{ok}\n{first}\nOtherError: after the block\n{second}"
+    _, row = failed_row(tmp_path, out, None)
+
+    assert row[4] == f"{CRASH_TEXT}: ValueError: first cause"
+
+
+def test_a_crash_of_the_report_without_its_own_crash_line_does_not_borrow_the_exception_of_an_earlier_report(tmp_path):
+    ok = crashed_report("Traceback (most recent call last):", "OkError: not crashed", status="ok")
+    crashed = crashed_report("Traceback (most recent call last):", "ValueError: the cause", crash=None)
+    _, row = failed_row(tmp_path, f"{ok}\n{crashed}", None)
+
+    assert row[4] == "ValueError: the cause"
+
+
+def test_only_progress_lines_give_the_plain_none_found_text_and_the_exit_code_stays_visible(tmp_path):
+    done, row = failed_row(tmp_path, "", PROGRESS + "\nbuilt-inakura-terraces: peak RSS after vad 512.0 MiB", code="3")
+
+    assert row[1] == "failed" and row[2] == "3" and row[4] == "no error line found"
+    assert "vad-on-off-gpu FAILED (exit 3): no error line found" in done.stdout.splitlines()
+
+
+def test_progress_after_a_real_error_line_is_not_the_error(tmp_path):
+    err = "Traceback (most recent call last):\nValueError: bad value\nbuilt-inakura-terraces: peak RSS after transcribe 840.2 MiB\n== vad done"
+    _, row = failed_row(tmp_path, "", err)
+
+    assert row[4] == "ValueError: bad value"
+
+
+def test_progress_is_not_the_fallback_line_either(tmp_path):
+    err = "something odd happened\n== vad done\nclip: peak RSS after vad 1.0 MiB"
+    _, row = failed_row(tmp_path, "", err)
+
+    assert row[4] == "something odd happened"
+
+
+def test_an_ordinary_failure_without_a_crash_keeps_the_error_line_as_before(tmp_path):
+    _, row = failed_row(tmp_path, "nothing to report", "RuntimeError: GPU went away\nclean up")
+
+    assert row[1] == "failed" and row[4] == "RuntimeError: GPU went away"
+
+
+def test_a_plain_error_line_is_found_by_the_first_search_before_a_later_line_that_only_mentions_not_found(tmp_path):
+    _, row = failed_row(tmp_path, "", "Error: the download failed\ncleanup: temp folder not found")
+
+    assert row[4] == "Error: the download failed"
+
+
+def test_the_last_exception_line_wins_over_an_earlier_one_when_the_last_is_a_plain_error(tmp_path):
+    _, row = failed_row(tmp_path, "", "ValueError: x\nError: the run exited with 1")
+
+    assert row[4] == "Error: the run exited with 1"
+
+
+def test_a_failure_without_any_output_names_its_exit_status(tmp_path):
+    _, row = failed_row(tmp_path, "", "", code="4")
+
+    assert row[2] == "4" and row[4] == "exit status 4"
+
+
+def test_the_crash_cell_stays_one_table_cell_with_the_home_prefix_replaced_and_the_exception_name_kept_when_cut(tmp_path):
+    home = tmp_path / "home" / "alice"
+    pipe = crashed_report("Traceback (most recent call last):", f"OSError: no space left on {home}/models/a | b")
+    _, row = failed_row(tmp_path, pipe, None)
+    text = summary_file(tmp_path)
+    assert "alice" not in text
+    assert f"{CRASH_TEXT}: OSError: no space left on <home>/models/a \\| b" in text
+    assert len(row) == 5  # the | did not add a column
+
+    long_message = "x" * 400
+    _, long_row = failed_row(tmp_path / "again", crashed_report("RuntimeError: " + long_message), None)
+    assert long_row[4] == (CRASH_TEXT + ": RuntimeError: " + long_message)[:300]
+    assert "RuntimeError: " in long_row[4]
+
+
+def test_the_two_copies_of_the_crash_cause_function_are_identical():
+    def function_text(script: Path) -> str:
+        text = script.read_text(encoding="utf-8")
+        start = text.index("crash_cause() {")
+        return text[start : text.index("\n}\n", start) + 3]
+
+    assert function_text(SCRIPT) == function_text(ROOT / "scripts" / "bench-separation.sh")
+
+
+def test_a_crashed_episode_run_of_bench_separation_shows_its_cause_in_the_cell_of_the_episode_part(tmp_path):
+    cause = "CRASH in preset best, clip episode, step separate_voice: ModuleNotFoundError: No module named 'torch'"
+    crashed = crashed_report(
+        "Traceback (most recent call last):", "KeyError: 'a'", "", "The above exception was the direct cause of the following exception:",
+        "", "ModuleNotFoundError: No module named 'torch'", crash="CRASH in preset best, clip episode, step separate_voice; results above are partial.",
+    )
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", "separation-clips,separation-episode",
+        FAKE_SEPARATION_EXIT="3", FAKE_SEPARATION_FAIL_ON="episode", FAKE_SEPARATION_CRASHED=crashed,
+        FAKE_SEPARATION_CAUSE=cause,
+    )
+
+    assert done.returncode == 1
+    row = summary_row(summary_file(tmp_path), "separation-episode")
+    assert row[1] == "failed" and row[2] == "3" and row[4] == cause
+    assert f"separation-episode FAILED (exit 3): {cause}" in done.stdout.splitlines()
+    assert summary_row(summary_file(tmp_path), "separation-clips")[1] == "ok"
