@@ -84,6 +84,13 @@ log() { echo "$*" >&2; }
 #        stdout is the markdown table itself (no report markers), kept whole as bench_cue-events-dbz_<date>.md; the script
 #        hides the GPUs from it (CUDA_VISIBLE_DEVICES and HIP_VISIBLE_DEVICES empty), and with an empty app extra (cpu) it
 #        adds `--extra cue-events`, the extra that holds fireredvad (the rocm and cuda extras list it already).
+#        The part also asks for the Bandit v2 voice stem of the clip: it adds `--stems benchmarks/results/cue-events-stems`
+#        when that folder holds `dbz-goku-vs-vegeta.voice.wav` with a sidecar `dbz-goku-vs-vegeta.voice.json` that names
+#        bandit-v2-multi, the sha256 of this clip's video and of the stem (reused, nothing is separated). Otherwise it makes
+#        the stem first: `python -m pewpew_syncro.benchmarks.clip_stem --clip dbz-goku-vs-vegeta --separation-model
+#        bandit-v2-multi --inference-batch-size 1`, the one clip only, not the clip series, and does not depend on
+#        separation-clips-bandit-v2. When no stem can be made the part runs without --stems, its stem values are n/a, and the
+#        summary line says why; the next part runs all the same. The folder is under the git-ignored benchmarks/results/.
 #        dub-timing-episode is a CPU hook (no GPU is visible to it, no extra GPU time): the last part, it runs
 #        `python -m pewpew_syncro.benchmarks.dub_timing <de.srt> --top 10` on the de.srt that a successful episode part of this run
 #        left in `<its result stem>-<preset>/<episode name>.de.srt` next to its result JSON, and keeps the markdown report as
@@ -151,6 +158,12 @@ PART_TABLE=(
 DBZ_DIR="benchmarks/clips/dbz-goku-vs-vegeta"
 DBZ_FILE="$DBZ_DIR/Vegeta-Vs-Goku.mp4"
 KEPT_DIR="docs/benchmarks"
+# The voice stem of the dbz clip for cue-events-dbz: `<clip>.voice.wav`, the layout of `cue_events --stems`, and its sidecar.
+CUE_STEM_CLIP="dbz-goku-vs-vegeta"
+CUE_STEM_MODEL="bandit-v2-multi"
+CUE_STEM_DIR="benchmarks/results/cue-events-stems" # git-ignored (benchmarks/results/)
+CUE_STEM_FILE="$CUE_STEM_DIR/$CUE_STEM_CLIP.voice.wav"
+CUE_STEM_SIDECAR="$CUE_STEM_DIR/$CUE_STEM_CLIP.voice.json"
 
 OVERLORD_CLIPS="overlord-dialogue overlord-fight overlord-quiet overlord-music"
 OVERLORD_RANGES="benchmarks/clips/overlord-ranges.json"
@@ -258,9 +271,29 @@ for wanted in ${only[@]+"${only[@]}"} ${skip[@]+"${skip[@]}"}; do
   [[ "$found" == 1 ]] || fail "unknown part id: $wanted (see scripts/founder-measure.sh --list)"
 done
 
+cue_events_answered_by() { # cue_events_answered_by : the kept block that holds both recovered lines with numbers, nothing if none does
+  local kept_file
+  for kept_file in "$KEPT_DIR"/bench_cue-events-dbz_*.md; do
+    [[ -f "$kept_file" ]] || continue
+    if grep -Eq '^lost on the mix / recovered on the stem \(speech\): [0-9]+ / [0-9]+$' "$kept_file" &&
+      grep -Eq '^lost on the mix / recovered on the stem \(vocalization\): [0-9]+ / [0-9]+$' "$kept_file"; then
+      echo "$kept_file"
+      return
+    fi
+  done
+}
+
 if [[ "$list_only" == 1 ]]; then
   for i in "${!part_ids[@]}"; do
     printf '%s\tgroup %s\tstatus %s\tneeds %s\n' "${part_ids[i]}" "${part_group[i]}" "${part_status_of[i]}" "${part_needs[i]}"
+    if [[ "${part_ids[i]}" == cue-events-dbz ]]; then # the reason goes to stderr: every stdout line stays `id<TAB>group<TAB>status<TAB>needs`
+      answered="$(cue_events_answered_by)"
+      if [[ -n "$answered" ]]; then
+        echo "${part_ids[i]}: the stem values are kept in $answered" >&2
+      else
+        echo "${part_ids[i]}: open only for the stem values: no kept block has the lines \`lost on the mix / recovered on the stem (speech|vocalization)\`; a run reuses or makes the $CUE_STEM_MODEL voice stem of $CUE_STEM_CLIP (batch size 1)" >&2
+      fi
+    fi
   done
   exit 0
 fi
@@ -478,6 +511,39 @@ else
 fi
 [[ "$dbz_ok" == 1 ]] || log "dbz clip: $dbz_reason"
 
+# ---- the Bandit v2 voice stem of the dbz clip (for cue-events-dbz) -----------------------------------------------------
+json_text() { # json_text FILE KEY : the string value of a flat key of the sidecar written by clip_stem, empty if absent
+  sed -n "s/^ *\"$2\": *\"\\([^\"]*\\)\".*/\\1/p" "$1" 2>/dev/null | head -n 1
+}
+cue_stem_reusable() { # success when the kept stem is a bandit-v2-multi stem of the current video of this clip, unchanged
+  [[ "$dbz_ok" == 1 && -f "$CUE_STEM_FILE" && -f "$CUE_STEM_SIDECAR" ]] || return 1
+  [[ "$(json_text "$CUE_STEM_SIDECAR" separation_model)" == "$CUE_STEM_MODEL" ]] || return 1
+  [[ "$(json_text "$CUE_STEM_SIDECAR" video_sha256)" == "$actual" ]] || return 1
+  [[ "$(json_text "$CUE_STEM_SIDECAR" stem_sha256)" == "$(sha256sum "$CUE_STEM_FILE" | cut -d' ' -f1)" ]]
+}
+cue_stem_used=0
+cue_stem_note="" # what the part's summary line says about the stem
+prepare_cue_stem() { # sets cue_stem_used (1: pass --stems) and cue_stem_note; never fails the part
+  cue_stem_used=0
+  if cue_stem_reusable; then
+    cue_stem_used=1
+    cue_stem_note="voice stem reused ($CUE_STEM_MODEL, $CUE_STEM_FILE)"
+    log "== cue-events-dbz: $cue_stem_note"
+    return
+  fi
+  log "== cue-events-dbz: no kept $CUE_STEM_MODEL stem of the current clip; separating only $CUE_STEM_CLIP (batch size 1)"
+  run_command "cue-events-stem" python -m pewpew_syncro.benchmarks.clip_stem --clip "$CUE_STEM_CLIP" \
+    --separation-model "$CUE_STEM_MODEL" --separation-extra "$separation_extra" --inference-batch-size 1 --out "$CUE_STEM_DIR"
+  if [[ "$run_status" -eq 0 ]] && cue_stem_reusable; then
+    cue_stem_used=1
+    cue_stem_note="voice stem made ($CUE_STEM_MODEL, batch size 1, $CUE_STEM_FILE)"
+  else
+    [[ "$run_status" -ne 0 ]] || run_error="the stem step wrote no valid stem and sidecar in $CUE_STEM_DIR"
+    cue_stem_note="stem values n/a, no voice stem: $run_error"
+    log "== cue-events-dbz: $cue_stem_note; the part runs without --stems"
+  fi
+}
+
 # ---- the Overlord inputs (episode, JA and DE subtitles, time ranges in the ranges file) --------------------------------------
 overlord_ok=0
 overlord_reason=""
@@ -571,6 +637,10 @@ for id in "${part_ids[@]}"; do
     in_list "$model" ${needed_models[@]+"${needed_models[@]}"} || needed_models+=("$model")
   done
 done
+cue_stem_needed=0 # cue-events-dbz runs and has no reusable stem: its setup fetches the Bandit v2 weights too
+if selected cue-events-dbz && [[ -z "$(missing_input cue-events-dbz)" ]] && ! cue_stem_reusable; then
+  cue_stem_needed=1
+fi
 if [[ "${SKIP_SETUP:-}" == "1" ]]; then
   log "== Setup skipped (SKIP_SETUP=1)"
 else
@@ -608,9 +678,16 @@ else
     # already built it; this step names it, so the part does not depend on that, and is a no-op when the build exists.
     log "== Setup (for the part separation-clips-bandit-v2) built clip built-inakura-terraces"
     setup_step fetch-built-clip pewpew-syncro-fetch-clips --only built-inakura-terraces
+    cue_stem_needed=0 # fetched above, once
   elif selected overlord-separation && { { selected overlord-human-reference && [[ "$overlord_ok" == 1 ]]; } || { check_overlord_clips; [[ -z "$overlord_clips_reason" ]]; }; }; then
     # the same fetch as above, once: the weights of the second command of overlord-separation (only when its clips are, or will be, cut)
     log "== Setup (for the part overlord-separation) Bandit v2 multi weights"
+    setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
+    cue_stem_needed=0 # fetched above, once
+  fi
+  if [[ "$cue_stem_needed" == 1 ]]; then
+    # the stem of the dbz clip is separated by cue-events-dbz itself (one clip, bandit-v2-multi), not by separation-clips-bandit-v2
+    log "== Setup (for the part cue-events-dbz) Bandit v2 multi weights"
     setup_step fetch-bandit-v2 pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation
   fi
 fi
@@ -778,6 +855,9 @@ run_part() { # run_part ID
       return
     fi
   fi
+  if [[ "$id" == cue-events-dbz ]]; then # the Bandit v2 voice stem of the clip: reused, made, or n/a with the reason
+    prepare_cue_stem
+  fi
   for line in "${PART_TABLE[@]}"; do
     IFS='|' read -r lid _ _ needs save mode repeat cmd <<<"$line"
     [[ "$lid" == "$id" ]] || continue
@@ -786,6 +866,7 @@ run_part() { # run_part ID
     fi
     local out_file="$out_dir/$mode.json" words=()
     build_words "$cmd" "$out_file"
+    [[ "$id" != cue-events-dbz || "$cue_stem_used" != 1 ]] || words+=(--stems "$CUE_STEM_DIR")
     if [[ "$save" == none ]]; then
       run_command "$id-prepare" "${words[@]}"
       if [[ "$run_status" -ne 0 ]]; then
@@ -884,7 +965,7 @@ run_part() { # run_part ID
   elif [[ "$part_failed" == 1 ]]; then
     set_result "$id" failed "$part_error ($ok_runs of $runs runs ok)$reuse_text" "$first_code" "$first_last"
   elif [[ "$id" == cue-events-dbz ]]; then
-    set_result "$id" ok "1 run, the table is kept as $save_name.md$reuse_text"
+    set_result "$id" ok "1 run, the table is kept as $save_name.md; $cue_stem_note$reuse_text"
   elif [[ "$id" == overlord-human-reference ]]; then
     set_result "$id" ok "1 run, the block is kept as $block_name.md, the baseline as $baseline_name.md$reuse_text"
   elif [[ "$id" == dub-timing-episode ]]; then
