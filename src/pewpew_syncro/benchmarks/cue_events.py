@@ -275,18 +275,21 @@ def summarize(results: Sequence[ClipResult]) -> dict[str, dict[str, int]]:
     return summary
 
 
-def recovery(results: Sequence[ClipResult]) -> dict[str, tuple[int, int]]:
+def recovery(results: Sequence[ClipResult]) -> dict[str, tuple[int, int | None]]:
     """Per kind: (cues lost on the mix, of those the cues whose window is found on the voice stem).
 
-    Only the clips that have a stem count.
+    When some lost cues of the kind have a stem result, only those cues count. When lost cues exist but none has one,
+    the recovered count is None (not measured). A kind without lost cues gives (0, 0).
     """
-    counts = {kind: [0, 0] for kind in (vocalization.SPEECH, vocalization.VOCALIZATION)}
-    for result in results:
-        for row in result.rows:
-            if row.stem_found is not None:
-                counts[row.kind][0] += 1
-                counts[row.kind][1] += row.stem_found
-    return {kind: (lost, found) for kind, (lost, found) in counts.items()}  # lists to tuples
+    summary: dict[str, tuple[int, int | None]] = {}
+    for kind in (vocalization.SPEECH, vocalization.VOCALIZATION):
+        rows = [row for result in results for row in result.rows if row.kind == kind]
+        measured = [row for row in rows if row.stem_found is not None]
+        if measured:
+            summary[kind] = (len(measured), sum(bool(row.stem_found) for row in measured))
+        else:
+            summary[kind] = (len(rows), None if rows else 0)
+    return summary
 
 
 def _labels(labels: tuple[str, ...] | None) -> str:
@@ -355,12 +358,13 @@ def render(results: Sequence[ClipResult], notes: Sequence[str] = (), stems: bool
     if stems:
         out.append("")
         out += [
-            f"lost on the mix / recovered on the stem ({kind}): {lost} / {found}"
+            f"lost on the mix / recovered on the stem ({kind}): {lost} / {'n/a' if found is None else found}"
             for kind, (lost, found) in recovery(results).items()
         ]
         out += ["", (
             "Recovered: lost on the mix and a decode window overlaps the cue on the voice stem (same VAD settings). "
-            "Clips without a stem are not counted; their stem values are `n/a`."
+            "Clips without a stem are not counted; their stem values are `n/a`. When no lost cue of a kind has a stem "
+            "result, the first number counts the cues lost on the mix and the recovery is `n/a` (not measured)."
         )]
     out += ["", *(f"Note: {note}" for note in notes)] if notes else []
     return "\n".join(out) + "\n"

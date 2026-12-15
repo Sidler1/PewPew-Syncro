@@ -482,14 +482,33 @@ def test_without_stems_the_report_is_exactly_the_one_without_the_stem_additions(
     assert cue_events.render([result], ["a note"]) == NO_STEM_REPORT
 
 
-def test_with_stems_requested_a_clip_without_a_stem_shows_n_a_and_is_not_counted():
+def test_with_stems_requested_a_clip_without_a_stem_shows_n_a_and_an_unmeasured_recovery():
     result = ClipResult("fight", 3, [CueRow(1, "x", "speech", ("speech",), None, 0.1)])
 
     report = cue_events.render([result], ["fight: no voice stem"], stems=True)
 
     assert "| 1 | x | speech | speech | n/a | 0.10 | n/a | n/a |" in report
-    assert "\nlost on the mix / recovered on the stem (speech): 0 / 0\n" in report
+    assert "\nlost on the mix / recovered on the stem (speech): 1 / n/a\n" in report
+    assert "\nlost on the mix / recovered on the stem (vocalization): 0 / 0\n" in report
     assert "Note: fight: no voice stem" in report
+
+
+def test_with_two_clips_only_the_clip_with_a_stem_counts_and_a_kind_without_any_stem_result_is_n_a():
+    with_stem = ClipResult("a", 4, [
+        CueRow(1, "x", "speech", (), (), 0.1, 0.9, True),
+        CueRow(2, "x", "speech", (), (), 0.1, 0.2, False),
+    ], has_stem=True)
+    without_stem = ClipResult("b", 2, [
+        CueRow(1, "x", "speech", (), None, 0.1),
+        CueRow(2, "x", "vocalization", (), None, 0.1),
+    ])
+
+    assert cue_events.recovery([with_stem, without_stem]) == {"speech": (2, 1), "vocalization": (1, None)}
+
+    report = cue_events.render([with_stem, without_stem], stems=True)
+
+    assert "\nlost on the mix / recovered on the stem (speech): 2 / 1\n" in report
+    assert "\nlost on the mix / recovered on the stem (vocalization): 1 / n/a\n" in report
 
 
 def test_the_run_gives_na_and_a_visible_reason_for_a_clip_whose_stem_is_missing(tmp_path, monkeypatch):
@@ -505,6 +524,8 @@ def test_the_run_gives_na_and_a_visible_reason_for_a_clip_whose_stem_is_missing(
     assert [(row.stem_silero_max, row.stem_found) for row in results[0].rows] == [(None, None), (None, None)]
     assert vad.calls == [1]
     assert "| 1 | はい | speech | none | n/a | 0.20 | n/a | n/a |" in report
+    assert "\nlost on the mix / recovered on the stem (speech): 1 / n/a\n" in report
+    assert "\nlost on the mix / recovered on the stem (vocalization): 1 / n/a\n" in report
     assert "Note: fight: no voice stem <stems>/fight.voice.wav; the stem column stays n/a, as do" in report
 
 
