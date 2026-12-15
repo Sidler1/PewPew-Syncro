@@ -176,7 +176,7 @@ The evidence is in [high-cer-clips.md](high-cer-clips.md); nobody has listened t
 | `built-inakura-terraces` | Built from a Wikipedia reading, a music bed and effects ([below](#built-clip-with-true-stems)) | 1:00 | One clean speaker with pauses over music and effects, with the exact true speech and background stems; no `de.srt`, so only the separation bench and the ASR-only runs use it |
 | `dbz-goku-vs-vegeta` | Dragon Ball Z fight, provided by the founder (local file, git-ignored, not redistributable) | 3:15 | Anime fight with music and effects, spoken lines, screams, a laugh and grunts; `ja.srt` and `vocalizations.tsv` are unchecked machine drafts ([format](vocalizations.md)) |
 
-The four local-only `overlord-*` clips with human references are described in [their own section](#overlord-clips-local-only-human-references); they are not in this table because their ranges are not set yet.
+The four local-only `overlord-*` clips with human references are described in [their own section](#overlord-clips-local-only-human-references); they are not in this table because they are local-only; their ranges are set since the founder run of 2026-12-15.
 
 The five public clips are cuts of public domain films hosted on Wikimedia Commons (template PD-Japan-film; the proof quote is in each `metadata.json`); the film, time range and licence basis of each are in [Origin and licence of the cuts](#origin-and-licence-of-the-cuts). The licence reasoning is the project's reading of the Commons statement, not legal advice.
 
@@ -198,7 +198,7 @@ It downloads the four sources (5 MB, checked by size, SHA-1 and SHA-256) into th
 | `benchmarks/clips/built-inakura-terraces/reference-speech.wav` | True speech, 16-bit PCM, 44.1 kHz stereo, same length as the mix, sample 0 is sample 0 of the mix |
 | `benchmarks/clips/built-inakura-terraces/reference-background.wav` | True background (music and effects), same format |
 
-This clip is the first part of the [mini set](separation-mini-set.md) of the voice separation on the CPU (with one 30 s window of `sisters-gion-1936`).
+This clip is the first part of the [mini set](separation-mini-set.md) of the voice separation on the CPU (with one 30 s window of `sisters-gion-1936`). Its separation values: BandIt Plus on the CPU in [bench.md](bench.md#reference-based-values) and `bandit-v2-multi` on the GPU in [the block of 2026-12-15](bench_separation-bandit-v2_20261215.md) (SI-SDR voice 23.2 dB, SI-SDR background 17.5 dB, speech in background -42.2 dB; BandIt Plus 24.0, 18.3 and -47.1).
 
 Both WAV files are git-ignored like the media. `metadata.json`, `ja.srt` and the recipe are committed. The command checks that the clip file holds exactly speech + background (the integer samples add up with no difference) and that the speech-to-background ratio equals the value in `metadata.json` within 0.05 dB. A second run is skipped without any network access; a changed `build` section rebuilds.
 
@@ -233,14 +233,16 @@ The build is deterministic: no random numbers, no resampling (all sources are 44
 
 **Local only.** The clips have `"local_only": true`. The video and the subtitles are copyrighted: they stay on the founder's machine, are never committed (git-ignored in the clip folders), never fetched (`pewpew-syncro-fetch-clips` only says why a clip is skipped) and no agent sees them. Only the `metadata.json` of each clip, the ranges file and the code are in the repository. The free clips of the table above therefore stay the workers' regression set. A clip is scored by the bench only when its video, `ja.srt` and `de.srt` are in its folder and its range is set; otherwise the bench skips it with the reason ([bench.md](bench.md#human-reference-clips)).
 
-| Clip | Scene type | Length | Time range in the episode | Checked subtitle offset |
+| Clip | Scene type | Length (s, audio of the bench) | Time range in the episode | Applied offset (s) and verdict of the check |
 | --- | --- | --- | --- | --- |
-| `overlord-dialogue` | Dialogue: two or more people talking, little else | 30 to 45 s | open | open |
-| `overlord-fight` | Fight: shouts, effects and music under short spoken lines | 30 to 45 s | open | open |
-| `overlord-quiet` | Quiet scene: soft speech or pauses, little music or noise | 30 to 45 s | open | open |
-| `overlord-music` | Music under speech: spoken lines with background music throughout | 30 to 45 s | open | open |
+| `overlord-dialogue` | Dialogue: two or more people talking, little else | 33.0 | 10:08 to 10:41 | +0.00, `ok` (best +0.26) |
+| `overlord-fight` | Fight: shouts, effects and music under short spoken lines | 30.0 | 18:30 to 19:00 | +0.36, `ok` (best +0.00) |
+| `overlord-quiet` | Quiet scene: soft speech or pauses, little music or noise | 32.0 | 15:50 to 16:22 | +0.00, `WEAK` (best -1.88, not applied) |
+| `overlord-music` | Music under speech: spoken lines with background music throughout | 45.0 | 02:00 to 02:45 | +0.00, `WEAK` (best -2.36, not applied) |
 
-The time ranges and the offsets are **open**: they are measured and entered by the founder's run, see [`overlord-human-reference`](open-measurements.md#overlord-human-reference). They are entered in one place only, `benchmarks/clips/overlord-ranges.json` (the episode label, the release name and per clip `start`, `end` and `offset`); the `metadata.json` of a clip does not repeat them. While a value there is `null` the clip counts as not set up. The tables of this page get the values from that file once the run has happened; none is invented here.
+**Source of the table (run of 2026-12-15).** The time ranges are those the founder entered in `benchmarks/clips/overlord-ranges.json` (committed with the run); the offsets are the four lines printed in front of [bench_overlord-human_20261215.md](bench_overlord-human_20261215.md) and are the ones written to that file; the lengths are the `audio s` of the clips in [bench_separation-overlord_20261215.md](bench_separation-overlord_20261215.md). The overlap share of the cue time with VAD speech, at the applied offset and at the best one, is 89 % and 92 % (`overlord-dialogue`), 88 % and 88 % (`overlord-fight`), 83 % and 85 % (`overlord-quiet`) and 58 % and 58 % (`overlord-music`). For `overlord-fight` the line reports an applied offset of +0.36 s and a best shift of +0.00 s with the same 88 % overlap at both, verdict `ok`.
+
+**What this shows and what it does not.** The check is a VAD estimate, not a listening check. Two clips are `ok` (dialogue, fight). The other two are `WEAK`: the estimate is not reliable under music and noise, and the estimates for them (-1.88 s and -2.36 s) are far beyond the tolerance but are **not applied**, as the rule says; whether the subtitles of `overlord-quiet` and `overlord-music` are shifted is **open** until somebody checks by ear. A shift there would move every CER and chrF of those clips, so the human-reference baseline, which has no number yet (the bench step of the run crashed, [`overlord-human-reference`](open-measurements.md#overlord-human-reference)), should be read with this in mind once it exists. The clips are entered in one place only, `benchmarks/clips/overlord-ranges.json` (the episode label, the release name and per clip `start`, `end` and `offset`); the `metadata.json` of a clip does not repeat them. While a value there is `null` the clip counts as not set up. The separation of these clips is in [separation-parts-eval.md, section 9.4](separation-parts-eval.md#94-overlord-clips-with-human-timed-cues-local-only-both-models).
 
 **Origin of the subtitles.** The founder downloads the human-written Japanese and German subtitles by hand from OpenSubtitles. The Overlord goal used no API: no tool of it downloads them and no URL is in its code. As an option, the separate command `pewpew-syncro-fetch-subtitles` can fetch them for the founder's own file with the founder's own OpenSubtitles account ([OpenSubtitles](../features/opensubtitles.md#the-command)); it saves them under `subtitles/` and picks the best hit and checks the offset on its own, but the part below does not call it and does not need it. They must be SRT files in UTF-8 and **must match the release of the video file** (same cut, frame rate and intro); a file of another release is shifted or has other lines. The release name is written to the ranges file (`--release`). Convert other formats to SRT first, for example with ffmpeg.
 
@@ -307,7 +309,20 @@ Known limit: a one-word label such as `Achtung:` at the start of a line is taken
 | Fight scene (impacts, calls under speech) | `priest-of-darkness-fight-1936` (references and annotation unchecked) |
 | Separation scored against true stems | `built-inakura-terraces` (SI-SDR and speech leak, [bench.md](bench.md#reference-based-values)) |
 | Anime fight with speech, music, effects and vocalizations | `dbz-goku-vs-vegeta` (local, copyrighted; references unchecked) |
-| Human references: dialogue, fight, quiet scene, music under speech | `overlord-dialogue`, `overlord-fight`, `overlord-quiet`, `overlord-music` (local, copyrighted; [set up by the founder's run](#overlord-clips-local-only-human-references), ranges open) |
+| Human references: dialogue, fight, quiet scene, music under speech | `overlord-dialogue`, `overlord-fight`, `overlord-quiet`, `overlord-music` (local, copyrighted; [set up by the founder's run](#overlord-clips-local-only-human-references), ranges entered, offsets checked) |
+
+## Separation results by clip group
+
+The numbers of the founder GPU run of 2026-12-15 for the clips of this page, kept apart by group (no total across groups; the values are copied from the named blocks and read in [separation-parts-eval.md, section 9](separation-parts-eval.md#9-founder-gpu-run-of-2026-12-15-bandit-v2-and-overlord)):
+
+| Group | Clips | Cues (reference) | Block | Voice leakage of `bandit-v2-multi` | Kind of reference |
+| --- | --- | --- | --- | --- | --- |
+| 1936 films (public clips) | `humanity-balloons-1937`, `mr-thank-you-1936`, `priest-of-darkness-fight-1936`, `sisters-gion-1936`, `sisters-gion-quiet-1936` | machine-drafted, unchecked | [bench_separation-bandit-v2_20261215.md](bench_separation-bandit-v2_20261215.md) | 0.231, 0.125, 0.072, 0.264, 0.602 (in that order) | no true stems; Silero is the judge |
+| Built clip | `built-inakura-terraces` | exact (placement times of the recipe) | the same block | 0.000; SI-SDR voice 23.2 dB, SI-SDR background 17.5 dB, speech in background -42.2 dB | true speech and background stems |
+| Overlord (local-only) | `overlord-dialogue`, `overlord-fight`, `overlord-quiet`, `overlord-music` | human-timed | [BandIt Plus](bench_separation-overlord_20261215.md), [`bandit-v2-multi`](bench_separation-overlord-bandit-v2_20261215.md) | in the order dialogue, fight, quiet, music: 0.000, 0.000, 0.000, 0.189; BandIt Plus 0.262, 0.074, 0.473, 0.546 | human cues, no stems |
+| `dbz-goku-vs-vegeta` (local-only) | `dbz-goku-vs-vegeta` | machine-drafted, unchecked | [bench_separation-bandit-v2_20261215.md](bench_separation-bandit-v2_20261215.md) | 0.000; `mix_speech` 0.434; per cue kind `speech` 0.000 and `vocalization` 0.000 | no true stems; Silero does not hear shouts |
+
+**Conclusion.** The four groups have four different kinds of reference, so their values are not one scale: the films and `dbz-goku-vs-vegeta` have machine-drafted, unchecked cues, the Overlord clips human-timed ones, and only the built clip has true stems against which the models can be scored without the Silero judge. Silero is the judge for everything else; it does not hear shouts and loses cues of `dbz-goku-vs-vegeta` in the mix ([cue events](bench_cue-events-dbz_20261215.md)). Nobody listened to any of the stems (the [listening sheet](listening-sheet_20261215.md) is empty), the run is one run per model and clip, and the human-reference baseline (CER and chrF of the Overlord clips) has no value because its bench step crashed. What the run does not change: the clips, their references and the clip list stay as they were.
 
 ## Open points
 
