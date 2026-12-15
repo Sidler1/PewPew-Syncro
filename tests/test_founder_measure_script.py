@@ -86,6 +86,7 @@ echo "===== END REPORT ====="
 
 FAKE_CUE_EVENTS = """#!/usr/bin/env bash
 echo "cue $* [CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset} HIP_VISIBLE_DEVICES=${HIP_VISIBLE_DEVICES-unset}]" >>"$CALLS"
+if [[ -n "$LINK_DRIVER" ]]; then exec "$LINK_PYTHON" "$LINK_DRIVER" cue "$@"; fi  # the real cue_events, see LINK_DRIVER
 echo "Note: a clip was skipped" >&2
 if [[ -n "$FAKE_CUE_FAIL" ]]; then
   echo "No clip was analysed: no report written." >&2
@@ -127,6 +128,7 @@ if [[ " $* " == *" pewpew_syncro.benchmarks.clip_stem "* ]]; then
     echo "Error: the voice separation failed: out of memory" >&2
     exit 1
   fi
+  if [[ -n "$LINK_DRIVER" ]]; then exec "$LINK_PYTHON" "$LINK_DRIVER" stem "$@"; fi  # the real clip_stem, see LINK_DRIVER
   args=("$@")
   clip=""
   model=""
@@ -1667,6 +1669,127 @@ def test_the_list_shows_the_cue_events_part_open_with_the_reason_that_only_the_s
     assert f"{CUE_PART}: open only for the stem values" in done.stderr
     assert "no kept block has the lines `lost on the mix / recovered on the stem (speech|vocalization)`" in done.stderr
     assert "bandit-v2-multi voice stem of dbz-goku-vs-vegeta (batch size 1)" in done.stderr
+
+
+# The script and the two Python commands it connects, run for real with fakes only at the process boundary: `uv`, the weights
+# fetch and the two models (the separation step, Silero, FireRedVAD) and ffmpeg. The fake `python -m ...clip_stem` and the fake
+# `pewpew-syncro-cue-events` run the real `clip_stem.main` and `cue_events.main` through this driver.
+LINK_DRIVER = """
+import dataclasses
+import sys
+from pathlib import Path
+
+import numpy as np
+import soundfile
+
+from pewpew_syncro.benchmarks import clip_stem, cue_events
+
+RATE = cue_events.SAMPLE_RATE
+clip_stem.CLIPS_DIR = cue_events.CLIPS_DIR = Path("benchmarks/clips")
+LOOKED_AT = Path("looked-at-stems.txt")
+
+
+class Step:  # the separation step: writes a voice stem where the pipeline would
+    def __init__(self, worker_args=()):
+        self.worker_args = list(worker_args)
+
+    def run(self, context):
+        context.config.voice_path.write_bytes(b"voice stem")
+        return dataclasses.replace(context, artifacts={"voice": context.config.voice_path})
+
+
+def extract(ffmpeg, source, wav, language=None):  # ffmpeg: a mix gives ones, a stem twos; a stem that is not a file fails
+    assert source.is_file(), f"no file {source}"
+    if source.name.endswith(cue_events.STEM_SUFFIX):
+        LOOKED_AT.write_text(source.as_posix() + "\\n", encoding="utf-8")
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    soundfile.write(str(wav), np.full(10 * RATE, 2 if source.name.endswith(cue_events.STEM_SUFFIX) else 1, dtype=np.int16), RATE, subtype="PCM_16")
+
+
+class Vad:  # the mix has one window (cue 5), the stem finds windows in cues 1, 3 and 4; a 0.9 chunk at 0.32 s on the stem
+    def analyze(self, audio):
+        if int(round(float(audio[0]) * 32768)) == 2:
+            probabilities = [0.1] * 320
+            probabilities[10] = 0.9
+            return [(0.2, 0.8), (4.2, 4.8), (6.2, 6.8), (8.0, 9.0)], probabilities
+        return [(8.0, 9.0)], [0.05] * 320
+
+
+class Events:
+    def label(self, samples):
+        return {}
+
+
+clip_stem.SeparateVoice = Step
+cue_events.check_ffmpeg = lambda: "ffmpeg"
+cue_events.extract_16k = extract
+cue_events.SileroVad = Vad
+cue_events.FireRedEvents = lambda weights: Events()
+cue_events.ensure_weights = lambda: None
+mode, words = sys.argv[1], sys.argv[2:]
+sys.exit(clip_stem.main(words[2:]) if mode == "stem" else cue_events.main(words))  # words[:2] is `-m module`
+"""
+
+LINK_ANNOTATION = (
+    "cue\tstart_s\tend_s\tkind\ttext\n"
+    "1\t0.0\t1.0\tspeech\ta\n2\t2.0\t3.0\tspeech\tb\n3\t4.0\t5.0\tvocalization\tc\n"
+    "4\t6.0\t7.0\tvocalization\td\n5\t8.0\t9.0\tspeech\te\n"
+)
+
+
+def local_clip_with_annotation(root: Path) -> None:
+    folder = root / "benchmarks" / "clips" / "dbz-goku-vs-vegeta"
+    source = {"file": "Vegeta-Vs-Goku.mp4", "sha256": DBZ_SHA}
+    (folder / "metadata.json").write_text(json.dumps({"local_only": True, "source": source}), encoding="utf-8")
+    (folder / "vocalizations.tsv").write_text(LINK_ANNOTATION, encoding="utf-8")
+
+
+def run_linked(tmp_path: Path, **env: str):
+    driver = tmp_path / "link_driver.py"
+    driver.parent.mkdir(parents=True, exist_ok=True)
+    driver.write_text(LINK_DRIVER, encoding="utf-8")
+    return run_script(
+        tmp_path, "--only", CUE_PART, before=local_clip_with_annotation, LINK_DRIVER=str(driver), LINK_PYTHON=sys.executable, **env
+    )
+
+
+def list_again(tmp_path: Path):
+    """`--list` in the repository the run left behind, with the block that the run kept."""
+    environment = {"PATH": str(tmp_path / "tools"), "HOME": str(tmp_path / "home" / "alice"), "FOUNDER_MEASURE_DATE": DATE}
+    return subprocess.run(
+        [BASH, "scripts/founder-measure.sh", "--list"], cwd=tmp_path / "repo", env=environment, capture_output=True, text=True,
+        check=False,
+    )
+
+
+def test_the_stem_the_script_makes_is_the_one_cue_events_reads_and_its_recovered_lines_are_the_ones_list_looks_for(tmp_path):
+    done = run_linked(tmp_path)
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "clipstem") == [STEM_CALL]  # the stem was made by the real clip_stem, for this one clip
+    root = tmp_path / "repo"
+    assert (root / STEM_DIR / STEM_FILE).read_bytes() == b"voice stem"
+    assert (root / "looked-at-stems.txt").read_text(encoding="utf-8").strip() == f"{STEM_DIR}/{STEM_FILE}"  # what cue_events opened
+    block = (root / "docs" / "benchmarks" / f"bench_cue-events-dbz_{DATE}.md").read_text(encoding="utf-8")
+    assert "| Silero max p (stem) | window found (stem) |" in block
+    assert "| 1 | a | speech | none | none | 0.05 | 0.90 | yes |" in block  # cue 1: the 0.9 chunk and a window on the stem
+    assert "| 2 | b | speech | none | none | 0.05 | 0.10 | no |" in block
+    assert "\nlost on the mix / recovered on the stem (speech): 2 / 1\n" in block  # cues 1 and 2 lost on the mix, cue 1 found
+    assert "\nlost on the mix / recovered on the stem (vocalization): 2 / 2\n" in block
+    listed = list_again(tmp_path)
+    assert listed.returncode == 0, listed.stderr
+    assert f"{CUE_PART}: the stem values are kept in docs/benchmarks/bench_cue-events-dbz_{DATE}.md" in listed.stderr
+
+
+def test_without_a_stem_the_real_cue_events_prints_no_recovered_lines_and_list_says_the_stem_values_are_open(tmp_path):
+    done = run_linked(tmp_path, FAKE_STEM_FAIL="1")
+
+    assert done.returncode == 0, done.stderr
+    assert "--stems" not in cue_call(tmp_path)
+    block = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_cue-events-dbz_{DATE}.md").read_text(encoding="utf-8")
+    assert "recovered on the stem" not in block and "window found (stem)" not in block
+    listed = list_again(tmp_path)
+    assert f"{CUE_PART}: open only for the stem values" in listed.stderr
 
 
 RECOVERED_LINES = (
