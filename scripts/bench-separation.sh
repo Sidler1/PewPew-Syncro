@@ -2,17 +2,19 @@
 # One command for the separation quality bench: setup, public clips, weights, run, report block.
 #
 #   scripts/bench-separation.sh [--clips NAME ...] [--episode FILE]     (run it in the repository root)
-#   scripts/bench-separation.sh --episode-only --episode FILE
+#   scripts/bench-separation.sh --episode-only --episode FILE [--separation-model MODEL] [--inference-batch-size N]
 #
 # Any argument but --episode is passed on to `pewpew-syncro-bench --separation` (for example --clips NAME ...); the
 # clip fetch is then limited to those clips. `--separation-model bandit-v2-multi` is passed on like that (the weights have
 # to be fetched first: `pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation`) and, with
 # --episode, also to the episode run, so both runs use the same model. Without it nothing changes (BandIt Plus).
-# `--inference-batch-size N` is passed on to the clip bench the same way (lower memory, longer runtime; not to the episode run).
+# `--inference-batch-size N` is passed on the same way, to the clip bench and, with --episode, to the episode run (lower
+# memory, longer runtime). Without it neither run gets the option and the model's own value stays.
 # With --episode FILE the script also runs `pewpew-syncro-bench --episode FILE --separate-voice --preset best` after the clip
 # bench (same separation extra; one run, preset best only: the separation does not depend on the preset), appends its report block to the one block to paste and cuts two 20 s excerpts of the
 # episode's background stem, centred on the first two part seams (from the worker's part and overlap defaults).
-# With --episode-only (it needs --episode FILE and no other argument) the script runs the environment setup and only the
+# With --episode-only (it needs --episode FILE and no other argument but --separation-model and --inference-batch-size,
+# which go to the episode run) the script runs the environment setup and only the
 # episode step (the episode run and its seam excerpts): no clip fetch, no clip bench, no seam comparison. The block to paste
 # is the episode part, headed by a line that says the clip bench was skipped.
 # Variables, all optional:
@@ -95,24 +97,38 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-# The model of the clip bench is the model of the episode run too (default: none given, the bench's own default).
+# The model and the inference batch size of the clip bench are those of the episode run too (default: none given, the
+# bench's own defaults). other_args are the arguments that are for the clip bench alone.
 model_flags=()
-model_shown=""
+batch_flags=()
+other_args=()
 for ((i = 0; i < ${#clip_args[@]}; i++)); do
   case "${clip_args[i]}" in
     --separation-model)
       [[ $((i + 1)) -lt ${#clip_args[@]} ]] || fail "--separation-model needs a model: --separation-model MODEL"
       model_flags=(--separation-model "${clip_args[i + 1]}")
+      i=$((i + 1))
       ;;
     --separation-model=*) model_flags=(--separation-model "${clip_args[i]#--separation-model=}") ;;
+    --inference-batch-size)
+      [[ $((i + 1)) -lt ${#clip_args[@]} ]] || fail "--inference-batch-size needs a number: --inference-batch-size N"
+      batch_flags=(--inference-batch-size "${clip_args[i + 1]}")
+      i=$((i + 1))
+      ;;
+    --inference-batch-size=*) batch_flags=(--inference-batch-size "${clip_args[i]#--inference-batch-size=}") ;;
+    *) other_args+=("${clip_args[i]}") ;;
   esac
 done
+model_shown=""
 if [[ "${#model_flags[@]}" -gt 0 ]]; then
   model_shown=" ${model_flags[*]}"
 fi
+if [[ "${#batch_flags[@]}" -gt 0 ]]; then
+  model_shown="$model_shown ${batch_flags[*]}" # the "Episode run:" line names both
+fi
 if [[ "$episode_only" == 1 ]]; then
   [[ -n "$episode" ]] || fail "--episode-only needs the episode file: --episode-only --episode FILE"
-  [[ "${#clip_args[@]}" -eq 0 ]] || fail "--episode-only runs no clip bench, so it takes no other argument (got: ${clip_args[*]})"
+  [[ "${#other_args[@]}" -eq 0 ]] || fail "--episode-only runs no clip bench, so it takes no other argument than --separation-model and --inference-batch-size (got: ${other_args[*]})"
 fi
 if [[ -n "$episode" && ! -f "$episode" ]]; then
   fail "--episode: file not found: $episode"
@@ -152,6 +168,12 @@ unset VIRTUAL_ENV
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 run_dir="benchmarks/results/separation/$stamp"
+# Two runs started in the same second get different folders, so their stems and excerpts never overwrite each other.
+run_number=1
+while [[ -e "$run_dir" ]]; do
+  run_number=$((run_number + 1))
+  run_dir="benchmarks/results/separation/$stamp-$run_number"
+done
 mkdir -p "$run_dir"
 block="$run_dir/report-block.txt"
 
@@ -218,7 +240,7 @@ if [[ -n "$episode" ]]; then
   echo "== $episode_step/$steps pewpew-syncro-bench --episode $episode --separate-voice --preset best (this takes a while)" >&2
   episode_block="$run_dir/episode-report-block.txt"
   uv run "${app_flags[@]}" pewpew-syncro-bench --episode "$episode" --separate-voice --preset best \
-    --separation-extra "$separation_extra" ${model_flags[@]+"${model_flags[@]}"} --output "$run_dir/episode.json" >"$episode_block" || episode_status=$?
+    --separation-extra "$separation_extra" ${model_flags[@]+"${model_flags[@]}"} ${batch_flags[@]+"${batch_flags[@]}"} --output "$run_dir/episode.json" >"$episode_block" || episode_status=$?
   {
     echo
     echo "Episode run: pewpew-syncro-bench --episode $episode_shown --separate-voice --preset best --separation-extra $separation_extra$model_shown"

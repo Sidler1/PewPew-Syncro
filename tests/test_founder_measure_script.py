@@ -200,7 +200,9 @@ FAKE_SEPARATION = """#!/usr/bin/env bash
 echo "separation $*" >>"$CALLS"
 mode=clips
 [[ " $* " == *" --episode-only "* ]] && mode=episode
-[[ " $* " == *" --separation-model bandit-v2-multi "* ]] && mode=bandit-v2
+if [[ " $* " == *" --separation-model bandit-v2-multi "* ]]; then
+  [[ "$mode" == episode ]] && mode=episode-bandit-v2 || mode=bandit-v2
+fi
 run_dir="benchmarks/results/separation/20261231T000000Z-$mode"
 mkdir -p "$run_dir/excerpts"
 {
@@ -211,22 +213,29 @@ mkdir -p "$run_dir/excerpts"
   echo "===== END REPORT ====="
 } >"$run_dir/report-block.txt"
 model_setting=""
-[[ "$mode" == bandit-v2 ]] && model_setting=', "separation_model": "bandit-v2-multi"'
-if [[ "$mode" != episode ]]; then
+[[ " $* " == *" --separation-model bandit-v2-multi "* ]] && model_setting=', "separation_model": "bandit-v2-multi"'
+if [[ " $* " != *" --episode-only "* ]]; then
   echo '{"mode": "separation", "settings": {"language": "ja"'"$model_setting"'}, "clips": {"clip-a": {' \\
     '"voice_leakage": 0.1, "leakage_floor": 0.02, "voice_rms_in_cues_db": -3.5,' \\
     '"excerpts": {"mix": "excerpts/clip-a.mix.wav", "background": "excerpts/clip-a.background.wav"}}}}' >"$run_dir/result.json"
 fi
 if [[ " $* " == *" --episode "* ]]; then
-  echo '{"mode": "episode", "settings": {"language": "ja"'"$model_setting"'}, "clips": {"episode": {' \\
-    '"separation_quality": {"voice_leakage": 0.2, "leakage_floor": 0.04, "voice_rms_in_cues_db": -4.0}}}}' >"$run_dir/episode.json"
-  : >"$run_dir/excerpts/episode.background_seam1.wav"
+  # the episode JSON names the video and its audio length; the tests set the seam excerpts and a different length per model
+  audio="${FAKE_EPISODE_AUDIO:-1422.1}"
+  seams="${FAKE_SEAMS_PLUS:-1}"
+  if [[ "$mode" == episode-bandit-v2 ]]; then
+    audio="${FAKE_EPISODE_AUDIO_V2:-$audio}"
+    seams="${FAKE_SEAMS_V2:-1}"
+  fi
+  echo '{"mode": "episode", "episode": "episode.mkv", "settings": {"language": "ja"'"$model_setting"'}, "clips": {"episode": {' \\
+    '"audio_seconds": '"$audio"', "separation_quality": {"voice_leakage": 0.2, "leakage_floor": 0.04, "voice_rms_in_cues_db": -4.0}}}}' >"$run_dir/episode.json"
+  for seam in $seams; do : >"$run_dir/excerpts/episode.background_seam$seam.wav"; done
   mkdir -p "$run_dir/episode-best"
   [[ -n "$FAKE_NO_DE_SRT" ]] || printf '1\\n00:00:01,000 --> 00:00:02,000\\nHallo\\n' >"$run_dir/episode-best/episode.de.srt"
 fi
 echo "The block is also saved as $run_dir/report-block.txt"
 cat "$run_dir/report-block.txt"
-[[ "$mode" == episode ]] || echo "Result JSON: $run_dir/result.json"
+[[ " $* " == *" --episode-only "* ]] || echo "Result JSON: $run_dir/result.json"
 if [[ " $* " == *" --episode "* ]]; then
   echo "  Result JSON: $run_dir/episode.json"
 fi
@@ -368,6 +377,7 @@ PARTS_ON_HOLD = ("episode-merge-gap-3", "vad-extra-episode")
 DEFAULT_FILES = {
     "separation-clips": ["bench_separation_"],
     "separation-clips-bandit-v2": ["bench_separation-bandit-v2_"],
+    "separation-episode-bandit-v2": ["bench_separation-episode-bandit-v2_"],
     "regression-baseline": ["bench_fast_best_"],
     "vad-on-off-gpu": ["bench_vad-on_", "bench_vad-off_"],
     "vad-merge-gap-gpu": ["bench_vad-merge-gap-0_", "bench_vad-merge-gap-1_", "bench_vad-merge-gap-30_"],
@@ -412,6 +422,7 @@ def test_all_parts_run_and_every_block_is_saved_under_its_name(tmp_path):
         "separation",
         BANDIT_V2_CALL,
         "separation --episode-only --episode episode.mkv",
+        EPISODE_V2_CALL,
     ]
     assert f"bench_separation-episode_{DATE}.md" in names and f"bench_separation-episode_{DATE}.json" in names
     assert f"bench_separation_{DATE}.json" not in names and f"bench_separation-bandit-v2_{DATE}.json" not in names
@@ -580,6 +591,7 @@ def test_a_failed_pull_fails_the_part_and_skips_only_its_own_runs(tmp_path):
 
 
 BANDIT_V2_CALL = "separation --separation-model bandit-v2-multi --inference-batch-size 1"
+EPISODE_V2_CALL = "separation --episode-only --episode episode.mkv --separation-model bandit-v2-multi --inference-batch-size 1"
 
 
 def test_the_bandit_v2_part_alone_runs_the_clip_bench_with_the_model_and_saves_its_own_file(tmp_path):
@@ -806,6 +818,149 @@ def test_a_failing_separation_run_fails_each_part_with_its_own_error_line(tmp_pa
     assert re.search(r"^  failed\s+separation-episode\s.*Error: the episode run exited with 1", done.stdout, re.MULTILINE)
 
 
+EPISODE_V2 = "separation-episode-bandit-v2"
+WEIGHTS_FETCH = "fetch pewpew-syncro-fetch-models --separation-model bandit-v2-multi --only-separation"
+
+
+def test_the_list_shows_the_episode_bandit_v2_part_open_in_the_separation_group_right_after_the_episode_part(tmp_path):
+    done = run_script(tmp_path, "--list")
+
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    at = lines.index("separation-episode\tgroup separation\tstatus open\tneeds episode")
+    assert lines[at + 1] == f"{EPISODE_V2}\tgroup separation\tstatus open\tneeds episode"
+
+
+def test_only_the_episode_bandit_v2_part_runs_exactly_its_command_with_the_weights_fetched_before_it(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", EPISODE_V2)
+
+    assert done.returncode == 0, done.stderr
+    assert calls_of(tmp_path, "separation") == [EPISODE_V2_CALL]  # no clip bench, no BandIt Plus episode run
+    lines = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert lines.count(WEIGHTS_FETCH) == 1 and lines.index(WEIGHTS_FETCH) < lines.index(EPISODE_V2_CALL)
+    # what separation-episode needs in its setup is prepared too: the separation environment and the Ollama model of `best`
+    assert lines[0] == "uv sync --extra separation-rocm [UV_PROJECT_ENVIRONMENT=.venv-separation]"
+    assert calls_of(tmp_path, "ollama") == ["ollama pull qwen3.5:9b"]
+    assert re.search(rf"^  ok\s+{EPISODE_V2}\s", done.stdout, re.MULTILINE)
+    assert re.search(r"^  not run\s+separation-episode\s", done.stdout, re.MULTILINE)
+    block = (tmp_path / "repo" / "docs" / "benchmarks" / f"bench_separation-episode-bandit-v2_{DATE}.md").read_text(encoding="utf-8")
+    assert "separation args: --episode-only --episode episode.mkv --separation-model bandit-v2-multi --inference-batch-size 1" in block
+
+
+def test_without_the_episode_file_the_episode_bandit_v2_part_is_not_run_with_the_reason_like_the_episode_part(tmp_path):
+    done = run_script(tmp_path, "--only", f"separation-episode,{EPISODE_V2},batch-spread")
+
+    assert done.returncode == 0, done.stderr
+    reason = "needs the episode file: run the script again with --episode FILE"
+    lines = done.stdout.splitlines()
+    assert f"{EPISODE_V2} NOT RUN: {reason}" in lines and f"separation-episode NOT RUN: {reason}" in lines
+    row = summary_row(summary_file(tmp_path), EPISODE_V2)
+    assert row[1] == "skipped" and row[2] == "-" and reason in row[3]
+    assert calls_of(tmp_path, "separation") == []
+    assert WEIGHTS_FETCH not in (tmp_path / "calls.log").read_text(encoding="utf-8")  # nothing to run, no weights
+    assert re.search(r"^  ok\s+batch-spread\s", done.stdout, re.MULTILINE)  # the rest runs
+    assert not [name for name in kept(tmp_path) if "episode-bandit-v2" in name]
+
+
+def test_the_two_episode_parts_keep_their_own_block_and_json_files_in_one_run(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{EPISODE_V2}")
+
+    assert done.returncode == 0, done.stderr
+    names = kept(tmp_path)
+    for mode in ("separation-episode", "separation-episode-bandit-v2"):
+        assert f"bench_{mode}_{DATE}.md" in names and f"bench_{mode}_{DATE}.json" in names
+    folder = tmp_path / "repo" / "docs" / "benchmarks"
+    plus_block = (folder / f"bench_separation-episode_{DATE}.md").read_text(encoding="utf-8")
+    v2_block = (folder / f"bench_separation-episode-bandit-v2_{DATE}.md").read_text(encoding="utf-8")
+    assert "bandit-v2-multi" not in plus_block and "--separation-model bandit-v2-multi --inference-batch-size 1" in v2_block
+    assert '"separation_model"' not in (folder / f"bench_separation-episode_{DATE}.json").read_text(encoding="utf-8")
+    assert '"separation_model": "bandit-v2-multi"' in (folder / f"bench_separation-episode-bandit-v2_{DATE}.json").read_text(encoding="utf-8")
+    assert calls_of(tmp_path, "separation") == ["separation --episode-only --episode episode.mkv", EPISODE_V2_CALL]
+    assert f"docs/benchmarks/bench_separation-episode-bandit-v2_{DATE}.json" in done.stdout[done.stdout.index("Files written"):]
+
+
+def test_an_existing_episode_bandit_v2_block_is_not_overwritten(tmp_path):
+    def earlier(root: Path) -> None:
+        (root / "docs" / "benchmarks" / f"bench_separation-episode-bandit-v2_{DATE}.md").write_text("kept", encoding="utf-8")
+
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", EPISODE_V2, before=earlier)
+
+    assert done.returncode == 0, done.stderr
+    folder = tmp_path / "repo" / "docs" / "benchmarks"
+    assert (folder / f"bench_separation-episode-bandit-v2_{DATE}.md").read_text(encoding="utf-8") == "kept"
+    assert f"bench_separation-episode-bandit-v2_{DATE}_2.md" in kept(tmp_path)
+    assert f"bench_separation-episode-bandit-v2_{DATE}_2.json" in kept(tmp_path)
+
+
+def test_the_weights_of_the_bandit_v2_parts_are_fetched_once_when_several_are_selected(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", f"separation-clips-bandit-v2,{EPISODE_V2}")
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines().count(WEIGHTS_FETCH) == 1
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, EPISODE_V2_CALL]
+    skipped = run_script(tmp_path / "skipped", "--episode", "episode.mkv", "--only", EPISODE_V2, SKIP_SETUP="1")
+    assert skipped.returncode == 0, skipped.stderr
+    assert calls_of(tmp_path / "skipped", "fetch") == [] and calls_of(tmp_path / "skipped", "ollama") == []
+
+
+def test_the_weights_are_still_fetched_once_when_a_selected_bandit_v2_part_has_no_input_of_its_own(tmp_path):
+    # separation-clips-bandit-v2 needs the dbz clip (missing here) and overlord-separation the Overlord clips (not cut here):
+    # both are skipped, and the episode part, which has its file, still gets its weights, once
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", f"separation-clips-bandit-v2,overlord-separation,{EPISODE_V2}", dbz=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines().count(WEIGHTS_FETCH) == 1
+    assert calls_of(tmp_path, "separation") == [EPISODE_V2_CALL]
+    assert re.search(r"^  skipped\s+separation-clips-bandit-v2\s", done.stdout, re.MULTILINE)
+    assert re.search(r"^  skipped\s+overlord-separation\s", done.stdout, re.MULTILINE)
+    assert re.search(rf"^  ok\s+{EPISODE_V2}\s", done.stdout, re.MULTILINE)
+
+
+def test_the_weights_are_still_fetched_for_the_clips_part_when_the_episode_bandit_v2_part_has_no_episode_file(tmp_path):
+    done = run_script(tmp_path, "--only", f"separation-clips-bandit-v2,{EPISODE_V2}")
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines().count(WEIGHTS_FETCH) == 1
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL]
+    assert f"{EPISODE_V2} NOT RUN: needs the episode file: run the script again with --episode FILE" in done.stdout
+
+
+def test_a_failing_episode_part_does_not_stop_the_episode_bandit_v2_part_and_each_keeps_its_exit_code(tmp_path):
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{EPISODE_V2}",
+        FAKE_SEPARATION_EXIT="3", FAKE_SEPARATION_FAIL_ON="episode",
+    )
+
+    assert done.returncode == 1
+    assert calls_of(tmp_path, "separation") == ["separation --episode-only --episode episode.mkv", EPISODE_V2_CALL]
+    assert any(line.startswith("separation-episode FAILED (exit 3): Error: the episode run exited with 1") for line in done.stdout.splitlines())
+    assert f"{EPISODE_V2} FAILED" not in done.stdout
+    text = summary_file(tmp_path)
+    assert summary_row(text, "separation-episode")[1:3] == ["failed", "3"]
+    assert summary_row(text, EPISODE_V2)[1:3] == ["ok", "-"]
+    assert f"bench_separation-episode-bandit-v2_{DATE}.json" in kept(tmp_path)
+
+
+def test_a_failing_episode_bandit_v2_part_does_not_stop_the_episode_part_or_the_parts_after_it(tmp_path):
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{EPISODE_V2},overlord-separation,batch-spread",
+        *OVERLORD_ARGS, FAKE_SEPARATION_EXIT="4", FAKE_SEPARATION_FAIL_ON="episode-bandit-v2",
+    )
+
+    assert done.returncode == 1
+    assert any(
+        line.startswith(f"{EPISODE_V2} FAILED (exit 4): Error: the episode-bandit-v2 run exited with 1") for line in done.stdout.splitlines()
+    )
+    assert "separation-episode FAILED" not in done.stdout
+    text = summary_file(tmp_path)
+    assert summary_row(text, EPISODE_V2)[1:3] == ["failed", "4"]
+    assert summary_row(text, "separation-episode")[1:3] == ["ok", "-"]
+    assert summary_row(text, "batch-spread")[1] == "ok"  # a part after it still ran
+    assert f"bench_separation-episode-bandit-v2_{DATE}.md" in kept(tmp_path)  # its block is kept, marked as a failed run
+
+
 def test_home_cache_and_repository_prefixes_are_replaced_in_the_saved_files(tmp_path):
     done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "batch-spread,separation-episode")
 
@@ -972,7 +1127,7 @@ def test_a_default_run_runs_only_the_open_current_parts_and_leaves_backlog_and_d
 
     assert done.returncode == 0, done.stderr
     # the open current parts run: the Bandit v2 clips, the episode, the open backlog entry that moved to group asr
-    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv"]
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv", EPISODE_V2_CALL]
     bench = calls_of(tmp_path, "bench")
     # 4 of asr-split-gaps-gpu, the rescue "on" and the extra pass "on": the "off" runs of vad-rescue-gpu and vad-extra-firered-gpu
     # are the command of split-off-run1 and run once; the whole-episode run of the extra pass is on hold
@@ -980,7 +1135,10 @@ def test_a_default_run_runs_only_the_open_current_parts_and_leaves_backlog_and_d
     assert sum("--asr-split-at-gaps" in call for call in bench) == 2
     assert sum("--vad-rescue-threshold 0.3" in call for call in bench) == 1  # vad-rescue-gpu: the "on" run
     assert sum("--vad-extra firered" in call for call in bench) == 1  # vad-extra-firered-gpu: the "on" run, no episode run
-    for part in ("separation-clips-bandit-v2", "separation-episode", "asr-split-gaps-gpu", "vad-rescue-gpu", "vad-extra-firered-gpu"):
+    for part in (
+        "separation-clips-bandit-v2", "separation-episode", "separation-episode-bandit-v2", "asr-split-gaps-gpu", "vad-rescue-gpu",
+        "vad-extra-firered-gpu",
+    ):
         assert re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
     # no backlog bench command, no done part, no part on hold
     for part in ("separation-clips", "regression-baseline", *PARTS_ON_HOLD, *[p for p, (_, g) in doc_overview().items() if g == "backlog"]):
@@ -1048,7 +1206,7 @@ def test_include_backlog_brings_the_backlog_parts_and_their_models_back(tmp_path
     for part in (p for p, (_, group) in doc_overview().items() if group == "backlog"):
         assert re.search(rf"^  ok\s+{part}\s", done.stdout, re.MULTILINE), part
     # a done part outside the backlog and the part on hold stay out
-    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv"]
+    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv", EPISODE_V2_CALL]
     assert "Left out by default: done 2, hold 2" in done.stdout
     assert "not run  backlog" not in done.stdout
 
@@ -1225,6 +1383,140 @@ def test_the_reused_path_in_the_summary_and_the_sheet_holds_no_home_or_repositor
     text = (tmp_path / "repo" / "docs" / "benchmarks" / SHEET).read_text(encoding="utf-8")
     assert done.returncode == 0, done.stderr
     assert "alice" not in done.stdout + text and str(tmp_path) not in done.stdout + text
+
+
+def earlier_episode(
+    root: Path, stamp: str, *, audio: float = 1422.1, name: str = "episode.mkv", seams: tuple[int, ...] = (1,), excerpts: bool = True,
+    text: str | None = None,
+) -> None:
+    """An earlier BandIt Plus episode run in the results folder (fixture JSON and empty excerpt files, no audio)."""
+    folder = root / "benchmarks" / "results" / "separation" / stamp
+    (folder / "excerpts").mkdir(parents=True)
+    section = {"audio_seconds": audio, "separation_quality": {"voice_leakage": 0.3, "leakage_floor": 0.05, "voice_rms_in_cues_db": -5.0}}
+    report = {"mode": "episode", "episode": name, "settings": {"language": "ja"}, "clips": {Path(name).stem: section}}
+    (folder / "episode.json").write_text(json.dumps(report) if text is None else text, encoding="utf-8")
+    for number in seams if excerpts else ():
+        (folder / "excerpts" / f"{Path(name).stem}.background_seam{number}.wav").write_bytes(b"")
+
+
+def test_the_sheet_puts_both_models_of_the_same_episode_side_by_side_and_marks_the_seam_only_one_has(tmp_path):
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{EPISODE_V2}", FAKE_SEAMS_PLUS="1", FAKE_SEAMS_V2="1 2",
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert f"listening sheet: docs/benchmarks/{SHEET} (3 rows)" in done.stdout  # the missing row is no excerpt
+    rows = sheet_rows(tmp_path)
+    assert [(row[0], row[1], row[2]) for row in rows] == [
+        ("episode", "bandit-plus", "seam 1"),
+        ("episode", "bandit-v2-multi", "seam 1"),
+        ("episode", "bandit-plus", "seam 2"),
+        ("episode", "bandit-v2-multi", "seam 2"),
+    ]
+    # the excerpts of the two runs are different files in different run folders: neither can overwrite the other
+    assert "20261231T000000Z-episode/excerpts/episode.background_seam1.wav" in rows[0][3]
+    assert "20261231T000000Z-episode-bandit-v2/excerpts/episode.background_seam1.wav" in rows[1][3]
+    assert rows[2][3].startswith("missing: ") and rows[2][4:7] == ["absent", "absent", "absent"]
+    assert "20261231T000000Z-episode-bandit-v2/excerpts/episode.background_seam2.wav" in rows[3][3]
+    assert rows[0][4:7] == ["0.200", "0.040", "-4.0"] and rows[0][7:] == ["", "", ""]
+    assert "reused, not run again" not in done.stdout  # both models ran: nothing is reused
+
+
+def test_the_sheet_with_only_the_bandit_plus_episode_has_its_rows_and_no_missing_marker(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", "separation-episode", FAKE_SEAMS_PLUS="1 2")
+
+    assert done.returncode == 0, done.stderr
+    rows = sheet_rows(tmp_path)
+    assert [(row[1], row[2]) for row in rows] == [("bandit-plus", "seam 1"), ("bandit-plus", "seam 2")]
+    assert not any(row[3].startswith("missing") for row in rows)
+    assert "reused" not in done.stdout and "note:" not in done.stdout
+
+
+def test_the_sheet_with_only_the_bandit_v2_episode_has_its_rows_and_a_note_when_no_earlier_run_exists(tmp_path):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", EPISODE_V2, FAKE_SEAMS_V2="1 2")
+
+    assert done.returncode == 0, done.stderr
+    rows = sheet_rows(tmp_path)
+    assert [(row[0], row[1], row[2]) for row in rows] == [("episode", "bandit-v2-multi", "seam 1"), ("episode", "bandit-v2-multi", "seam 2")]
+    assert not any(row[3].startswith("missing") for row in rows)
+    assert (
+        "  note: no earlier default-model run of the same episode with excerpts under benchmarks/results/separation, "
+        "so the sheet has no bandit-plus episode rows"
+    ) in done.stdout
+
+
+def test_results_of_different_episodes_are_never_paired_on_the_sheet(tmp_path):
+    done = run_script(
+        tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{EPISODE_V2}",
+        FAKE_EPISODE_AUDIO="1422.1", FAKE_EPISODE_AUDIO_V2="900.0", FAKE_SEAMS_PLUS="1", FAKE_SEAMS_V2="1 2",
+    )
+
+    assert done.returncode == 0, done.stderr
+    rows = sheet_rows(tmp_path)
+    assert [(row[1], row[2]) for row in rows] == [
+        ("bandit-plus", "seam 1"), ("bandit-v2-multi", "seam 1"), ("bandit-v2-multi", "seam 2"),
+    ]
+    assert not any(row[3].startswith("missing") for row in rows)  # nothing is compared across the two lengths
+
+
+def test_a_bandit_v2_episode_run_alone_reuses_the_newest_earlier_bandit_plus_run_of_the_same_episode(tmp_path):
+    def earlier(root: Path) -> None:
+        earlier_episode(root, "20261201T080000Z", seams=(1, 2))
+        earlier_episode(root, "20261205T080000Z", seams=(1, 2))  # the newest of the same episode
+        earlier_episode(root, "20261206T080000Z", audio=900.0)  # newer, but another episode: never picked
+
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", EPISODE_V2, before=earlier)
+
+    assert done.returncode == 0, done.stderr
+    summary = done.stdout[done.stdout.index("== Listening sheet"):]
+    reused = "  reused, not run again: benchmarks/results/separation/20261205T080000Z/episode.json (newest earlier bandit-plus run of the same episode"
+    assert reused in summary
+    assert summary.index(f"listening sheet: docs/benchmarks/{SHEET} (3 rows)") < summary.index(reused) < summary.index("Files written")
+    rows = sheet_rows(tmp_path)
+    assert [(row[1], row[2]) for row in rows] == [
+        ("bandit-plus", "seam 1"), ("bandit-v2-multi", "seam 1"), ("bandit-plus", "seam 2"), ("bandit-v2-multi", "seam 2"),
+    ]
+    assert rows[3][3].startswith("missing")  # the earlier run has seams 1 and 2, this v2 run only seam 1
+    assert rows[0][4:7] == ["0.300", "0.050", "-5.0"]  # the metrics of the reused run's JSON
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        pytest.param(lambda root: earlier_episode(root, "20261205T080000Z", audio=900.0), id="another-audio-length"),
+        pytest.param(lambda root: earlier_episode(root, "20261205T080000Z", name="other.mkv"), id="another-episode-name"),
+        pytest.param(lambda root: earlier_episode(root, "20261205T080000Z", excerpts=False), id="no-excerpt-files"),
+        pytest.param(lambda root: earlier_episode(root, "20261205T080000Z", text='{"mode": "episode", "clips": '), id="broken-json"),
+        pytest.param(lambda root: earlier_episode(root, "20261205T080000Z", text='{"mode": "episode"}'), id="partial-json"),
+        pytest.param(lambda root: earlier_episode(root, "20261231T000001Z"), id="not-earlier-than-this-run"),
+    ],
+)
+def test_an_earlier_episode_run_that_does_not_qualify_is_not_reused_and_nothing_fails(tmp_path, earlier):
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", EPISODE_V2, before=earlier)
+
+    assert done.returncode == 0, done.stderr
+    assert "reused, not run again" not in done.stdout
+    assert "  note: no earlier default-model run of the same episode with excerpts under benchmarks/results/separation" in done.stdout
+    assert [(row[1], row[2]) for row in sheet_rows(tmp_path)] == [("bandit-v2-multi", "seam 1")]
+    assert re.search(rf"^  ok\s+{EPISODE_V2}\s", done.stdout, re.MULTILINE)
+
+
+def test_a_broken_result_file_of_the_run_itself_does_not_abort_the_script_or_the_sheet(tmp_path):
+    def broken(root: Path) -> None:
+        # the BandIt Plus run is replaced by a fixture that wrote a truncated JSON; the v2 run is fine
+        (root / "scripts" / "bench-separation.sh").write_text(
+            FAKE_SEPARATION.replace(
+                "echo \"The block is also saved",
+                "[[ \" $* \" == *\" --separation-model \"* ]] || printf '{\"mode\": \"episode\", \"clips\": ' >\"$run_dir/episode.json\"\necho \"The block is also saved",
+            ),
+            encoding="utf-8",
+        )
+
+    done = run_script(tmp_path, "--episode", "episode.mkv", "--only", f"separation-episode,{EPISODE_V2}", before=broken)
+
+    assert done.returncode == 0, done.stderr
+    assert [(row[1], row[2]) for row in sheet_rows(tmp_path)] == [("bandit-v2-multi", "seam 1")]
+    assert re.search(r"^  ok\s+separation-episode\s", done.stdout, re.MULTILINE)
 
 
 EXTRA_PART = "vad-extra-firered-gpu"
@@ -2262,8 +2554,10 @@ def test_a_default_run_with_the_overlord_files_runs_the_two_model_commands_besid
     done = run_script(tmp_path, "--episode", "episode.mkv", *OVERLORD_ARGS)
 
     assert done.returncode == 0, done.stderr
-    assert calls_of(tmp_path, "separation") == [BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv", OVERLORD_PLUS_CALL, OVERLORD_V2_CALL]
-    assert len(set(calls_of(tmp_path, "separation"))) == 4
+    assert calls_of(tmp_path, "separation") == [
+        BANDIT_V2_CALL, "separation --episode-only --episode episode.mkv", EPISODE_V2_CALL, OVERLORD_PLUS_CALL, OVERLORD_V2_CALL,
+    ]
+    assert len(set(calls_of(tmp_path, "separation"))) == 5
     weights = [call for call in calls_of(tmp_path, "fetch") if "bandit-v2-multi --only-separation" in call]
     assert len(weights) == 1  # the weights of both Bandit v2 parts are fetched once
 

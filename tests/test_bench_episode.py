@@ -354,6 +354,81 @@ def test_the_report_and_json_have_the_separation_stats_with_separate_voice(separ
     assert rows[header + 1] == ["ep01", "394.6", "2.5", "385.0", "7.1", "0.97", "0.71", "10.26"]
 
 
+def worker_call(tmp_path):
+    """The one argument list the fake separation worker was started with."""
+    from test_separation import calls_of
+
+    (call,) = calls_of(tmp_path / "env" / "bin" / "python")
+    return call
+
+
+def test_an_inference_batch_size_reaches_the_worker_and_the_settings_of_the_episode_run(separating, tmp_path, capsys):
+    episode, install = separating
+    install(json.dumps(SEPARATION_STATS))
+
+    code, out = run_episode(episode, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu", "--inference-batch-size", "1")
+
+    assert code == 0
+    call = worker_call(tmp_path)
+    assert call[-4:-2] == ["--inference-batch-size", "1"] and call[-2] == "--stems-dir"
+    assert call.count("--inference-batch-size") == 1
+    (report,) = reports_in(out)
+    assert report["settings"]["inference_batch_size"] == 1
+    saved = json.loads((episode.parent / "out.json").read_text(encoding="utf-8"))
+    assert saved["settings"]["inference_batch_size"] == 1
+
+
+def test_the_model_and_the_batch_size_of_the_episode_run_both_reach_the_worker_and_the_json(separating, tmp_path, capsys, monkeypatch):
+    from pewpew_syncro import separation
+
+    episode, install = separating
+    install(json.dumps(SEPARATION_STATS))
+    monkeypatch.setattr(separation, "require_models", lambda model: tmp_path / "models")
+
+    code, out = run_episode(
+        episode, capsys, "--preset", "best", "--separate-voice", "--separation-extra", "cpu",
+        "--separation-model", "bandit-v2-multi", "--inference-batch-size", "1",
+    )
+
+    assert code == 0
+    call = worker_call(tmp_path)
+    assert call[call.index("--separation-model") + 1] == "bandit-v2-multi"
+    assert call[call.index("--inference-batch-size") + 1] == "1"
+    (report,) = reports_in(out)
+    assert (report["settings"]["separation_model"], report["settings"]["inference_batch_size"]) == ("bandit-v2-multi", 1)
+
+
+def test_without_an_inference_batch_size_the_worker_command_and_the_settings_are_as_before(separating, tmp_path, capsys):
+    episode, install = separating
+    install(json.dumps(SEPARATION_STATS))
+
+    code, out = run_episode(episode, capsys, "--preset", "fast", "--separate-voice", "--separation-extra", "cpu")
+
+    assert code == 0
+    call = worker_call(tmp_path)
+    assert "--inference-batch-size" not in call and call[-2] == "--stems-dir"  # the stems folder stays the last pair
+    (report,) = reports_in(out)
+    assert "inference_batch_size" not in report["settings"] and report["settings"]["separation_model"] == "bandit-plus"
+    saved = json.loads((episode.parent / "out.json").read_text(encoding="utf-8"))
+    assert "inference_batch_size" not in saved["settings"]
+
+
+def test_the_batch_size_of_an_episode_run_needs_the_voice_separation(episode, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--episode", str(episode), "--inference-batch-size", "2"])
+
+    assert stopped.value.code == 2
+    assert "--inference-batch-size needs --separation, or --episode with --separate-voice" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "two"])
+def test_an_unusable_batch_size_is_refused_for_the_episode_run_too(episode, capsys, value):
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--episode", str(episode), "--separate-voice", "--inference-batch-size", value])
+
+    assert stopped.value.code == 2 and "--inference-batch-size" in capsys.readouterr().err
+
+
 def test_the_seams_of_the_worker_are_in_the_json_and_in_a_background_row_of_the_report(separating, capsys):
     episode, install = separating
     seams = {"voice": [], "background": [{"seam_s": 297.5, "disagreement_db": -31.2, "max_abs_diff": 0.0412}]}
