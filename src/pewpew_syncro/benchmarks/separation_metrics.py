@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -181,11 +181,66 @@ def music_effects_loss_db(mix: Any, background: Any, sample_rate: int, intervals
     hold no samples or the mix is silent there.
     """
     mix, background = _aligned(mix, background)
-    inside = merge_intervals(intervals, len(mix) / sample_rate)
+    return _loss_db(mix, background, sample_rate, merge_intervals(intervals, len(mix) / sample_rate))
+
+
+def _loss_db(mix: Any, background: Any, sample_rate: int, inside: Sequence[Interval]) -> float | None:
+    """The loss of `music_effects_loss_db` for aligned signals and merged intervals."""
     wanted, reference = _inside(mix, sample_rate, inside), _inside(background, sample_rate, inside)
     if not wanted.size:
         return None
     return _db(float(np.sum((wanted - reference) ** 2)), float(np.sum(wanted**2)))
+
+
+# Shortest time (seconds) a side of the loss split needs for a dB value: a few chunks at a span edge are no measurement.
+MIN_SPLIT_SECONDS = 1.0
+
+
+class LossSplit(NamedTuple):
+    """The loss outside the cues, split by the judge's speech on the mix; dB is None under `MIN_SPLIT_SECONDS`."""
+
+    speech_free_loss_db: float | None
+    speech_loss_db: float | None
+    speech_free_seconds: float
+    speech_seconds: float
+
+
+def _intersection(first: Sequence[Interval], second: Sequence[Interval]) -> list[Interval]:
+    """The parts covered by both lists, each sorted and without overlaps inside itself."""
+    result: list[Interval] = []
+    i, j = 0, 0
+    while i < len(first) and j < len(second):
+        start, end = max(first[i][0], second[j][0]), min(first[i][1], second[j][1])
+        if end > start:
+            result.append((start, end))
+        if first[i][1] <= second[j][1]:
+            i += 1
+        else:
+            j += 1
+    return result
+
+
+def music_effects_loss_split(
+    mix: Any, background: Any, sample_rate: int, cues: Sequence[Interval], mix_speech_spans: Sequence[Interval]
+) -> LossSplit:
+    """`music_effects_loss_db` of the time outside the cues, split into speech-free and speech time of the mix.
+
+    `mix_speech_spans` are the judge's speech spans on the mix in seconds (computed by the caller, never here); they
+    may overlap and reach past the clip. Speech time is the out-of-cue time inside them, speech-free time the rest, so
+    both lengths add up to the out-of-cue time. A side shorter than `MIN_SPLIT_SECONDS` has no dB value (None) but
+    keeps its real seconds.
+    """
+    mix, background = _aligned(mix, background)
+    duration = len(mix) / sample_rate
+    outside = complement_intervals(cues, duration)
+    speech_spans = merge_intervals(mix_speech_spans, duration)
+    sides = (_intersection(outside, complement_intervals(speech_spans, duration)), _intersection(outside, speech_spans))
+    seconds = [total_seconds(side) for side in sides]
+    free_db, speech_db = (
+        _loss_db(mix, background, sample_rate, side) if time >= MIN_SPLIT_SECONDS else None
+        for side, time in zip(sides, seconds, strict=True)
+    )
+    return LossSplit(free_db, speech_db, seconds[0], seconds[1])
 
 
 def _centred_mono(first: Any, second: Any) -> tuple[Any, Any]:

@@ -63,6 +63,23 @@ CUE_KIND_NOTE = (
 ABSENT = "absent"  # the value of a stem metric when the stem was not written (older run, or no separate stems)
 SEAM_WINDOW_S = 2.5  # the background of the two runs is compared this far either side of each seam
 SEPARATION_METRICS = ("voice_leakage", "rms_ratio_db", "music_effects_loss_db", "leakage_floor", "voice_rms_in_cues_db")
+# The loss out of cues split by the judge's speech on the mix: (dB key, seconds key) of the speech-free and the speech side.
+LOSS_SPLIT_SIDES = (("loss_speech_free_db", "loss_speech_free_seconds"), ("loss_speech_db", "loss_speech_seconds"))
+LOSS_SPLIT_KEYS = tuple(key for side in LOSS_SPLIT_SIDES for key in side)
+LOSS_SPLIT_HEADER = [
+    "loss out of cues, speech-free dB", "speech-free s", "loss out of cues, speech dB", "speech s",
+]
+LOSS_SPLIT_NOTES = (
+    (
+        "loss out of cues, speech-free / speech: the same loss split by the judge's speech on the original mix (one judge run "
+        "on the mix per clip), each with its seconds; n/a = under "
+        f"{separation_metrics.MIN_SPLIT_SECONDS:g} s of that time (the seconds are still shown)"
+    ),
+    (
+        "TOTAL of the two split losses: mean over the clips that have a value for that side (n/a clips left out); "
+        "its seconds are the sum over those clips"
+    ),
+)
 # Against the true stems of a clip with `references` in its metadata.json; the table headers are in the same order.
 REFERENCE_METRICS = ("si_sdr_voice_db", "si_sdr_background_db", "speech_in_background_db")
 REFERENCE_HEADER = ["SI-SDR voice dB", "SI-SDR bg dB", "speech in bg dB"]
@@ -280,9 +297,27 @@ def per_stem_metrics(
     return result
 
 
-def mix_speech_metric(mix: Any, rate: int, cues: list[tuple[float, float]]) -> float | None:
-    """`mix_speech_in_cues` of a clip: the leakage judge on the original mix, once per clip and the same for every model."""
-    return separation_metrics.mix_speech_in_cues(mix, rate, cues)
+def mix_speech_metric(
+    mix: Any, rate: int, cues: list[tuple[float, float]], spans: list[tuple[float, float]] | None = None
+) -> float | None:
+    """`mix_speech_in_cues` of a clip: the leakage judge on the original mix, once per clip and the same for every model.
+
+    `spans` are the judge's speech spans on the mix when the caller already has them; the judge is then not run again.
+    """
+    return separation_metrics.mix_speech_in_cues(mix, rate, cues, vad=None if spans is None else _spans_judge(spans))
+
+
+def loss_split_metrics(
+    mix: Any, background: Any, rate: int, cues: list[tuple[float, float]], mix_spans: list[tuple[float, float]]
+) -> dict[str, float | None]:
+    """The loss out of cues in speech-free and in speech time of the mix, each with its seconds (None dB: too little time)."""
+    split = separation_metrics.music_effects_loss_split(mix, background, rate, cues, mix_spans)
+    return {
+        "loss_speech_free_db": split.speech_free_loss_db,
+        "loss_speech_db": split.speech_loss_db,
+        "loss_speech_free_seconds": round(float(split.speech_free_seconds), 3),
+        "loss_speech_seconds": round(float(split.speech_seconds), 3),
+    }
 
 
 QUALITY_CUES_LABEL ="cues: own ASR transcript, not a reference"
@@ -294,7 +329,7 @@ def quality_not_computed(reason: str) -> dict[str, Any]:
     return {
         "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": reason,
         "audio_seconds": None, "cues": None, "cue_seconds": None, "mix_speech_in_cues": None, "stems": None,
-        **dict.fromkeys(SEPARATION_METRICS),
+        **dict.fromkeys(SEPARATION_METRICS), **dict.fromkeys(LOSS_SPLIT_KEYS),
     }
 
 
@@ -333,14 +368,18 @@ def episode_quality(video: Path, config: Config, context: PipelineContext) -> di
             return quality_not_computed("the ASR segments lie outside the audio, so there are no cues")
         metrics = _stem_metrics(stems["background"], stems["voice"], mix, rate, cues, duration)
         per_stem = per_stem_metrics(metrics, read_raw_stems(config.output_dir / STEMS_DIR, rate), mix, rate, cues)
+        mix_spans = separation_metrics.silero_speech_spans(mix, rate)  # the one judge run on the mix
+        mix_speech = mix_speech_metric(mix, rate, cues, mix_spans)
+        loss_split = loss_split_metrics(mix, stems["background"], rate, cues, mix_spans)
     except Exception as err:  # noqa: BLE001, bench-only: the metrics must never fail the episode
         return quality_not_computed(f"the metrics failed ({type(err).__name__})")
     return {
         "cues_label": QUALITY_CUES_LABEL, "vad_note": QUALITY_VAD_NOTE, "not_computed": None,
         "audio_seconds": round(duration, 3), "cues": len(cues), "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
-        "mix_speech_in_cues": mix_speech_metric(mix, rate, cues),
+        "mix_speech_in_cues": mix_speech,
         "stems": per_stem,
         **metrics,
+        **loss_split,
     }
 
 
@@ -455,12 +494,14 @@ def separate_clip(
     stats = dataclasses.asdict(context.separation_stats) if context.separation_stats else {}
     spans = None if kind_cues is None else separation_metrics.silero_speech_spans(background, rate)
     metrics = _stem_metrics(background, voice, mix, rate, cues, duration, spans)
+    mix_spans = separation_metrics.silero_speech_spans(mix, rate)  # once per clip: it does not depend on the model
     row = {
         "audio_seconds": round(duration, 3),
         "cues": len(cues),
         "cue_seconds": round(separation_metrics.total_seconds(cues), 3),
-        "mix_speech_in_cues": mix_speech_metric(mix, rate, cues),  # once per clip: it does not depend on the model
+        "mix_speech_in_cues": mix_speech_metric(mix, rate, cues, mix_spans),
         **metrics,
+        **loss_split_metrics(mix, background, rate, cues, mix_spans),
         **reference_metrics(clip.references, voice, background, rate),
         "stems": per_stem_metrics(metrics, raw, mix, rate, cues),
         **({} if kind_cues is None else {CUE_KIND_KEY: metrics_by_cue_kind(kind_cues, background, voice, mix, rate, duration, spans)}),
@@ -548,6 +589,31 @@ def cue_kind_rows(label: str, by_kind: dict[str, Any] | None) -> list[list[str]]
     ]
 
 
+def loss_split_total(rows: list[dict[str, Any]]) -> dict[str, float | None]:
+    """The TOTAL of the split losses: per side the mean dB over the clips with a value, and the seconds of those clips.
+
+    A clip whose side is n/a (or that has no such key, an older row) is left out of both. With no row that has the keys
+    at all, everything is None; with rows but none counting, the dB is None and the seconds 0.0.
+    """
+    if not any(key in row for row in rows for key in LOSS_SPLIT_KEYS):
+        return dict.fromkeys(LOSS_SPLIT_KEYS)
+    total: dict[str, float | None] = {}
+    for db_key, seconds_key in LOSS_SPLIT_SIDES:
+        counted = [row for row in rows if row.get(db_key) is not None]
+        total[db_key] = _mean([row[db_key] for row in counted])
+        total[seconds_key] = round(sum(row.get(seconds_key) or 0.0 for row in counted), 3)
+    return total
+
+
+def loss_split_cells(values: dict[str, Any]) -> list[str]:
+    """The four table cells of the split losses (dB, seconds, dB, seconds) of a row; n/a for a missing or None value."""
+    cells = []
+    for db_key, seconds_key in LOSS_SPLIT_SIDES:
+        cells.append("n/a" if values.get(db_key) is None else f"{values[db_key]:.1f}")
+        cells.append("n/a" if values.get(seconds_key) is None else f"{values[seconds_key]:.2f}")  # 2 digits: 0.99 s is no 1.0 s
+    return cells
+
+
 def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     """The TOTAL row: the metrics are means over the clips, audio and runtime sums, the peaks maxima."""
     if not clips:
@@ -561,6 +627,7 @@ def separation_total(clips: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         "mix_speech_in_cues": _mean([row.get("mix_speech_in_cues") for row in rows]),
         "stems": mean_stems([row.get("stems") for row in rows]),
         **{key: _mean([row[key] for row in rows]) for key in SEPARATION_METRICS},
+        **loss_split_total(rows),
         **{key: _mean([row.get(key) for row in rows]) for key in REFERENCE_METRICS},
         "wall_seconds": None if None in wall else sum(wall),
         "peak_vram_reserved_gib": _max([row["peak_vram_reserved_gib"] for row in rows]),
@@ -693,13 +760,13 @@ def _human_lines(human: dict[str, Any]) -> list[str]:
             name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
             cell(values.get("mix_speech_in_cues"), 3), cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
             cell(values["leakage_floor"], 3), cell(values["voice_rms_in_cues_db"], 1), cell(values["wall_seconds"], 1),
-            cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
+            cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2), *loss_split_cells(values),
         ]
         for name, values in sections.items()
     ]
     header = [
         "clip", "audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
-        "wall s", "peak VRAM GiB", "peak RSS GiB",
+        "wall s", "peak VRAM GiB", "peak RSS GiB", *LOSS_SPLIT_HEADER,
     ]
     stem_table = [row for name, values in sections.items() for row in stem_rows(name, values.get("stems"))]
     kind_table = [row for name, values in sections.items() for row in cue_kind_rows(name, values.get(CUE_KIND_KEY))]
@@ -733,7 +800,7 @@ def render_separation_report(
             name, cell(values["audio_seconds"], 1), str(values["cues"]), cell(values["voice_leakage"], 3),
             cell(values.get("mix_speech_in_cues"), 3), cell(values["rms_ratio_db"], 1), cell(values["music_effects_loss_db"], 1),
             cell(values["leakage_floor"], 3), cell(values["voice_rms_in_cues_db"], 1), cell(values["wall_seconds"], 1),
-            cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2),
+            cell(values["peak_vram_reserved_gib"], 2), cell(values["peak_rss_gib"], 2), *loss_split_cells(values),
         ]
         for name, values in sections.items()
     ]
@@ -759,7 +826,7 @@ def render_separation_report(
     if rows:
         header = [
             "clip", "audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB",
-            "wall s", "peak VRAM GiB", "peak RSS GiB", *(REFERENCE_HEADER if with_references else []),
+            "wall s", "peak VRAM GiB", "peak RSS GiB", *LOSS_SPLIT_HEADER, *(REFERENCE_HEADER if with_references else []),
         ]
         lines += [
             "", format_table(header, rows), "",
@@ -771,6 +838,7 @@ def render_separation_report(
             "RMS in cues: background relative to the mix inside the cues in dB (the voice removed lowers it)",
             f"loss out of cues: energy of mix - background relative to the mix outside the cues in dB "
             f"({separation_metrics.DB_FLOOR:g} = floor, nothing lost; 0 = all lost)",
+            *LOSS_SPLIT_NOTES,
             "leak_floor: share of the time outside the cues with VAD speech in the background stem (the judge's false alarms)",
             "voice_dB: voice stem relative to the mix inside the cues in dB (very negative = the voice stem is near silent)",
             "TOTAL: the metrics are means over the clips, audio s and wall s sums, the peaks maxima; n/a = not measured",
