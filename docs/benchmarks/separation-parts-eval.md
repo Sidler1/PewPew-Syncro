@@ -1,6 +1,6 @@
 # Evaluation: part-wise voice separation on the RX 9070
 
-What the founder's run of `scripts/founder-measure.sh` (2026-12-07, commit 31c6130) says about the part-wise voice separation (BandIt Plus, parts of 300 s with 5 s overlap, [usage.md](../usage.md#voice-separation)). Sections 1 to 5 use only the committed result files; nothing in them was measured, estimated or edited, and a value that the files do not hold is marked **absent**. Sections 6 and 8 are the exception: CPU measurements made for this page (BandIt Plus in section 6, Bandit v2 `multi` in section 8).
+What the founder's run of `scripts/founder-measure.sh` (2026-12-07, commit 31c6130) says about the part-wise voice separation (BandIt Plus, parts of 300 s with 5 s overlap, [usage.md](../usage.md#voice-separation)). Sections 1 to 5 use only the committed result files; nothing in them was measured, estimated or edited, and a value that the files do not hold is marked **absent**. Sections 6 and 8 are the exception: CPU measurements made for this page (BandIt Plus in section 6, Bandit v2 `multi` in section 8). Section 9 reads the founder's second GPU run (2026-12-15) the same way as sections 1 to 5, from its kept blocks only; the figures of sections 1 to 8 stay as the history of their own runs.
 
 Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-report-blocks)):
 
@@ -12,13 +12,14 @@ Sources, all unchanged copies of the report blocks ([kept blocks](bench.md#kept-
 
 | Question | Answer |
 | --- | --- |
-| Whole episode in parts within 8 GB? | **Not answered.** The committed files hold no episode run (section 1). Every clip fits in one part (at most 195.3 s), so no clip ran with 300 s parts and a seam |
-| Quality per clip | Measured on 6 clips: leakage 0.008 to 0.920, RMS in the cues -0.0 to -2.4 dB, loss out of the cues -22.4 to -36.7 dB. On the five public clips the leakage is 0.96 to 1.00 of `mix_speech_in_cues`, i.e. almost none of the speech Silero hears in the mix was removed; the dbz value is open (section 2) |
+| Whole episode in parts within 8 GB? | **Not answered.** The committed files hold no episode result (section 1); the episode part of the run of 2026-12-15 crashed in the ASR step ([section 9.5](#95-parts-of-the-run-without-values-and-what-stays-open)). Every clip fits in one part (at most 195.3 s), so no clip ran with 300 s parts and a seam |
+| Quality per clip | Measured on 6 clips: leakage 0.008 to 0.920, RMS in the cues -0.0 to -2.4 dB, loss out of the cues -22.4 to -36.7 dB. On the five public clips the leakage is 0.96 to 1.00 of `mix_speech_in_cues`, i.e. almost none of the speech Silero hears in the mix was removed; the dbz `mix_speech_in_cues` is 0.434 since the run of 2026-12-15 ([section 9.3](#93-dbz-goku-vs-vegeta-local-only-bandit-v2)) |
 | Seams | Measured with parts of 45 s and 5 s overlap, not 300 s: 19 seams, largest sample difference 0.3497, metrics unchanged within 0.8 dB. 300 s with 5 s overlap is **neither confirmed nor refuted**; the numbers do not point to a longer overlap, and the one large value needs listening (section 3) |
 | Failures | Separation: the episode part is missing; the cause is not in the files. Same run, outside separation: `split-on-run1` and `split-on-run2` crashed (section 4; fixed since commit `9d6884e`) |
-| Listening verdict | **Pending** (section 5) |
+| Listening verdict | **Pending** (section 5); the sheet of the run of 2026-12-15 is still empty |
 | Which stem holds the speech (CPU, 30 s windows, 5 public clips) | On 4 of 5 clips the `effects` stem, not `speech`, holds most of the speech the Silero judge hears in the cues; only `mr-thank-you-1936` has it in `speech` ([section 6](#6-per-stem-check-on-30-s-windows-cpu)). The stem names are not swapped, so this is the model's behaviour on 1930s audio and the starting point for the Bandit v2 comparison ([section 7](#7-finding-speech-is-not-separated-on-1930s-audio)) |
-| Bandit v2 `multi` per stem (CPU, same 30 s windows) | Silero judge, one window per clip: v2 moves the speech into `speech` clearly on `sisters-gion-1936` (0.747 against 0.312 of BandIt Plus) and partly on `humanity-balloons-1937` (0.556 against 0.467); not on `sisters-gion-quiet-1936` (0.081) and `priest-of-darkness-fight-1936` (0.030, unchanged). 339 to 355 s per window, 9.7 to 11.2 GiB peak RAM on the CPU ([section 8](#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu)). The RAM peak comes from inference (8 chunks per forward pass in the pinned config), not from the load; the opt-in `--inference-batch-size` lowers it to 6.1 GiB (4) and 2.2 GiB (1) with the same stems up to rounding ([memory peak](#memory-peak-of-bandit-v2-multi-ram-on-the-cpu)). Nobody listened; no GPU value, the VRAM against the 8 GB bar is an expectation only |
+| Bandit v2 `multi` per stem (CPU, same 30 s windows) | Silero judge, one window per clip: v2 moves the speech into `speech` clearly on `sisters-gion-1936` (0.747 against 0.312 of BandIt Plus) and partly on `humanity-balloons-1937` (0.556 against 0.467); not on `sisters-gion-quiet-1936` (0.081) and `priest-of-darkness-fight-1936` (0.030, unchanged). 339 to 355 s per window, 9.7 to 11.2 GiB peak RAM on the CPU ([section 8](#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu)). The RAM peak comes from inference (8 chunks per forward pass in the pinned config), not from the load; the opt-in `--inference-batch-size` lowers it to 6.1 GiB (4) and 2.2 GiB (1) with the same stems up to rounding ([memory peak](#memory-peak-of-bandit-v2-multi-ram-on-the-cpu)). Nobody listened; this row has no GPU value, the GPU run is the next row |
+| Bandit v2 `multi` on the GPU (run of 2026-12-15, 1 chunk) | Silero judge, one run: leakage 0.231, 0.125, 0.264 and 0.602 on the four 1936 clips where BandIt Plus had 0.755, 0.758, 0.920 and 0.789 (below 0.5 on three of the four; `sisters-gion-quiet-1936` stays above), 0.000 on `dbz-goku-vs-vegeta`, 0.000 to 0.189 on the four Overlord clips against 0.074 to 0.546 for BandIt Plus. Peak VRAM 1.30 GiB reserved, 0.98 GiB allocated. A larger loss out of the cues on every clip, nobody listened, the pinned 8 chunks and the whole episode not measured ([section 9](#9-founder-gpu-run-of-2026-12-15-bandit-v2-and-overlord)) |
 
 ## 1. Stability: runtime, peak VRAM, peak RAM
 
@@ -43,7 +44,7 @@ Source: clip table of [bench_separation_20261207.md](bench_separation_20261207.m
 
 | Clip | Cues | Leakage | mix_speech_in_cues | Leakage / mix_speech | RMS in cues (dB) | Loss out of cues (dB) |
 | --- | --- | --- | --- | --- | --- | --- |
-| dbz-goku-vs-vegeta | 24 | 0.008 | **open** | open | -2.0 | -26.1 |
+| dbz-goku-vs-vegeta | 24 | 0.008 | 0.434 (block of 2026-12-15, [section 9.3](#93-dbz-goku-vs-vegeta-local-only-bandit-v2)) | not formed here: the two values are from two runs | -2.0 | -26.1 |
 | humanity-balloons-1937 | 27 | 0.755 | 0.767 | 0.98 | -1.2 | -30.2 |
 | mr-thank-you-1936 | 24 | 0.758 | 0.776 | 0.98 | -2.4 | -22.4 |
 | priest-of-darkness-fight-1936 | 12 | 0.153 | 0.159 | 0.96 | -0.4 | -26.3 |
@@ -53,7 +54,7 @@ Source: clip table of [bench_separation_20261207.md](bench_separation_20261207.m
 
 - **Voice leakage** (share of cue time with speech in the background stem, 0 = none): two clips are low (`dbz-goku-vs-vegeta` 0.008, `priest-of-darkness-fight-1936` 0.153) and four are high (0.755 to 0.920). The judge is Silero, which may also flag noise and music in the narrow-band 1930s clips ([bench.md](bench.md#separation-quality)), so a high value is not proof of audible speech. `humanity-balloons-1937` has 0.755 here and had 0.755 in the earlier CPU check ([open-measurements.md](open-measurements.md#separation-clips)), so the GPU run reproduces it; the runtime fell from 1064.9 s on the CPU to 56.6 s.
 - **`mix_speech_in_cues` and what the separation removed.** `mix_speech_in_cues` is the same Silero judge run on the original mix instead of the background stem ([bench.md](bench.md#separation-quality)): the most speech the judge can find in the cues before any separation. `Leakage / mix_speech` is therefore the share of the speech Silero hears in the mix that is **not removed** from the background (1.00 = nothing removed, 0 = everything removed). The five public clips have 0.96 to 1.00: the background keeps 98 % (`humanity-balloons-1937`), 98 % (`mr-thank-you-1936`), 96 % (`priest-of-darkness-fight-1936`) and all (`sisters-gion-1936`, `sisters-gion-quiet-1936`, values equal to the last digit) of what the judge hears in the mix. So the high leakage of those four clips is not the model adding speech: the judge hears that much in the mix already, and the model removed almost none of it **by this metric**. Whether that speech is audible or the judge fires on 1930s noise cannot be told from this value ([leak_floor](bench.md#separation-quality) was not in the committed block of the run), and the separation may still have lowered the level of the voice without dropping it below Silero's threshold (the RMS in the cues falls by 0.0 to 2.4 dB only). `priest-of-darkness-fight-1936` is the only public clip where the judge hears little speech in the mix (0.159), and its leakage is just as low. The values of the public clips were computed on the CPU, with no separation model, from the fetched clips and their `ja.srt` cues (the same 27, 24, 12, 57 and 18 cues and cue seconds as in the GPU run); the command is in [bench.md](bench.md#separation-quality). The mean of 0.682 is over these five clips only and is not the TOTAL of six.
-- **`dbz-goku-vs-vegeta`: open.** Its `mix_speech_in_cues` is not computed: the video is local-only and not in this worktree. It comes with the next collected run of `scripts/founder-measure.sh` (part `separation-clips-bandit-v2`, which is open and runs the bench with the metric on all six clips; `separation-clips` is done and not repeated by default, [open-measurements.md](open-measurements.md#separation-clips-bandit-v2)); no separate run is asked for. Until then the leakage of 0.008 has no mix value to compare with.
+- **`dbz-goku-vs-vegeta`: answered by the run of 2026-12-15.** Its `mix_speech_in_cues` is **0.434** ([bench_separation-bandit-v2_20261215.md](bench_separation-bandit-v2_20261215.md); the value does not depend on the model). The text of this page before that run said it was open because the video is local-only; the leakage of 0.008 above is from the older run and the 0.434 from the newer one, so no ratio is formed here. The TOTAL row keeps `open` for the same reason: the six-clip mean was never computed with this value.
 - **RMS in the cues:** -0.0 to -2.4 dB. The background is nearly as loud as the mix inside the cues, so little energy was removed there. This agrees with the high leakage on four clips; the file gives no threshold, because [there was no measured range before this run](bench.md#separation-quality).
 - **Music and effects loss outside the cues:** -22.4 to -36.7 dB (-120 = nothing lost, 0 = all lost). The largest loss is `mr-thank-you-1936` at -22.4 dB; the smallest `sisters-gion-quiet-1936` at -36.7 dB. Whether -22 dB is audible is a listening question.
 - **Not shown by these values:** how the stems sound ([section 5](#5-listening-verdict)). The listening rating of the separation is still open ([voice-separation-trial.md](../research/voice-separation-trial.md#founder-listening-rating)).
@@ -95,7 +96,7 @@ The other 25 blocks of the run, the separation block among them, have `status: o
 
 ## 5. Listening verdict
 
-**Verdict: pending.** Nobody has listened to the stems or the seams; the metrics above are not a rating ([voice-separation-trial.md](../research/voice-separation-trial.md#founder-listening-rating)). The WAV files are not in the repository: they were written to the founder's machine under the git-ignored `benchmarks/results/`, in the folder of the result JSON line of [bench_separation_20261207.md](bench_separation_20261207.md). I could not open them from here, so their presence is not verified.
+**Verdict: pending.** Nobody has listened to the stems or the seams (the listening sheet the run of 2026-12-15 prepared, [listening-sheet_20261215.md](listening-sheet_20261215.md), is empty); the metrics above are not a rating ([voice-separation-trial.md](../research/voice-separation-trial.md#founder-listening-rating)). The WAV files are not in the repository: they were written to the founder's machine under the git-ignored `benchmarks/results/`, in the folder of the result JSON line of [bench_separation_20261207.md](bench_separation_20261207.md). I could not open them from here, so their presence is not verified.
 
 **Seam excerpts** (20 s of the parted background, 45 s parts, centred on the first seam at 42.5 s; the excerpt starts at 32.5 s in every clip, JSON `seam.excerpt_start_s`), relative to the repository root on the founder's machine:
 
@@ -106,7 +107,7 @@ The other 25 blocks of the run, the separation block among them, have `status: o
 - `benchmarks/results/separation/20261207T143326Z/excerpts/sisters-gion-1936.background_seam1.wav`
 - `benchmarks/results/separation/20261207T143326Z/excerpts/sisters-gion-quiet-1936.background_seam1.wav`
 
-**Gap:** the excerpts cover the **first** seam only. The two largest differences (0.3497 and 0.0912) are at the **second** seam, 82.5 s, of `dbz-goku-vs-vegeta` and `mr-thank-you-1936`, which no excerpt contains; the first seam of `dbz-goku-vs-vegeta` has 0.0354. Listening to the 82.5 s seams needs an excerpt that the script does not cut yet (ticket 2 of the report).
+**Gap:** the excerpts cover the **first** seam only. The two largest differences (0.3497 and 0.0912) are at the **second** seam, 82.5 s, of `dbz-goku-vs-vegeta` and `mr-thank-you-1936`, which no excerpt contains; the first seam of `dbz-goku-vs-vegeta` has 0.0354. Listening to the 82.5 s seams needed an excerpt that the script did not cut then (ticket 2 of the report). The run of 2026-12-15 names such excerpts (`background_seam_max.wav` from 72.5 s for `dbz-goku-vs-vegeta`, `priest-of-darkness-fight-1936` and `sisters-gion-1936`, [block](bench_separation-bandit-v2_20261215.md)); they are on the founder's machine, not in the repository, and unlistened.
 
 **Mix and background excerpts** (same offset in both, `excerpt_start_s` in the JSON: 2.4, 1.0, 1.39, 4.03, 0.11 and 17.29 s for the clips in table order): `benchmarks/results/separation/20261207T143326Z/excerpts/<clip>.mix.wav` and `<clip>.background.wav`.
 
@@ -115,9 +116,9 @@ The other 25 blocks of the run, the separation block among them, have `status: o
 | Point | Rating |
 | --- | --- |
 | Seam audible in the six seam excerpts | pending |
-| Seam audible at 82.5 s of `dbz-goku-vs-vegeta` and `mr-thank-you-1936` | pending, excerpt missing |
+| Seam audible at 82.5 s of `dbz-goku-vs-vegeta` and `mr-thank-you-1936` | pending, excerpt missing for the run of 2026-12-07; the run of 2026-12-15 has one for `dbz-goku-vs-vegeta` (unlistened) |
 | Voice removed, music and effects kept (background excerpts) | pending |
-| Background track of an episode | pending, no episode run |
+| Background track of an episode | pending, no episode run (the run of 2026-12-15 crashed) |
 
 ## 6. Per-stem check on 30 s windows (CPU)
 
@@ -280,7 +281,7 @@ The five windows took 1728.7 s (BandIt Plus: 1290.8 s), about 1.3 times as long,
 
 `mr-thank-you-1936`, where BandIt Plus already works, stays as it was: `speech` 0.795 (97 % of the mix's 0.822) against 0.786, and `music` and `effects` have none. So on these windows Bandit v2 moves the speech into `speech` on 1 of the 4 failing clips clearly (`sisters-gion-1936`) and on 1 partly (`humanity-balloons-1937`), and does not on the other two (`sisters-gion-quiet-1936`, `priest-of-darkness-fight-1936`).
 
-**Limits.** Silero is the judge and may also fire on the noise of 1930s films; the shares are not audible speech and nobody listened to the stems. One 30 s window per clip (3 to 12 cues, 13 to 24 cue seconds; `priest-of-darkness-fight-1936` has 13.2 s of cues and a mix share of only 0.122, so 0.030 is about 0.4 s), one run each, on the CPU only; no GPU value, no full clip, no seam, no voice leakage of the joined background (`music` plus `sfx`) and no reference-based value is part of it. The runtime and RAM are of one shared CPU host. This section states these numbers only: it does not change the default model and proposes no switch. The values to compare with the GPU run of the part [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2) are the voice leakage per clip and the peak VRAM.
+**Limits.** Silero is the judge and may also fire on the noise of 1930s films; the shares are not audible speech and nobody listened to the stems. One 30 s window per clip (3 to 12 cues, 13 to 24 cue seconds; `priest-of-darkness-fight-1936` has 13.2 s of cues and a mix share of only 0.122, so 0.030 is about 0.4 s), one run each, on the CPU only; no GPU value, no full clip, no seam, no voice leakage of the joined background (`music` plus `sfx`) and no reference-based value is part of it. The runtime and RAM are of one shared CPU host. This section states these numbers only: it does not change the default model and proposes no switch. The values to compare with the GPU run of the part [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2) are the voice leakage per clip and the peak VRAM; they are in [section 9](#9-founder-gpu-run-of-2026-12-15-bandit-v2-and-overlord).
 
 ### Memory peak of Bandit v2 multi (RAM on the CPU)
 
@@ -338,4 +339,126 @@ How msst 0.1.0 uses them (`utils/model_utils.py` of the installed package, read 
 - **Stems:** the speech, music and effects stems are equal to the 8-chunk stems up to float32 rounding (largest sample difference 4.5e-8 to 1.8e-7, SNR 126 to 132 dB; different batch shapes round differently, so they are not bit-identical). The Silero shares and RMS of the three stems are the same as in the table above (0.747, 0.300, 0.050). The comparison is against the stems of the pinned run kept in the git-ignored results folder, not against committed files.
 - **BandIt Plus** was not run again with the option. Its code path is unchanged when the option is unset (a test checks that msst gets the same arguments and the pinned config path), and its config already has 1 chunk, so 1.75 GiB stays what it is.
 
-**Expected VRAM risk against the 8 GB bar (an expectation to check, not a result).** The only GPU memory figure is BandIt Plus: 0.97 GiB VRAM reserved (0.71 GiB allocated) on the RX 9070 ([section 1](#1-stability-runtime-peak-vram-peak-ram)), against 1.76 to 1.80 GiB RAM on the CPU, a ratio of about 0.55. Applied to Bandit v2 as a rough scale, its 9.7 to 11.2 GiB of RAM with 8 chunks would be about 5.3 to 6.2 GiB of VRAM, below 8 GB but with little room left on a card that also holds a display or other work, and with 1 chunk (2.2 GiB) about 1.2 GiB. The ratio need not hold: the 0.75 GiB of RAM after the load is mostly the Python process and the torch libraries, which is not VRAM, and that part is most of BandIt Plus's 1.75 GiB but a small part of Bandit v2's 10; the CPU's allocator and its transient buffers differ from the GPU's caching allocator, which reports the memory it reserved, not what a pass needs; and the GPU kernels may use other algorithms and workspaces than the CPU ones. The ratio of one model with a peak of 1.75 GiB therefore says little about one with a peak of 10 GiB. The peak VRAM with 8 chunks, and whether it fits in 8 GB, is **not measured** and stays open in [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2), which now runs the model with `--inference-batch-size 1` (see there what that run shows and what it leaves open).
+**Expected VRAM risk against the 8 GB bar (an expectation to check, not a result).** The only GPU memory figure is BandIt Plus: 0.97 GiB VRAM reserved (0.71 GiB allocated) on the RX 9070 ([section 1](#1-stability-runtime-peak-vram-peak-ram)), against 1.76 to 1.80 GiB RAM on the CPU, a ratio of about 0.55. Applied to Bandit v2 as a rough scale, its 9.7 to 11.2 GiB of RAM with 8 chunks would be about 5.3 to 6.2 GiB of VRAM, below 8 GB but with little room left on a card that also holds a display or other work, and with 1 chunk (2.2 GiB) about 1.2 GiB. The ratio need not hold: the 0.75 GiB of RAM after the load is mostly the Python process and the torch libraries, which is not VRAM, and that part is most of BandIt Plus's 1.75 GiB but a small part of Bandit v2's 10; the CPU's allocator and its transient buffers differ from the GPU's caching allocator, which reports the memory it reserved, not what a pass needs; and the GPU kernels may use other algorithms and workspaces than the CPU ones. The ratio of one model with a peak of 1.75 GiB therefore says little about one with a peak of 10 GiB. The peak VRAM with 8 chunks, and whether it fits in 8 GB, is **not measured** and stays open in [`separation-clips-bandit-v2`](open-measurements.md#separation-clips-bandit-v2), which runs the model with `--inference-batch-size 1`. That run of 2026-12-15 measured the 1-chunk figure: 1.30 GiB reserved and 0.98 GiB allocated on every clip ([section 9.1](#91-the-1936-films-public-clips-bandit-v2)); the rough scale above gave about 1.2 GiB for 1 chunk, so the scale was close for reserved memory. It says nothing about 8 chunks.
+
+## 9. Founder GPU run of 2026-12-15 (Bandit v2 and Overlord)
+
+What the founder's second run of `scripts/founder-measure.sh` (2026-12-15, commit `591ef9f`, worktree changed only in `benchmarks/clips/overlord-ranges.json`) gave for the voice separation. Every value below is copied from the kept block named next to its table and has the block's rounding; nothing was measured, estimated or edited for this section. A difference or a comparison with an older block is a reading of two printed values, not a new measurement. The clip groups are kept apart and no total over the groups is formed: the `TOTAL` row of the first block mixes the 1936 films, the built clip and `dbz-goku-vs-vegeta`, so it is not entered here.
+
+**Blocks** (all `status: ok`, one run each; [run summary](bench_run-summary_20261215.md)):
+
+- [bench_separation-bandit-v2_20261215.md](bench_separation-bandit-v2_20261215.md): `bandit-v2-multi` with `--inference-batch-size 1` on seven clips (part `separation-clips-bandit-v2`), with the seam comparison, the per-stem table and the per-cue-kind rows.
+- [bench_separation-overlord_20261215.md](bench_separation-overlord_20261215.md) (BandIt Plus) and [bench_separation-overlord-bandit-v2_20261215.md](bench_separation-overlord-bandit-v2_20261215.md) (`bandit-v2-multi`, 1 chunk): the four Overlord clips (part `overlord-separation`).
+
+**Setting of the run** (the `GPU:` and settings lines of the blocks): AMD Radeon RX 9070, VRAM 15.9 GiB, extra `rocm`, torch `2.15.0+rocm7.14`, parts of 300 s with 5 s overlap, language `ja`, Silero VAD on the CPU as the judge, one run per model and clip. The seam comparison uses parts of 45 s with 5 s overlap, not 300 s. The BandIt Plus values of the 1936 films and of `dbz-goku-vs-vegeta` quoted for comparison are those of the [block of 2026-12-07](bench_separation_20261207.md) (commit `31c6130`, another run, `bandit-plus`); the BandIt Plus value of the built clip is the [CPU run of 2026-12-13](bench_separation-built-cpu_20261213.md).
+
+### 9.1 The 1936 films (public clips), Bandit v2
+
+Source: clip table of [bench_separation-bandit-v2_20261215.md](bench_separation-bandit-v2_20261215.md), `bandit-v2-multi`, one part per clip of 150.0 s. The last column is the leakage of BandIt Plus from [bench_separation_20261207.md](bench_separation_20261207.md) (older run).
+
+| Clip | Cues | Leakage | mix_speech | RMS in cues (dB) | Loss out of cues (dB) | leak_floor | voice_dB | Wall (s) | Leakage, BandIt Plus (2026-12-07) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| humanity-balloons-1937 | 27 | 0.231 | 0.767 | -6.4 | -18.1 | 0.273 | -1.7 | 53.8 | 0.755 |
+| mr-thank-you-1936 | 24 | 0.125 | 0.776 | -5.1 | -13.7 | 0.015 | -1.9 | 55.0 | 0.758 |
+| priest-of-darkness-fight-1936 | 12 | 0.072 | 0.159 | -0.5 | -21.9 | 0.017 | -10.9 | 104.6 | 0.153 |
+| sisters-gion-1936 | 57 | 0.264 | 0.920 | -6.5 | -5.5 | 0.062 | -1.7 | 54.1 | 0.920 |
+| sisters-gion-quiet-1936 | 18 | 0.602 | 0.789 | -1.3 | -12.6 | 0.123 | -7.0 | 53.8 | 0.789 |
+
+RMS in the cues and loss out of the cues of BandIt Plus on the same clips, from the older block, for the direction: -1.2 and -30.2 (`humanity-balloons-1937`), -2.4 and -22.4 (`mr-thank-you-1936`), -0.4 and -26.3 (`priest-of-darkness-fight-1936`), -0.4 and -29.1 (`sisters-gion-1936`), -0.0 and -36.7 (`sisters-gion-quiet-1936`).
+
+Per stem (RMS in cues dB, leakage; same block): `humanity-balloons-1937` music -16.3, 0.014 and effects -7.6, 0.238; `mr-thank-you-1936` music -9.3, 0.000 and effects -7.3, 0.124; `priest-of-darkness-fight-1936` music -91.9, 0.000 and effects -0.5, 0.072; `sisters-gion-1936` music -13.2, 0.029 and effects -8.2, 0.254; `sisters-gion-quiet-1936` music -78.5, 0.000 and effects -1.3, 0.602.
+
+Per cue kind (same block, `priest-of-darkness-fight-1936`; speech and vocalization are the labels of its unchecked `vocalizations.tsv`):
+
+| Cue kind | Cues | RMS in cues (dB) | voice_dB | Leakage |
+| --- | --- | --- | --- | --- |
+| speech | 6 | -1.0 | -8.2 | 0.074 |
+| vocalization | 6 | 0.0 | -38.3 | 0.069 |
+
+Seam comparison (parts of 45 s against one part, same block): leakage delta +0.000 on all five clips; largest sample difference between the two backgrounds near a seam 0.0038 (`humanity-balloons-1937`, 42.5 s), 0.0015 (`mr-thank-you-1936`, 42.5 s), 0.0089 (`priest-of-darkness-fight-1936`, 82.5 s), 0.0127 (`sisters-gion-1936`, 82.5 s) and 0.0016 (`sisters-gion-quiet-1936`, 42.5 s); each clip has 3 seams.
+
+**Expectation of `open-measurements.md` (the four clips that BandIt Plus left high fall below 0.5 with `bandit-v2-multi`; peak VRAM about 1 GiB):**
+
+- **Leakage below 0.5: met on three of the four, not met on one.** `humanity-balloons-1937` 0.231, `mr-thank-you-1936` 0.125 and `sisters-gion-1936` 0.264 are below 0.5; `sisters-gion-quiet-1936` is 0.602 and stays above it. This is the clip that the CPU check in [section 8](#8-bandit-v2-multi-per-stem-on-30-s-windows-cpu) named as not moved (its `effects` stem as loud as the mix): here too the `effects` stem has 0.602 and RMS -1.3 dB, the same as the background. The CPU check also said the expectation was not supported for `priest-of-darkness-fight-1936`; its leakage is 0.072, but its mix holds little speech for the judge (`mix_speech` 0.159, BandIt Plus 0.153) and its background is as loud as the mix in the cues (-0.5 dB), so the low value is not evidence that the voice was taken out.
+- **Peak VRAM about 1 GiB: 1.30 GiB reserved and 0.98 GiB allocated** (`peak VRAM GiB` of the block table and `peak_vram_allocated_gib` in its JSON line), the same on every clip, with 1 chunk per forward pass. BandIt Plus had 0.97 GiB reserved and 0.71 GiB allocated ([section 1](#1-stability-runtime-peak-vram-peak-ram)). Read as allocated memory the expectation is met; read as reserved memory the model peaks at 1.30 GiB. Either way it is far below 8 GiB with 1 chunk. The peak with the pinned 8 chunks was **not run** by design and stays unmeasured.
+- **Runtime:** 53.8 to 55.0 s per clip of 150.0 s on four clips, 104.6 s on `priest-of-darkness-fight-1936` (model seconds 102.28 in the JSON line against 52.18 to 53.39 on the others); BandIt Plus took 52.3 to 63.7 s per clip in the block of 2026-12-07. The block does not say why the priest clip took about twice as long. Peak RAM 2.90 GiB on all five (BandIt Plus 2.79 to 2.88 GiB).
+
+**What the numbers show.** On these five clips and by this judge, `bandit-v2-multi` leaves less speech in the background than BandIt Plus did in the block of 2026-12-07 on every clip where that was high (0.755 to 0.231, 0.758 to 0.125, 0.920 to 0.264, 0.789 to 0.602). The same values show a cost: the RMS in the cues is lower (more is taken out of the background there) and the loss out of the cues is larger, that is more of the mix is missing from the background where there is no dialogue (for example `sisters-gion-1936` -5.5 dB against -29.1 dB, `sisters-gion-quiet-1936` -12.6 dB against -36.7 dB; -120 would be nothing lost). Whether that is removed music and effects or the voice stem carrying what is not speech is a listening question. On `humanity-balloons-1937` the leakage 0.231 is below its `leak_floor` 0.273 (the judge's false alarms outside the cues), so on that clip the judge cannot tell the remainder from noise. For the priest clip the `vocalization` rows show that the shouts stay in the background (RMS 0.0 dB) and the voice stem holds almost none of them (-38.3 dB); the leakage of those rows says nothing, because Silero does not hear shouts.
+
+### 9.2 The built clip with true stems, Bandit v2
+
+Source: [bench_separation-bandit-v2_20261215.md](bench_separation-bandit-v2_20261215.md), `built-inakura-terraces` (60.0 s, 8 cues), the one clip with reference-based values ([bench.md](bench.md#reference-based-values)). BandIt Plus is the CPU run of 2026-12-13 ([bench_separation-built-cpu_20261213.md](bench_separation-built-cpu_20261213.md)); the devices differ, so only the quality columns compare, not wall seconds or RAM.
+
+| Model | SI-SDR voice (dB) | SI-SDR bg (dB) | speech in bg (dB) | Leakage | mix_speech | RMS in cues (dB) | Loss out of cues (dB) | voice_dB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `bandit-v2-multi`, GPU, 2026-12-15 | 23.2 | 17.5 | -42.2 | 0.000 | 0.904 | -7.6 | -35.9 | -0.9 |
+| `bandit-plus`, CPU, 2026-12-13 | 24.0 | 18.3 | -47.1 | 0.000 | 0.904 | -7.5 | -39.5 | -0.9 |
+
+Bandit v2 on the GPU: leak_floor 0.000, wall 53.6 s, peak VRAM 1.30 GiB (0.98 GiB allocated), peak RSS 2.13 GiB. Per stem (RMS in cues dB, leakage): background -7.6, 0.000; music -8.5, 0.000; effects -17.7, 0.000. Seam comparison: one seam at 42.5 s, largest sample difference 0.0032, leakage delta +0.000. BandIt Plus per stem, CPU: background -7.5, 0.000; music -10.0, 0.033; effects -11.3, 0.000.
+
+**What it shows.** On this one clip, Bandit v2 is a little lower than BandIt Plus on the two SI-SDR values (23.2 against 24.0 and 17.5 against 18.3 dB) and leaves more speech in the background (-42.2 against -47.1 dB; higher means more is left). Leakage is 0.000 for both, so the Silero judge does not separate them here, which is why the reference-based values matter. One synthetic clip of one speaker, one run each on different devices: this does not rank the models. A BandIt Plus run of the clip on the GPU is not in any block.
+
+### 9.3 `dbz-goku-vs-vegeta` (local-only), Bandit v2
+
+Source: [bench_separation-bandit-v2_20261215.md](bench_separation-bandit-v2_20261215.md), 195.3 s, 24 cues. BandIt Plus values are from [bench_separation_20261207.md](bench_separation_20261207.md).
+
+| Value | Bandit v2 (2026-12-15) | BandIt Plus (2026-12-07) |
+| --- | --- | --- |
+| Leakage | 0.000 | 0.008 |
+| mix_speech | 0.434 | open before this run |
+| RMS in cues (dB) | -2.1 | -2.0 |
+| Loss out of cues (dB) | -24.1 | -26.1 |
+| leak_floor | 0.000 | not in that block |
+| voice_dB | -4.7 | not in that block |
+| Wall (s) | 67.0 | 63.7 |
+| Peak VRAM reserved (GiB) | 1.30 | 0.97 |
+| Peak RSS (GiB) | 3.17 | 2.88 |
+
+Per stem (RMS in cues dB, leakage): background -2.1, 0.000; music -2.5, 0.029; effects -17.8, 0.005. Per cue kind:
+
+| Cue kind | Cues | RMS in cues (dB) | voice_dB | Leakage |
+| --- | --- | --- | --- | --- |
+| speech | 16 | -4.6 | -2.4 | 0.000 |
+| vocalization | 8 | -0.1 | -17.9 | 0.000 |
+
+Seam comparison: 4 seams, leakage delta +0.000, largest sample difference 0.0522 at 82.5 s (the others 0.0056, 0.0157 and 0.0131); the block of 2026-12-07 (BandIt Plus) had 0.3497 at the same seam position ([section 3](#3-seams-parted-run-against-the-one-part-run)). The listening excerpt of the largest seam is named in the block (`excerpts/dbz-goku-vs-vegeta.background_seam_max.wav` from 72.5 s) and is unlistened.
+
+**What it shows.** The open `mix_speech_in_cues` of `dbz-goku-vs-vegeta` ([section 2](#2-quality-per-clip)) is **0.434**: the judge hears speech in 43 % of the cue time of the mix, less than on four of the five films (0.767 to 0.920), and finds none in the Bandit v2 background (leakage 0.000), so there is little for the metric to separate. For the `speech` cues the voice stem holds nearly all of the mix (-2.4 dB) and the background is 4.6 dB below the mix; for the `vocalization` cues the background is as loud as the mix (-0.1 dB) and the voice stem is 17.9 dB below it: the shouts stay in the background by this reading, and the leakage 0.000 of those rows is not evidence either way because Silero does not hear shouts ([cue events of the clip](bench_cue-events-dbz_20261215.md): 9 of 24 annotated cues are lost to the first VAD pass). **Open, with the reason:** the same per-cue-kind rows for BandIt Plus, because the per-kind rows come only from a clip run on this commit and this run was Bandit v2 only; no run is asked for here.
+
+### 9.4 Overlord clips with human-timed cues (local-only), both models
+
+Source: the human-reference section of [bench_separation-overlord_20261215.md](bench_separation-overlord_20261215.md) (BandIt Plus) and [bench_separation-overlord-bandit-v2_20261215.md](bench_separation-overlord-bandit-v2_20261215.md) (`bandit-v2-multi`, 1 chunk). No seam comparison runs on these clips. `HUMAN TOTAL` is the block's total over these four clips only. The blocks hold figures only; no subtitle text is quoted anywhere.
+
+| Clip (audio s, cues) | Model | Leakage | mix_speech | RMS in cues (dB) | Loss out of cues (dB) | leak_floor | voice_dB | Wall (s) | Peak VRAM (GiB) | Peak RSS (GiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| overlord-dialogue (33.0, 7) | BandIt Plus | 0.262 | 0.806 | -11.5 | -10.3 | 0.137 | -1.1 | 17.9 | 0.97 | 1.95 |
+| | `bandit-v2-multi` | 0.000 | 0.806 | -14.1 | -7.0 | 0.054 | -0.2 | 18.8 | 1.30 | 1.96 |
+| overlord-fight (30.0, 5) | BandIt Plus | 0.074 | 0.782 | -5.5 | -20.5 | 0.004 | -1.8 | 17.3 | 0.97 | 2.08 |
+| | `bandit-v2-multi` | 0.000 | 0.782 | -5.7 | -19.1 | 0.000 | -1.7 | 18.1 | 1.30 | 2.11 |
+| overlord-music (45.0, 11) | BandIt Plus | 0.546 | 0.546 | -0.0 | -39.5 | 0.184 | -47.9 | 21.2 | 0.97 | 2.16 |
+| | `bandit-v2-multi` | 0.189 | 0.546 | -0.4 | -20.0 | 0.024 | -15.7 | 22.2 | 1.30 | 2.20 |
+| overlord-quiet (32.0, 10) | BandIt Plus | 0.473 | 0.660 | -3.7 | -7.5 | 0.413 | -4.8 | 17.7 | 0.97 | 2.08 |
+| | `bandit-v2-multi` | 0.000 | 0.660 | -10.5 | -5.4 | 0.058 | -0.9 | 18.8 | 1.30 | 2.12 |
+| HUMAN TOTAL (140.0, 33) | BandIt Plus | 0.339 | 0.699 | -5.2 | -19.5 | 0.184 | -13.9 | 74.1 | 0.97 | 2.16 |
+| | `bandit-v2-multi` | 0.047 | 0.699 | -7.6 | -12.9 | 0.034 | -4.6 | 77.9 | 1.30 | 2.20 |
+
+Per stem, `HUMAN TOTAL` (RMS in cues dB, leakage): BandIt Plus background -5.2, 0.339; music -7.5, 0.290; effects -16.8, 0.032. `bandit-v2-multi` background -7.6, 0.047; music -8.4, 0.047; effects -31.7, 0.051. The per-stem rows of every clip are in the two blocks.
+
+**What it shows.** On the four modern-anime clips, by the Silero judge, `bandit-v2-multi` has the lower leakage on every clip (0.000, 0.000, 0.189 and 0.000 against 0.262, 0.074, 0.546 and 0.473). On `overlord-music` BandIt Plus left all of the speech the judge hears in the mix (0.546 and 0.546) and its voice stem is near silent (-47.9 dB, below the -20 dB of the [voice-stem warning](../usage.md#voice-stem-warning)); Bandit v2 has 0.189 and -15.7 dB there. As on the films, the loss out of the cues is larger with Bandit v2 on all four clips (for example -20.0 against -39.5 dB on `overlord-music`). The `leak_floor` of BandIt Plus on `overlord-quiet` is 0.413, so its 0.473 is hardly above the judge's false alarms. Four short clips of one episode are a small sample; nobody listened; the cues are human-timed, so these values are not comparable with the machine-timed clips of 9.1 and 9.3.
+
+### 9.5 Parts of the run without values, and what stays open
+
+| Question of this page | State after the run | Reason |
+| --- | --- | --- |
+| Whole episode in parts of 300 s: runtime, peak VRAM, peak RAM, seams ([section 1](#1-stability-runtime-peak-vram-peak-ram)) | **Open.** `separation-episode` failed, exit code 1 | Block [bench_separation-episode_20261215.md](bench_separation-episode_20261215.md) is `CRASHED` in step `transcribe`: `ModuleNotFoundError: Could not import module 'AutoProcessor'`, no episode result in it |
+| Peak VRAM of Bandit v2 with the pinned 8 chunks | **Open** | The part runs `--inference-batch-size 1` only, by design |
+| Listening verdict ([section 5](#5-listening-verdict)) | **Pending** | [listening-sheet_20261215.md](listening-sheet_20261215.md) is empty |
+| `split-on` fix of the earlier crash, `vad-rescue-gpu`, `vad-extra-firered-gpu` (named in [section 4](#4-failures)) | **Open**; the three ASR-only parts failed (0 of 4, 0 of 2 and 0 of 2 runs ok) | The same `ModuleNotFoundError` in the transcribe step, not a result of the measured setting ([open-measurements.md](open-measurements.md#asr-split-gaps-gpu)) |
+| CER and chrF of the Overlord clips | **Open** | [bench_overlord-human_20261215.md](bench_overlord-human_20261215.md) is `CRASHED` with the same error; only the offset lines in front of it are a result ([clips.md](clips.md#overlord-clips-local-only-human-references)) |
+| BandIt Plus per-cue-kind values on `dbz-goku-vs-vegeta`; BandIt Plus built clip on the GPU | **Open** | No block of a BandIt Plus clip run on this commit; no run is asked for here |
+
+### 9.6 Conclusion of this page
+
+- **What the numbers show.** One run on the RX 9070 with 1 chunk gives `bandit-v2-multi` a lower voice leakage than BandIt Plus on every film and Overlord clip where BandIt Plus had it high, with `sisters-gion-quiet-1936` (0.602) the one that stays above 0.5, at 1.30 GiB VRAM reserved (0.98 GiB allocated) and about the BandIt Plus runtime except on the priest clip. The lower leakage comes with a larger loss out of the cues on every clip that has both values. On the built clip the reference-based values are slightly below BandIt Plus (CPU run).
+- **What they do not show.** Silero is the judge: it does not hear shouts, it fires on noise (`leak_floor`), and on `dbz-goku-vs-vegeta` it loses cues in the mix already. Nobody listened (the sheet is empty), so none of this says the stems sound better. One run per model and clip; a different commit and run for the BandIt Plus values of the films; CPU against GPU for the built clip; four Overlord clips of one episode; seams only with parts of 45 s. The whole episode, the 8-chunk VRAM and the ASR parts have no values.
+- **Decision.** None of the numbers here changes the default model, a setting or the pipeline; `bandit-plus` stays the default and `bandit-v2-multi` stays opt-in. This section recommends no change.
