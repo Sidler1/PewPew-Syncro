@@ -182,9 +182,10 @@ def test_the_block_has_the_standard_frame_a_row_per_clip_and_a_total_row(separat
     header = next(line for line in lines if line.startswith("clip "))
     for column in ("audio s", "cues", "leakage", "mix_speech", "RMS in cues dB", "loss out of cues dB", "leak_floor", "voice_dB", "wall s", "peak VRAM GiB", "peak RSS GiB"):
         assert column in header
-    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
-    assert table_row(out, "short") == ["short", "12.0", "1", "0.000", "0.000", "-20.0", "-120.0", "0.000", "-6.0", "4.5", "n/a", "1.50"]
-    assert table_row(out, "TOTAL") == ["TOTAL", "42.0", "3", "0.250", "0.250", "-20.0", "-120.0", "0.000", "-6.0", "17.0", "n/a", "2.00"]
+    # the 12 columns before the split-loss columns are unchanged; the split cells follow them (see test_separation_bench_loss_split)
+    assert table_row(out, "long")[:12] == ["long", "30.0", "2", "0.500", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
+    assert table_row(out, "short")[:12] == ["short", "12.0", "1", "0.000", "0.000", "-20.0", "-120.0", "0.000", "-6.0", "4.5", "n/a", "1.50"]
+    assert table_row(out, "TOTAL")[:12] == ["TOTAL", "42.0", "3", "0.250", "0.250", "-20.0", "-120.0", "0.000", "-6.0", "17.0", "n/a", "2.00"]
     assert json.loads(lines[-2]) == report_of(tmp_path)
 
 
@@ -665,7 +666,10 @@ def test_a_run_without_the_seam_flag_keeps_its_structure_and_only_gains_the_new_
     run(separation, capsys)
 
     row = report_of(tmp_path)["clips"]["long"]
-    assert [key for key in row if key not in ("leakage_floor", "voice_rms_in_cues_db", *separation_bench.REFERENCE_METRICS)] == [
+    assert [
+        key for key in row
+        if key not in ("leakage_floor", "voice_rms_in_cues_db", *separation_bench.REFERENCE_METRICS, *separation_bench.LOSS_SPLIT_KEYS)
+    ] == [
         "audio_seconds", "cues", "cue_seconds", "mix_speech_in_cues", "voice_leakage", "rms_ratio_db", "music_effects_loss_db",
         "stems", *separation_bench.SEPARATION_STAT_KEYS, "excerpt_start_s", "excerpts",
     ]
@@ -903,7 +907,7 @@ def test_clips_without_references_have_null_values_and_the_table_is_unchanged(se
     assert [clips["long"][key] for key in separation_bench.REFERENCE_METRICS] == [None] * 3
     assert report_of(tmp_path)["total"]["speech_in_background_db"] is None
     assert "SI-SDR" not in out
-    assert table_row(out, "long") == ["long", "30.0", "2", "0.500", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
+    assert table_row(out, "long")[:12] == ["long", "30.0", "2", "0.500", "0.500", "-20.0", "-120.0", "0.000", "-6.0", "12.5", "n/a", "2.00"]
 
 
 def test_a_reference_at_another_sample_rate_fails_the_clip_with_a_message(separation, capsys, tmp_path):
